@@ -1,0 +1,167 @@
+# CI sketch for kernel F0.2b. Copy to .github/workflows/ci.yml to enable it.
+# This file is documentation: it is not wired or live-tested in this repo.
+#
+# F0.2b covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke and
+# the framebuffer screenshot check. KVM is exercised by matrix-smoke.sh when
+# the runner exposes /dev/kvm (self-hosted); GitHub-hosted runners do not.
+# The Rust version below matches rust-toolchain.toml (1.100.0).
+
+name: kernel-ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  uefi-offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@v2
+      - name: Build UEFI stub offline
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: |
+          cargo xtask uefi --release --offline
+          test -f target/x86_64-unknown-uefi/release/kernel-uefi.efi
+      - name: Upload UEFI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-uefi-release
+          path: target/x86_64-unknown-uefi/release/kernel-uefi.efi
+          if-no-files-found: error
+
+  boot-smoke-tcg:
+    runs-on: ubuntu-24.04
+    needs: uefi-offline
+    timeout-minutes: 20
+    env:
+      SCREENSHOT: "0"
+      TIMEOUT: "90"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@v2
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Select OVMF firmware
+        run: |
+          if [[ -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then
+            echo "OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd" >> "$GITHUB_ENV"
+            echo "OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd" >> "$GITHUB_ENV"
+          else
+            echo "OVMF_CODE=/usr/share/OVMF/OVMF_CODE.fd" >> "$GITHUB_ENV"
+            echo "OVMF_VARS=/usr/share/OVMF/OVMF_VARS.fd" >> "$GITHUB_ENV"
+          fi
+      - name: Build and stage ESP
+        run: cargo xtask image --release
+      - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
+        run: bash repos/kernel-tests/qemu/matrix-smoke.sh
+      - name: Upload boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-smoke-logs
+          path: target/kernel-tests/*.log
+          if-no-files-found: warn
+
+  screenshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.100.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy, rust-src, llvm-tools-preview
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+      - uses: Swatinem/rust-cache@v2
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Expose OVMF paths expected by xtask
+        run: |
+          if [[ ! -f /usr/share/OVMF/OVMF_CODE.fd && -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then
+            sudo ln -sf /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd
+            sudo ln -sf /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd
+          fi
+      - name: Screenshot and pixel check
+        run: cargo xtask screenshot
+      - name: Collect screenshot artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cp -f /tmp/kernel-screenshot.ppm artifacts/ 2>/dev/null || true
+          cp -f /tmp/kernel-screenshot-serial.log artifacts/ 2>/dev/null || true
+      - name: Upload screenshot artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: artifacts/
+          if-no-files-found: warn
+
+# KVM coverage: matrix-smoke.sh automatically adds a KVM boot when /dev/kvm is
+# present. Use a self-hosted runner with the device for that coverage; the
+# hosted ubuntu-24.04 runners above only run TCG.
