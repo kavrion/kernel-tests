@@ -1,9 +1,12 @@
-# CI sketch for kernel F0.2b. Copy to .github/workflows/ci.yml to enable it.
+# CI sketch for kernel F0/L0. Copy to .github/workflows/ci.yml to enable it.
 # This file is documentation: it is not wired or live-tested in this repo.
 #
-# F0.2b covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke and
-# the framebuffer screenshot check. KVM is exercised by matrix-smoke.sh when
-# the runner exposes /dev/kvm (self-hosted); GitHub-hosted runners do not.
+# F0/L0 covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke, the
+# virtio, interactive, ash (when the fixture exists; includes fd redirection),
+# signal, poll/epoll, timer-preemption, FPU/SSE2 and high-user-region smokes,
+# and the framebuffer screenshot check. KVM is exercised by
+# matrix-smoke.sh when the runner exposes /dev/kvm (self-hosted); GitHub-hosted
+# runners do not.
 # The Rust version below matches rust-toolchain.toml (1.100.0).
 
 name: kernel-ci
@@ -102,7 +105,7 @@ jobs:
       - name: Install QEMU and OVMF
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf
+          sudo apt-get install -y qemu-system-x86 ovmf cpio python3
       - name: Select OVMF firmware
         run: |
           if [[ -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then
@@ -115,6 +118,8 @@ jobs:
       - name: Build and stage ESP
         run: cargo xtask image --release
       - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
+        # matrix-smoke.sh also runs virtio, interactive, ash (with
+        # redirections), signal, poll/epoll, preempt, fpu and high.
         run: bash repos/kernel-tests/qemu/matrix-smoke.sh
       - name: Upload boot logs
         if: always()
@@ -139,7 +144,7 @@ jobs:
       - name: Install QEMU and OVMF
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf
+          sudo apt-get install -y qemu-system-x86 ovmf cpio python3
       - name: Expose OVMF paths expected by xtask
         run: |
           if [[ ! -f /usr/share/OVMF/OVMF_CODE.fd && -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then

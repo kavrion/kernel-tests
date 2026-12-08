@@ -46,12 +46,20 @@ set -e
 if grep -q "kernel: boot ok" "$SERIAL_LOG"; then
   for pattern in \
     "kernel: arch ok" \
+    "kernel: syscall ok" \
     "kernel: framebuffer " \
     "kernel: memory free_mib=" \
     "kernel: paging root=" \
     "kernel: paging active" \
     "kernel: acpi madt cpus=" \
-    "kernel: acpi fadt ok"; do
+    "kernel: acpi fadt ok" \
+    "kernel: apic ok" \
+    "kernel: timer ok" \
+    "kernel: paging active" \
+    "kernel: timer post-cr3" \
+    "kernel: processes ok" \
+    "kernel: entering userland" \
+    "kernel> "; do
     if ! grep -q "$pattern" "$SERIAL_LOG"; then
       echo "boot-smoke: missing expected line: $pattern" >&2
       tail -40 "$SERIAL_LOG" >&2 || true

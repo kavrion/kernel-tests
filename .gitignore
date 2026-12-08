@@ -1,2 +1,4 @@
 /target/
 *.log
+/userland/build/
+__pycache__/

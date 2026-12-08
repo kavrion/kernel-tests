@@ -1,13 +1,13 @@
-# CI y matriz de pruebas — F0.2b
+# CI y matriz de pruebas — F0/L0
 
-Este directorio contiene la matriz ejecutable de F0.2b y un boceto del workflow
+Este directorio contiene la matriz ejecutable de F0/L0 y un boceto del workflow
 de GitHub Actions. El diseño de referencia sigue en
 la documentación del proyecto; aquí se concreta en comandos,
 criterios y artefactos.
 
-## 1. Matriz F0.2b
+## 1. Matriz F0/L0
 
-F0.2b valida el arranque verificable: PE UEFI, `ExitBootServices`, `BootInfo`,
+F0/L0 valida el arranque verificable: PE UEFI, `ExitBootServices`, `BootInfo`,
 GOP, RSDP/ACPI y framebuffer. La máquina es fija (`q35`, 2 GiB, 2 vCPU, OVMF,
 sin legacy BIOS) para que los fallos sean reproducibles. La matriz completa de
 CPUs, RAM, discos y UKI llega en fases posteriores.
@@ -20,6 +20,16 @@ CPUs, RAM, discos y UKI llega en fases posteriores.
 | `uefi-offline` | `CARGO_NET_OFFLINE=true cargo xtask uefi --release` | existe `target/x86_64-unknown-uefi/release/kernel-uefi.efi` | PE UEFI |
 | `boot-tcg` | `SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh` | `kernel: boot ok` + líneas ACPI/GOP/memoria | log serie |
 | `boot-kvm` | igual, si existe `/dev/kvm` | mismas líneas que TCG | log serie |
+| `interactive` | `python3 repos/kernel-tests/qemu/interactive-smoke.py [ESP]` | prompt `kernel> ` + `ls`/`cat`/`pid`/`fork`/`run`/`exit` + `child pid 2`/`wait pid=2 status=7` + `hello from exec`/`run: status=0` | consola |
+| `ash` | `python3 repos/kernel-tests/qemu/ash-smoke.py [ESP]` | `bb sh` sin aviso de tty + `ls`/`cat`/`ls -l`/`echo` + procfs `mount`/`ls`/`cat`/`umount` + `bb: status=0`; se omite sin fixture busybox | consola |
+| `signal` | `python3 repos/kernel-tests/qemu/signal-smoke.py [ESP]` | `sig` + `sig handler ok` + `sig ignore ok` + `sig: status=0` + prompt + `bb sh` + Ctrl-C (0x03) devuelve el prompt + `after` + `bb: status=0` + `kernel: userland exit status=0`; necesita busybox en la imagen | consola |
+| `poll` | `python3 repos/kernel-tests/qemu/poll-smoke.py [ESP]` | `poll ok` + `epoll ok` + `poll: status=0` + prompt; no necesita busybox | consola |
+| `preempt` | `python3 repos/kernel-tests/qemu/preempt-smoke.py [ESP]` | `spin` + `spin: parent alive` + `spin done` + `spin: status=0` + `kernel: preempt ` + `kernel: userland exit status=0`; no necesita busybox | consola |
+| `fpu` | `python3 repos/kernel-tests/qemu/fpu-smoke.py [ESP]` | `fpu` + `fpu ok` + `fpu: status=0` + prompt + `kernel: userland exit status=0`; no necesita busybox | consola |
+| `high` | `python3 repos/kernel-tests/qemu/high-smoke.py [ESP]` | `highmem` + `highmem: ok` + `highmem: status=0` + prompt; valida la región alta de 64 GiB, W^X, `EFAULT` y `SIGSEGV`; no necesita busybox y falla sin la región | consola |
+| `virtio` | `python3 repos/kernel-tests/qemu/virtio-smoke.py [ESP]` | `kernel: virtio-blk capacity=2048` + `kernel: virtio-blk sector0=0x000000004e52454b` + `kernel: virtio-rng ok`; disco temporal intacto | consola |
+| `ext4` | `python3 repos/kernel-tests/qemu/ext4-smoke.py [ESP]` | `kernel: ext4 mounted` + `ls /mnt` (`hello.txt`, `subdir`) + `cat /mnt/hello.txt` (`hello from ext4`) + `kernel: userland exit status=0`; se omite sin `mkfs.ext4` | consola |
+| `overlay` | `python3 repos/kernel-tests/qemu/overlay-smoke.py [ESP]` | `ls /overlay` (`hello.txt`, `dir`) + `cat /overlay/hello.txt` (`hello from overlay`) + `bb sh` + `echo >`/`cat` del archivo nuevo (`new`) + `rm` + `cat` con ENOENT (whiteout) + `bb: status=0` + `kernel: userland exit status=0`; se omite sin fixture busybox | consola |
 | `screenshot` | `cargo xtask screenshot` | `screenshot: OK` y bandas RGB/W | PPM + log serie |
 
 `matrix-smoke.sh` ejecuta TCG siempre y KVM solo cuando `/dev/kvm` existe y es
@@ -27,9 +37,147 @@ accesible. En un runner sin KVM, el paso KVM se omite con un mensaje; no es un
 fallo. Si el dispositivo existe pero no es legible/escribible, el script falla
 con un error claro: corrige permisos o usa `KVM=0` para omitir KVM.
 
+Después de los boot smoke y antes del screenshot, `matrix-smoke.sh` ejecuta el
+smoke interactivo con `ACCEL=tcg` y el mismo `TIMEOUT`; `INTERACTIVE=0` lo
+omite. Si `python3` no está instalado, se omite con un aviso para no romper la
+matriz, salvo que `INTERACTIVE=1` se haya definido explícitamente: en ese caso
+falla con un mensaje claro. La matriz completa encadena los smokes virtio,
+ext4, overlay, interactivo, ash, signal, poll, preempt, fpu y high antes del
+screenshot.
+
+A continuación ejecuta `ash-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`,
+siempre que exista el fixture opcional `userland/build/busybox`; `ASH=0` lo
+omite y, si falta el fixture, se omite con un mensaje (no es un fallo). El
+smoke ash entra en la ash interactiva de busybox con `bb sh`, ejecuta
+`ls /`, `cat /hello.txt`, `echo hi`, `mount -t proc proc /proc`, `ls /proc`,
+`cat /proc/version`, `umount /proc` y `exit`, y exige `hello.txt`,
+`hello from tmpfs`, `hi`, `uptime`/`version`, `Linux version`, `bb: status=0`
+y el prompt `kernel> `. Acepta los prompts `/ # `, `/proc # ` y `# ` porque el
+prompt de ash puede incluir el cwd.
+
+Después del ash y antes del preempt, `matrix-smoke.sh` ejecuta
+`qemu/signal-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `SIGNAL=0` lo
+omite y, si falta `python3`, se omite con un aviso. El test espera `kernel> `,
+envía `sig` y exige `sig handler ok`, `sig ignore ok` y `sig: status=0` (en
+cualquier orden) más el prompt siguiente: el builtin hace `fork` + `execve` de
+`/bin/sig`, que cubre `rt_sigaction`/`rt_sigreturn` con `SIGUSR1`, `SIG_IGN`
+para `SIGTERM`, `kill` sobre el propio proceso y el estado de salida cosechado
+con `wait4`. Después entra en la ash interactiva con `bb sh`, envía `cat\r`,
+espera 0,8 s y escribe el byte crudo `0x03` (`VINTR`, `Ctrl-C`) directamente en
+el stdin de QEMU, sin el `\r` que añade el driver, para que la consola entregue
+`SIGINT` al grupo de primer plano; exige que vuelva el prompt `# `, ejecuta
+`echo after\r` y comprueba la salida `after` y el prompt, sale de ash con
+`exit\r` y exige `bb: status=0` y `kernel> `, y por último `exit\r` con
+`kernel: userland exit status=0`. Necesita busybox en la imagen (`bb sh`), es
+decir, que el fixture `userland/build/busybox` exista al generar la ESP.
+Limitaciones: no hay `stop`/`cont` ni suspensión con `SIGTSTP`; `kill` y
+`tgkill` usan el modelo de un hilo por grupo (sin hilos reales) y `SIGKILL` no
+se prueba porque no se puede capturar ni ignorar.
+
+Después del signal y antes del preempt, `matrix-smoke.sh` ejecuta
+`qemu/poll-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `POLL=0` lo omite y,
+si falta `python3`, se omite con un aviso. El test espera `kernel> `, envía
+`poll` y exige `poll ok`, `epoll ok` y `poll: status=0` (en cualquier orden)
+más el prompt siguiente. El builtin hace `fork` + `execve` de `/bin/polltest`:
+el fixture se bloquea en `poll(read_fd, POLLIN, -1)` hasta que un hijo escribe,
+verifica el payload y repite el intercambio con
+`epoll_create1`/`epoll_ctl(ADD)`/`epoll_wait(-1)`, comprobando `events` y
+`data`. El padre cosecha con `wait4(WNOHANG)` + `sched_yield`. No necesita
+busybox. Limitaciones: timeout positivo aproximado por ticks del LAPIC; sin
+`epoll_create`, `EPOLLET`, `EPOLLONESHOT` ni anidamiento de epoll; `ppoll`
+ignora la máscara y las señales pendientes devuelven `EINTR`.
+
+Tras el smoke interactivo, el ash, el signal y el poll, `matrix-smoke.sh` ejecuta
+`qemu/preempt-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `PREEMPT=0` lo
+omite. El test arranca la ESP, espera `kernel> `, envía `spin` y exige
+`spin: parent alive`, `spin done`, `spin: status=0` y al menos una línea
+`kernel: preempt `; después envía `exit` y comprueba
+`kernel: userland exit status=0`. El builtin `spin` hace `fork` + `execve` de
+`/bin/spin`, cuyo hijo gira 300M iteraciones sin syscalls: sin preempción el
+padre no recupera la CPU hasta que el hijo termina, así que la línea
+`kernel: preempt` es la prueba directa del cambio de tarea por timer. No
+necesita busybox y omite el paso si falta `python3` (con aviso).
+
+Tras el preempt y antes del screenshot, `matrix-smoke.sh` ejecuta
+`qemu/fpu-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `FPU=0` lo omite con
+un mensaje y, si falta `python3`, se omite con un aviso. El smoke arranca la
+ESP, espera `kernel> `, envía `fpu` y exige `fpu ok` y `fpu: status=0` (en
+cualquier orden) más el prompt siguiente; después envía `exit` y comprueba
+`kernel: userland exit status=0`. El builtin `fpu` hace `fork` + `execve` de
+`/bin/fpu`: el hijo carga XMM0..XMM7 con SSE2, los conserva durante 1000
+`sched_yield` y un spin sin syscalls, y verifica la copia; el padre reporta el
+estado con `wait4(WNOHANG)` + `sched_yield`. El test valida el `FXSAVE`/
+`FXRSTOR` por tarea y `CR4.OSFXSR` a través de syscalls y de la preempción por
+timer. No necesita busybox. Limitación: sin XSAVE/AVX; `CR4.OSXSAVE` se limpia,
+una instrucción AVX provoca `#UD` y el fixture solo usa XMM (SSE2).
+
+El smoke de la región alta (`qemu/high-smoke.py`) se ejecuta tras el fpu y
+antes del screenshot con `ACCEL=tcg` y el mismo `TIMEOUT`; `HIGH=0` lo omite y,
+si falta `python3`, se omite con un aviso. Espera `kernel> `, envía `highmem`
+y exige `highmem: ok`, `highmem: status=0` y el prompt siguiente. El fixture
+usa `mmap` anónimo en la región de 64 GiB, comprueba W^X (`EINVAL`),
+`mprotect`/`munmap`, `EFAULT` en un `write` alto y que los hijos que tocan
+páginas read-only o desmunmapadas mueren con `SIGSEGV`. No necesita busybox y
+no debe ejecutarse como gate hasta que el kernel integre la región alta.
+
+Tras los boot smoke y antes del interactivo, `matrix-smoke.sh` ejecuta
+`qemu/virtio-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `VIRTIO=0` lo
+omite con un mensaje y, si falta `python3`, se omite con un aviso. El smoke
+crea un disco raw temporal de 1 MiB cuyo sector 0 empieza por `KERNEL0!` y lo
+adjunta con `-drive if=none,id=disk,file=<img>,format=raw` y
+`-device virtio-blk-pci,disable-modern=on,drive=disk`; además añade
+`-device virtio-rng-pci,disable-modern=on`. Exige
+`kernel: virtio-blk capacity=2048`,
+`kernel: virtio-blk sector0=0x000000004e52454b` (primer dword little-endian de
+`KERN`) y `kernel: virtio-rng ok`, termina QEMU, verifica que la imagen no
+cambió y la borra junto con las variables OVMF temporales. Limitación: cubre
+solo el self-test de lectura del boot y la inicialización del RNG;
+`write_sectors` y `fill_random` existen pero no se ejercitan en el arranque. El
+disco del smoke no es ext4, así que el boot registra `kernel: ext4 none`.
+
+Después del virtio y antes del interactivo, `matrix-smoke.sh` ejecuta
+`qemu/ext4-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `EXT4=0` lo omite,
+igual que si falta `python3` o `mkfs.ext4`. El smoke crea un directorio
+temporal con `hello.txt` (`hello from ext4\n`) y `subdir/`, genera una imagen
+de 16 MiB con `mkfs.ext4 -q -F -b 4096 -d <dir> <img> 16M`, la adjunta como
+`-device virtio-blk-pci,disable-modern=on,drive=disk` y exige
+`kernel: ext4 mounted`, `ls /mnt` (`hello.txt`, `subdir`),
+`cat /mnt/hello.txt` (`hello from ext4`) y
+`kernel: userland exit status=0`. Limpia siempre la imagen, el árbol temporal
+y las variables OVMF. Limitación: valida montaje y lectura, no escritura,
+journal, overlay ni page cache.
+
+Después del ext4 y antes del interactivo, `matrix-smoke.sh` ejecuta
+`qemu/overlay-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `OVERLAY=0` lo
+omite, igual que si falta `python3` o el fixture `userland/build/busybox`. El
+smoke espera `kernel> `, comprueba el lower con `ls /overlay`
+(`hello.txt`, `dir`) y `cat /overlay/hello.txt` (`hello from overlay`), entra
+en ash con `bb sh` y valida copy-up/whiteout: `echo new > /overlay/new.txt`,
+`cat /overlay/new.txt` (`new`), `rm /overlay/hello.txt` (crea el whiteout
+`.wh.hello.txt` en el upper) y `cat /overlay/hello.txt`, que debe fallar con
+ENOENT (`No such file` o `cat: error`). Un `true` posterior restaura `$?`
+porque `exit` sin argumentos devuelve el estado del último comando; después
+exige `bb: status=0` y el prompt `kernel> `, y el `exit` final
+`kernel: userland exit status=0`. Limitaciones del overlay: sin xattrs/ACL,
+directorios opacos, redirect, rename ni copia de metadatos de directorios; el
+workdir se valida pero no se usa.
+
 ## 2. Requisitos
 
 - Linux x86_64 con `bash`, `timeout` y `grep`.
+- `python3` para los smokes virtio, ext4, overlay, interactivo, ash, signal,
+  poll, preempt, fpu y high (solo biblioteca estándar). Si falta,
+  `matrix-smoke.sh` omite el paso con un aviso; con `INTERACTIVE=1` explícito
+  el fallo es intencionado. Los smokes virtio, ext4, overlay, ash, signal,
+  poll, preempt, fpu y high también se omiten sin `python3`.
+- `e2fsprogs` (`mkfs.ext4`) para el smoke ext4; sin él se omite con aviso.
+- Espacio en `TMPDIR` para el disco raw temporal de 1 MiB del smoke virtio, la
+  imagen de 16 MiB del smoke ext4 y las copias temporales de `OVMF_VARS`.
+- `userland/build/busybox` (fixture opcional, no versionado) para los smokes
+  ash, signal y overlay (`bb sh`). Sin él, `ash-smoke.py` y `overlay-smoke.py`
+  imprimen `skipped (busybox fixture missing)` y salen con 0, y
+  `matrix-smoke.sh` omite ambos con un mensaje; el smoke signal necesita que
+  busybox esté dentro de la imagen generada (`cargo xtask image`).
 - Rust **1.100.0** vía rustup; `rust-toolchain.toml` fija toolchain, targets y
   componentes. Si `cargo` no resuelve, usa `source scripts/env.sh`.
 - `qemu-system-x86_64`.
@@ -71,6 +219,15 @@ test -f target/x86_64-unknown-uefi/release/kernel-uefi.efi
 # Staging de la ESP para el smoke (debug por defecto).
 cargo xtask image
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+python3 repos/kernel-tests/qemu/virtio-smoke.py
+python3 repos/kernel-tests/qemu/ext4-smoke.py
+python3 repos/kernel-tests/qemu/overlay-smoke.py
+python3 repos/kernel-tests/qemu/interactive-smoke.py
+python3 repos/kernel-tests/qemu/ash-smoke.py
+python3 repos/kernel-tests/qemu/signal-smoke.py
+python3 repos/kernel-tests/qemu/preempt-smoke.py
+python3 repos/kernel-tests/qemu/fpu-smoke.py
+python3 repos/kernel-tests/qemu/high-smoke.py
 ```
 
 El build UEFI deja el PE en:
@@ -86,11 +243,33 @@ no mezclar su salida con un staging release que se quiera conservar.
 ## 4. Matriz local
 
 ```bash
-# TCG + KVM (si /dev/kvm) + screenshot.
+# TCG + KVM (si /dev/kvm) + interactivo + screenshot.
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo boot, sin screenshot (job de PR).
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Matriz sin el smoke virtio, ext4, overlay, el interactivo, el ash, el signal,
+# el poll, el preempt, el fpu o el high.
+VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+INTERACTIVE=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+ASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+SIGNAL=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+POLL=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+PREEMPT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+FPU=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+HIGH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Solo el smoke virtio legacy (disco temporal de 1 MiB + virtio-rng).
+python3 repos/kernel-tests/qemu/virtio-smoke.py
+
+# Solo el smoke ext4 read-only sobre virtio-blk (imagen real de 16 MiB).
+python3 repos/kernel-tests/qemu/ext4-smoke.py
+
+# Solo el smoke de la demo overlay (lower, copy-up y whiteout; necesita busybox).
+python3 repos/kernel-tests/qemu/overlay-smoke.py
 
 # Forzar solo TCG en una máquina con KVM.
 KVM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -99,8 +278,18 @@ KVM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 | Variable | Defecto | Uso |
 |---|---|---|
 | `SCREENSHOT` | `1` | `0` omite `cargo xtask screenshot` |
+| `OVERLAY` | `1` | `0` omite el smoke overlay; sin fixture busybox se omite igualmente |
+| `INTERACTIVE` | `1` | `0` omite el smoke interactivo |
+| `ASH` | `1` | `0` omite el smoke ash; sin fixture busybox se omite igualmente |
+| `SIGNAL` | `1` | `0` omite el smoke de señales y Ctrl-C |
+| `POLL` | `1` | `0` omite el smoke de poll/epoll bloqueante |
+| `PREEMPT` | `1` | `0` omite el smoke de preempción por timer |
+| `FPU` | `1` | `0` omite el smoke de estado FPU/SSE2 por tarea |
+| `HIGH` | `1` | `0` omite el smoke de la región alta de usuario |
+| `VIRTIO` | `1` | `0` omite el smoke virtio legacy (blk + rng) |
+| `EXT4` | `1` | `0` omite el smoke ext4 read-only; también se omite sin `mkfs.ext4` |
 | `KVM` | `1` | `0` no prueba KVM aunque exista `/dev/kvm` |
-| `TIMEOUT` | `60` | segundos por arranque (`boot-smoke.sh`) |
+| `TIMEOUT` | `60` | segundos por arranque y para los smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu y high |
 | `QEMU` | `qemu-system-x86_64` | binario de QEMU |
 | `OVMF_CODE` | ruta Arch | firmware UEFI |
 | `OVMF_VARS` | ruta Arch | variables UEFI |
@@ -117,9 +306,14 @@ El screenshot escribe `/tmp/kernel-screenshot.ppm` y
 (comportamiento de `cargo xtask screenshot`), aunque pases otra `IMAGE`; usa
 `SCREENSHOT=0` si no aplica.
 
+Los smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt,
+fpu y high no escriben un log propio: anuncian su progreso por stdout y, si fallan,
+imprimen las últimas 40 líneas de la consola serie (y el `stderr` de QEMU) por
+stderr. `SERIAL_LOG=<ruta>` guarda la consola cruda en todos ellos.
+
 ## 5. Líneas serie esperadas
 
-Salida observada en F0.2b (los valores exactos dependen de QEMU/OVMF):
+Salida observada en F0/L0 (los valores exactos dependen de QEMU/OVMF):
 
 ```text
 kernel: boot ok
@@ -133,6 +327,20 @@ kernel: acpi madt cpus=2 entries=9
 kernel: acpi mcfg entries=1
 kernel: paging activating
 kernel: paging active
+kernel: timer post-cr3
+kernel: virtio-blk sector0=0x000000004e52454b
+kernel: virtio-blk capacity=2048
+kernel: virtio-rng ok
+kernel: entering userland
+kernel>
+hello.txt
+hello from tmpfs
+pid 1
+child pid 2
+wait pid=2 status=7
+hello from exec
+run: status=0
+kernel: userland exit status=0
 ```
 
 `boot-smoke.sh` exige estos patrones antes de dar el test por bueno:
@@ -152,6 +360,181 @@ kernel: paging active
 esperan, pero el smoke no los exige. Si falta un patrón, el script imprime las
 últimas 40 líneas del log y sale con código 1. El éxito se anuncia como
 `boot-smoke: OK`.
+
+Con el disco y el RNG virtio del smoke, la secuencia incluye además
+`kernel: virtio-blk sector0=0x000000004e52454b`,
+`kernel: virtio-blk capacity=2048` (1 MiB = 2048 sectores de 512 bytes) y
+`kernel: virtio-rng ok` antes de `kernel: processes ok`, con
+`kernel: ext4 none` porque ese disco no contiene ext4. Sin dispositivo, el
+boot normal registra `kernel: virtio-blk none`, `kernel: ext4 none` y
+`kernel: virtio-rng none`. `virtio-smoke.py` exige las dos líneas del disco y
+la del RNG, y comprueba después que la imagen sigue empezando por `KERNEL0!`.
+El smoke ext4 exige `kernel: ext4 mounted` y ejercita `ls`/`cat` sobre `/mnt`.
+
+`interactive-smoke.py` espera el prompt `kernel> `, envía `ls\r`,
+`cat /hello.txt\r`, `pid\r`, `fork\r`, `run\r` y `exit\r`, y exige `hello.txt`,
+`hello from tmpfs`, `pid 1`, los dos marcadores del ciclo fork/wait
+`child pid 2` y `wait pid=2 status=7`, los dos del ciclo fork/exec/wait
+`hello from exec` y `run: status=0` (todos en cualquier orden) y
+`kernel: userland exit status=0`. Tras `fork` y `run` espera ambos marcadores y
+el prompt siguiente antes de enviar el comando siguiente (en particular, `exit`
+solo se envía cuando la shell vuelve a estar lista). El `TIMEOUT` es global para
+todo el arranque y los comandos; si no llega una marca, imprime las últimas
+líneas recibidas, mata QEMU y sale con código 1. El script siempre termina QEMU y
+borra el tmpfile de variables OVMF, también en caso de fallo. Su éxito se anuncia
+como `interactive-smoke: OK`.
+
+`ash-smoke.py` es el test e2e de aceptación F1/F2 con la ash interactiva de
+busybox. Espera `kernel> `, envía `bb sh\r` y, tras el prompt de ash
+(`/ # `, `/proc # ` o `# `, según el cwd), ejecuta `ls /\r`,
+`cat /hello.txt\r`, `ls -l /hello.txt\r`, `echo hi\r`,
+`mount -t proc proc /proc\r`, `ls /proc\r`, `cat /proc/version\r`,
+`umount /proc\r` y `exit\r`. Exige `hello.txt`, `hello from tmpfs`, el modo
+`-rw-r--r--` y el tamaño 17 de `ls -l`, `hi`, `uptime` y `version`,
+`Linux version`, `bb: status=0` y el prompt `kernel> ` final. Falla si el
+arranque de ash imprime `can't access tty; job control turned off`: con
+termios real y `TIOCGPGRP`/`TIOCSPGRP` sobre `/dev/tty`, ash se convierte en el
+grupo de primer plano y activa job control. El `TIMEOUT` es global; en fallo
+imprime las últimas 40 líneas de la consola, termina QEMU y borra el tmpfile de
+variables OVMF. Su éxito se anuncia como `ash-smoke: OK`. Si el fixture
+`userland/build/busybox` no existe imprime
+`ash-smoke: skipped (busybox fixture missing)` y sale con 0. Limitaciones: la
+entrega de `SIGCHLD` es mínima; `SIGINT` se entrega por la consola (`Ctrl-C`),
+pero `SIGTSTP` no suspende ni reanuda (no hay `stop`/`cont`). La secuencia
+observada es:
+
+```text
+kernel> bb sh
+/ # ls /
+bin        dev        etc        hello.txt  motd       proc       tmp
+/ # cat /hello.txt
+hello from tmpfs
+/ # ls -l /hello.txt
+-rw-r--r--    1 0        0               17 Jan  1  1970 /hello.txt
+/ # echo hi
+hi
+/ # mount -t proc proc /proc
+/ # ls /proc
+1            filesystems  mounts       uptime
+cmdline      meminfo      self         version
+/ # cat /proc/version
+Linux version 0.1.0 (kavrion) #1
+/ # umount /proc
+/ # exit
+bb: status=0
+kernel>
+```
+
+`signal-smoke.py` es el test e2e de señales básicas y `Ctrl-C`. Espera
+`kernel> `, envía `sig` y exige `sig handler ok`, `sig ignore ok` y
+`sig: status=0` (en cualquier orden) más el prompt siguiente; el builtin hace
+`fork` + `execve("/bin/sig")` y el fixture cubre `rt_sigaction`/`rt_sigreturn`
+con `SIGUSR1`, `SIG_IGN` para `SIGTERM`, `kill` sobre el propio proceso y el
+estado de salida cosechado con `wait4`. Después entra en ash con `bb sh`, envía
+`cat\r`, espera 0,8 s y escribe el byte crudo `0x03` (`VINTR`) directamente en
+el stdin de QEMU; la consola debe entregar `SIGINT` al grupo de primer plano y
+devolver el prompt `# `. Ejecuta `echo after\r` y exige la salida `after` y el
+prompt, sale de ash con `exit\r` (`bb: status=0` y `kernel> `) y por último
+`exit\r` (`kernel: userland exit status=0`). En fallo imprime las últimas 40
+líneas de la consola, termina QEMU y borra el tmpfile de variables OVMF; su
+éxito se anuncia como `signal-smoke: OK`. Necesita busybox en la imagen
+(`bb sh`). Limitaciones: no hay `stop`/`cont` ni suspensión con `SIGTSTP`;
+`kill`/`tgkill` usan un hilo por grupo (sin hilos reales) y `SIGKILL` no se
+prueba porque no se puede capturar ni ignorar. Salida esperada (el eco de
+`cat` y del byte de control puede variar; las líneas asíncronas
+`kernel: enosys`/`kernel: preempt` no forman parte del contrato):
+
+```text
+kernel> sig
+sig handler ok
+sig ignore ok
+sig: status=0
+kernel> bb sh
+/ # cat
+/ # echo after
+after
+/ # exit
+bb: status=0
+kernel> exit
+kernel: userland exit status=0
+```
+
+`preempt-smoke.py` es el test e2e de la preempción por timer. Espera
+`kernel> `, envía `spin` y exige, en este orden, `spin: parent alive`,
+`spin done` y `spin: status=0`; además busca al menos una línea
+`kernel: preempt ` desde el momento en que envió `spin` (la primera preempción
+puede ocurrir antes de que el padre imprima su marcador). Después espera el
+prompt, envía `exit` y exige `kernel: userland exit status=0`. El builtin
+`spin` hace `fork` y el hijo ejecuta `execve("/bin/spin")`: 300M iteraciones
+de usuario sin syscalls. El padre imprime `spin: parent alive` y hace polling
+con `wait4(WNOHANG)` + `sched_yield`; sin preempción no vuelve a ejecutar hasta
+que el hijo termina, por lo que la línea del kernel demuestra el cambio de
+tarea desde la IRQ 32. El `TIMEOUT` es global (60 s por defecto); en fallo
+imprime las últimas 40 líneas de la consola, termina QEMU y borra el tmpfile de
+variables OVMF. Su éxito se anuncia como `preempt-smoke: OK`. No necesita
+busybox ni el fixture `userland/build/busybox`. Salida esperada (los valores de
+`from`/`to` dependen del orden de planificación):
+
+```text
+kernel> spin
+kernel: preempt 1 from=2 to=1
+kernel: preempt 2 from=1 to=2
+spin: parent alive
+...
+spin done
+spin: status=0
+kernel>
+exit
+kernel: userland exit status=0
+```
+
+`fpu-smoke.py` es el test e2e del estado FPU/SSE por tarea. Espera `kernel> `,
+envía `fpu` y exige `fpu ok` y `fpu: status=0` (el orden puede variar) y el
+prompt siguiente; después envía `exit` y comprueba
+`kernel: userland exit status=0`. El builtin `fpu` hace `fork` + `execve` de
+`/bin/fpu`, que carga XMM0..XMM7 con SSE2 `movdqu`, los mantiene vivos durante
+1000 `sched_yield` y un spin de 300M iteraciones sin syscalls, y verifica la
+copia. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime
+`fpu: status=<code>`. El paso demuestra que el kernel habilita SSE en ring 3
+(`CR4.OSFXSR`) y guarda/restaura el estado XMM por tarea con `FXSAVE`/`FXRSTOR`
+tanto en la entrada/salida de syscalls como en la preempción por timer. El
+`TIMEOUT` es global; en fallo imprime las últimas 40 líneas de la consola,
+termina QEMU y borra el tmpfile de variables OVMF. Su éxito se anuncia como
+`fpu-smoke: OK`. Si el kernel pierde los XMM, el hijo imprime `fpu mismatch` y
+sale con 1, o sufre `#UD` en el primer `movdqu`; en ambos casos faltan los
+marcadores. Limitación: no hay XSAVE/AVX; `CR4.OSXSAVE` se limpia y una
+instrucción AVX provoca `#UD`, así que el fixture solo usa SSE2 (XMM), no YMM.
+No necesita busybox.
+
+Salida esperada (el orden de `fpu ok` y `fpu: status=0` puede variar):
+
+```text
+kernel> fpu
+fpu ok
+fpu: status=0
+kernel>
+exit
+kernel: userland exit status=0
+```
+
+`run` hace `fork` y el hijo ejecuta `execve` (`rax = 59`) de `/bin/echo` con
+argv `["echo", "hello", "from", "exec"]` y entorno `NULL`; `/bin/echo` imprime
+`hello from exec\n` y el padre espera con `wait4` y escribe `run: status=0\n`.
+Syscalls que el kernel debe soportar para el smoke interactivo:
+
+| Syscall | Número | Uso en el smoke |
+|---|---|---|
+| `read` | 0 | lectura de la shell |
+| `write` | 1 | salida de los builtins, `fork` y `run` |
+| `close` | 3 | `ls` y `cat` |
+| `sched_yield` | 24 | espera no bloqueante del padre en `fork` |
+| `getpid` | 39 | `pid` y el hijo de `fork` |
+| `fork` | 57 | `fork` y `run` |
+| `execve` | 59 | `run` ejecuta `/bin/echo` |
+| `exit` | 60 | hijo de `fork` y `exit` de la shell |
+| `wait4` | 61 | `fork` y `run` |
+| `getdents64` | 217 | `ls` |
+| `openat` | 257 | `ls` y `cat` |
 
 ## 6. Screenshot
 
@@ -177,7 +560,7 @@ cópialo a `.github/workflows/ci.yml` en el repo del workspace.
 | `clippy` | `cargo clippy ... -D warnings` | caché de Rust |
 | `test` | `cargo test --workspace` | tests de host |
 | `uefi-offline` | `cargo xtask uefi --release --offline` | sube el PE UEFI |
-| `boot-smoke-tcg` | `cargo xtask image --release` + `matrix-smoke.sh` con `SCREENSHOT=0` | en runner con `/dev/kvm` también corre KVM |
+| `boot-smoke-tcg` | `cargo xtask image --release` + `matrix-smoke.sh` con `SCREENSHOT=0` | en runner con `/dev/kvm` también corre KVM; incluye los smokes virtio, ext4, overlay, interactivo, signal, poll, preempt, fpu, high y, si existe el fixture busybox, el ash |
 | `screenshot` | `cargo xtask screenshot` | sube PPM y log |
 
 Los runners hosted de GitHub no exponen `/dev/kvm`; para cobertura KVM hace
@@ -186,7 +569,7 @@ falta un runner self-hosted con el dispositivo. El workflow instala
 
 ## 8. Futuro: LTP y syzkaller
 
-F0.2b **no** ejecuta LTP ni syzkaller: ambos necesitan syscalls y un rootfs
+F0/L0 **no** ejecuta LTP ni syzkaller: ambos necesitan syscalls y un rootfs
 estable (F2/F3). El plan es:
 
 - **LTP subset** (`syscalls/`, `fs/`, `mm/`, `sched/`) en guest, con tarball
@@ -204,6 +587,7 @@ la documentación del proyecto, §4, §6 y §11.
 - Tests herméticos: sin red salvo el job explícito de pacman.
 - Todo fallo deja log y, si aplica, screenshot.
 - Un test que no se reproduce no cuenta.
-- Gate de merge: `fmt` + `clippy` + `host` + `uefi-offline` + `boot-tcg` +
-  `screenshot`.
+- Gate de merge: `fmt` + `clippy` + `host` + `uefi-offline` + `boot-tcg`
+  (incluye los smokes virtio, ext4, overlay, interactivo, signal, preempt y
+  fpu, y cuando existe el fixture busybox, el ash y el overlay) + `screenshot`.
 - La matriz completa y el estrés corren en nightly.

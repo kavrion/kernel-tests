@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
-# Matrix smoke for F0.2b: boot the staged ESP with TCG and, when /dev/kvm is
-# available, with KVM. Optionally verify the framebuffer pixels with
-# `cargo xtask screenshot`.
+# Matrix smoke for F0/L0: boot the staged ESP with TCG and, when /dev/kvm is
+# available, with KVM. Then run the legacy virtio-blk smoke, the read-only ext4
+# smoke, the overlay demo smoke and, optionally, the
+# interactive/ash/signal/poll/preempt/fpu/high smokes.
+# Optionally verify the framebuffer pixels with `cargo xtask screenshot`.
 #
 # Usage: matrix-smoke.sh [IMAGE]
 #   IMAGE   ESP directory or raw disk image (default: <workspace>/esp)
 #
 # Env:
 #   SCREENSHOT  (default 1; 0 skips cargo xtask screenshot)
+#   OVERLAY     (default 1; 0 skips the overlay demo smoke; it is also skipped
+#                when python3 or the busybox fixture is missing)
+#   INTERACTIVE (default 1; 0 skips the serial interactive smoke; when python3
+#                is missing it is skipped unless INTERACTIVE=1 was set explicitly)
+#   ASH         (default 1; 0 skips the interactive BusyBox ash smoke; it is
+#                also skipped when userland/build/busybox is missing)
+#   SIGNAL      (default 1; 0 skips the signal/Ctrl-C smoke; when python3 is
+#                missing it is skipped)
+#   POLL        (default 1; 0 skips the blocking poll/epoll smoke; when
+#                python3 is missing it is skipped)
+#   PREEMPT     (default 1; 0 skips the timer-preemption spin smoke; when
+#                python3 is missing it is skipped)
+#   FPU         (default 1; 0 skips the FPU/SSE2 state smoke; when python3 is
+#                missing it is skipped)
+#   HIGH        (default 1; 0 skips the high user region smoke; when python3
+#                is missing it is skipped)
+#   VIRTIO      (default 1; 0 skips the legacy virtio-blk smoke; when python3
+#                is missing it is skipped)
+#   EXT4        (default 1; 0 skips the read-only ext4 smoke; it is also
+#                skipped when python3 or mkfs.ext4 is missing)
 #   KVM         (default 1; 0 skips KVM even if /dev/kvm exists)
-#   TIMEOUT     (default 60; forwarded to boot-smoke.sh)
+#   TIMEOUT     (default 60; forwarded to boot-smoke.sh, virtio-smoke.py,
+#                ext4-smoke.py, overlay-smoke.py, interactive-smoke.py,
+#                ash-smoke.py, signal-smoke.py, poll-smoke.py,
+#                preempt-smoke.py, fpu-smoke.py and high-smoke.py)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -19,6 +44,23 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 workspace_root="$(cd -- "$script_dir/../../.." && pwd)"
 boot_smoke="$script_dir/boot-smoke.sh"
 image="${1:-$workspace_root/esp}"
+
+if [[ -n "${INTERACTIVE+x}" ]]; then
+  interactive_explicit=1
+else
+  interactive_explicit=0
+fi
+INTERACTIVE="${INTERACTIVE:-1}"
+ASH="${ASH:-1}"
+OVERLAY="${OVERLAY:-1}"
+SIGNAL="${SIGNAL:-1}"
+POLL="${POLL:-1}"
+PREEMPT="${PREEMPT:-1}"
+FPU="${FPU:-1}"
+HIGH="${HIGH:-1}"
+VIRTIO="${VIRTIO:-1}"
+EXT4="${EXT4:-1}"
+TIMEOUT="${TIMEOUT:-60}"
 
 if [[ ! -f "$boot_smoke" ]]; then
   echo "matrix-smoke: missing boot-smoke.sh at $boot_smoke" >&2
@@ -42,6 +84,14 @@ if ! command -v "$qemu_bin" >/dev/null 2>&1; then
   echo "matrix-smoke: QEMU not found: $qemu_bin (install qemu or set QEMU)" >&2
   exit 1
 fi
+
+case "$INTERACTIVE" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid INTERACTIVE=$INTERACTIVE (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
 
 log_dir="$workspace_root/target/kernel-tests"
 mkdir -p "$log_dir"
@@ -73,6 +123,221 @@ else
     exit 1
   fi
   run_boot kvm
+fi
+
+if [[ "$VIRTIO" == "0" ]]; then
+  echo "matrix-smoke: virtio smoke skipped (VIRTIO=0)"
+else
+  virtio_smoke="$script_dir/virtio-smoke.py"
+  if [[ ! -f "$virtio_smoke" ]]; then
+    echo "matrix-smoke: missing virtio-smoke.py at $virtio_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: virtio smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: virtio smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$virtio_smoke" "$image"; then
+      echo "matrix-smoke: virtio smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: virtio smoke OK"
+  fi
+fi
+
+if [[ "$EXT4" == "0" ]]; then
+  echo "matrix-smoke: ext4 smoke skipped (EXT4=0)"
+else
+  ext4_smoke="$script_dir/ext4-smoke.py"
+  if [[ ! -f "$ext4_smoke" ]]; then
+    echo "matrix-smoke: missing ext4-smoke.py at $ext4_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: ext4 smoke skipped (python3 not found)"
+  elif ! command -v mkfs.ext4 >/dev/null 2>&1; then
+    echo "matrix-smoke: ext4 smoke skipped (mkfs.ext4 not found)"
+  else
+    echo "matrix-smoke: ext4 smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$ext4_smoke" "$image"; then
+      echo "matrix-smoke: ext4 smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: ext4 smoke OK"
+  fi
+fi
+
+if [[ "$OVERLAY" == "0" ]]; then
+  echo "matrix-smoke: overlay smoke skipped (OVERLAY=0)"
+else
+  overlay_smoke="$script_dir/overlay-smoke.py"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  if [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: overlay smoke skipped (busybox fixture missing: $busybox_fixture)"
+  elif [[ ! -f "$overlay_smoke" ]]; then
+    echo "matrix-smoke: missing overlay-smoke.py at $overlay_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: overlay smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: overlay smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$overlay_smoke" "$image"; then
+      echo "matrix-smoke: overlay smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: overlay smoke OK"
+  fi
+fi
+
+if [[ "$INTERACTIVE" == "0" ]]; then
+  echo "matrix-smoke: interactive smoke skipped (INTERACTIVE=0)"
+else
+  interactive_smoke="$script_dir/interactive-smoke.py"
+  if [[ ! -f "$interactive_smoke" ]]; then
+    echo "matrix-smoke: missing interactive-smoke.py at $interactive_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    if [[ "$interactive_explicit" == "1" ]]; then
+      echo "matrix-smoke: python3 not found (required by explicit INTERACTIVE=1)" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: interactive smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: interactive smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$interactive_smoke" "$image"; then
+      echo "matrix-smoke: interactive smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: interactive smoke OK"
+  fi
+fi
+
+if [[ "$ASH" == "0" ]]; then
+  echo "matrix-smoke: ash smoke skipped (ASH=0)"
+else
+  ash_smoke="$script_dir/ash-smoke.py"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  if [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: ash smoke skipped (busybox fixture missing: $busybox_fixture)"
+  elif [[ ! -f "$ash_smoke" ]]; then
+    echo "matrix-smoke: missing ash-smoke.py at $ash_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: ash smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: ash smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$ash_smoke" "$image"; then
+      echo "matrix-smoke: ash smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: ash smoke OK"
+  fi
+fi
+
+if [[ "$SIGNAL" == "0" ]]; then
+  echo "matrix-smoke: signal smoke skipped (SIGNAL=0)"
+else
+  signal_smoke="$script_dir/signal-smoke.py"
+  if [[ ! -f "$signal_smoke" ]]; then
+    echo "matrix-smoke: missing signal-smoke.py at $signal_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: signal smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: signal smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$signal_smoke" "$image"; then
+      echo "matrix-smoke: signal smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: signal smoke OK"
+  fi
+fi
+
+if [[ "$POLL" == "0" ]]; then
+  echo "matrix-smoke: poll smoke skipped (POLL=0)"
+else
+  poll_smoke="$script_dir/poll-smoke.py"
+  if [[ ! -f "$poll_smoke" ]]; then
+    echo "matrix-smoke: missing poll-smoke.py at $poll_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: poll smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: poll smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$poll_smoke" "$image"; then
+      echo "matrix-smoke: poll smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: poll smoke OK"
+  fi
+fi
+
+if [[ "$PREEMPT" == "0" ]]; then
+  echo "matrix-smoke: preempt smoke skipped (PREEMPT=0)"
+else
+  preempt_smoke="$script_dir/preempt-smoke.py"
+  if [[ ! -f "$preempt_smoke" ]]; then
+    echo "matrix-smoke: missing preempt-smoke.py at $preempt_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: preempt smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: preempt smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$preempt_smoke" "$image"; then
+      echo "matrix-smoke: preempt smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: preempt smoke OK"
+  fi
+fi
+
+if [[ "$FPU" == "0" ]]; then
+  echo "matrix-smoke: fpu smoke skipped (FPU=0)"
+else
+  fpu_smoke="$script_dir/fpu-smoke.py"
+  if [[ ! -f "$fpu_smoke" ]]; then
+    echo "matrix-smoke: missing fpu-smoke.py at $fpu_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: fpu smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: fpu smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$fpu_smoke" "$image"; then
+      echo "matrix-smoke: fpu smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: fpu smoke OK"
+  fi
+fi
+
+if [[ "$HIGH" == "0" ]]; then
+  echo "matrix-smoke: high smoke skipped (HIGH=0)"
+else
+  high_smoke="$script_dir/high-smoke.py"
+  if [[ ! -f "$high_smoke" ]]; then
+    echo "matrix-smoke: missing high-smoke.py at $high_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: high smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: high smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$high_smoke" "$image"; then
+      echo "matrix-smoke: high smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: high smoke OK"
+  fi
 fi
 
 if [[ "${SCREENSHOT:-1}" == "0" ]]; then

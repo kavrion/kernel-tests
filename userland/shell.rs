@@ -1,0 +1,788 @@
+//! Minimal interactive shell for the L0 userland fixture (the initramfs init).
+//!
+//! Syscalls use the native x86_64 `syscall` instruction with the Linux ABI:
+//! rax = number; rdi, rsi, rdx, r10, r8, r9 = arguments; result in rax
+//! (negative values are -errno).
+
+#![no_std]
+#![no_main]
+
+use core::panic::PanicInfo;
+
+#[panic_handler]
+fn panic(_info: &PanicInfo<'_>) -> ! {
+    sys_exit(1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    loop {
+        write(b"kernel> ");
+        let mut line = [0u8; 128];
+        let mut len = 0;
+        loop {
+            let mut byte = 0u8;
+            if sys_read(&mut byte) != 1 {
+                sys_exit(1);
+            }
+            if byte == b'\r' || byte == b'\n' {
+                write(b"\n");
+                break;
+            }
+            if byte == 8 || byte == 127 {
+                if len > 0 {
+                    len -= 1;
+                    write(b"\x08 \x08");
+                }
+                continue;
+            }
+            write(&[byte]);
+            if len < line.len() {
+                line[len] = byte;
+                len += 1;
+            }
+        }
+        run(&line[..len]);
+    }
+}
+
+fn run(line: &[u8]) {
+    let line = trim(line);
+    if line.is_empty() {
+        return;
+    }
+    let (command, rest) = split_command(line);
+    match command {
+        b"help" => write(
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, bb, bsh, ls, cat, clear, exit\n",
+        ),
+        b"echo" => {
+            write(rest);
+            write(b"\n");
+        }
+        b"hello" => write(b"hello from kavrion userland\n"),
+        b"clear" => write(b"\x1b[2J\x1b[H"),
+        b"pid" => {
+            write(b"pid ");
+            write_u64(sys_getpid() as u64);
+            write(b"\n");
+        }
+        b"fork" => fork_builtin(),
+        b"run" => run_builtin(),
+        b"spin" => spin_builtin(),
+        b"fpu" => fpu_builtin(),
+        b"sig" => sig_builtin(),
+        b"poll" => poll_builtin(),
+        b"highmem" => highmem_builtin(),
+        b"bb" => busybox_builtin(rest),
+        b"bsh" => bsh_builtin(),
+        b"ls" => ls(rest),
+        b"cat" => cat(rest),
+        b"exit" => sys_exit(0),
+        _ => {
+            write(b"unknown command: ");
+            write(command);
+            write(b"\n");
+        }
+    }
+}
+
+/// Demonstrates fork/exit/wait without exec.
+///
+/// `fork` returns twice: the parent gets the child pid and the child gets 0
+/// with a private copy of the address space, continuing right after the
+/// syscall. The child prints its pid and exits with status 7; the parent
+/// reaps it and reports the decoded wait status.
+fn fork_builtin() {
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"fork: ", pid);
+        return;
+    }
+    if pid == 0 {
+        write(b"child pid ");
+        write_u64(sys_getpid() as u64);
+        write(b"\n");
+        sys_exit(7);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"fork: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"wait pid=");
+            write_u64(pid as u64);
+            write(b" status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/echo hello from exec` through execve.
+///
+/// The path literal and the stack-local argv array stay valid in the child's
+/// private copy of the address space until execve either replaces the image or
+/// returns. On failure the child is still running the shell image and exits
+/// with 1.
+fn run_builtin() {
+    let path = b"/bin/echo\0";
+    let arg0 = b"echo\0";
+    let arg1 = b"hello\0";
+    let arg2 = b"from\0";
+    let arg3 = b"exec\0";
+    let argv: [u64; 5] = [
+        arg0.as_ptr() as u64,
+        arg1.as_ptr() as u64,
+        arg2.as_ptr() as u64,
+        arg3.as_ptr() as u64,
+        0,
+    ];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"run: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"run: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"run: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"run: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/spin` through execve.
+///
+/// The child burns a long ring-3 loop with no syscalls; only timer preemption
+/// (or the end of the loop) can deschedule it. The parent prints
+/// `spin: parent alive` immediately after fork and then polls with
+/// `wait4(WNOHANG)` + `sched_yield`; once it reaps the child it reports the
+/// decoded exit status as `spin: status=<code>`.
+fn spin_builtin() {
+    let path = b"/bin/spin\0";
+    let arg0 = b"spin\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"spin: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"spin: exec ", result);
+        sys_exit(1);
+    }
+
+    write(b"spin: parent alive\n");
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"spin: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"spin: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/fpu` through execve.
+///
+/// The child loads XMM0..XMM7 with SSE2, keeps them live across 1000
+/// `sched_yield` syscalls and a long syscall-free spin, and verifies the saved
+/// snapshot: a correct per-task FXSAVE/FXRSTOR preserves the registers across
+/// syscalls and timer preemption. The parent polls with `wait4(WNOHANG)` +
+/// `sched_yield` and reports the decoded exit status as `fpu: status=<code>`.
+fn fpu_builtin() {
+    let path = b"/bin/fpu\0";
+    let arg0 = b"fpu\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"fpu: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"fpu: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"fpu: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"fpu: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/sig` through execve.
+///
+/// The child installs a `SIGUSR1` handler, checks delivery and `rt_sigreturn`,
+/// then verifies that `SIGTERM` set to `SIG_IGN` does not kill it. The parent
+/// polls with `wait4(WNOHANG)` + `sched_yield` and reports the decoded exit
+/// status as `sig: status=<code>`.
+fn sig_builtin() {
+    let path = b"/bin/sig\0";
+    let arg0 = b"sig\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"sig: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"sig: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"sig: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"sig: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/polltest` through execve.
+///
+/// The fixture blocks in `poll` and then `epoll_wait` until a forked child
+/// writes to an anonymous pipe. The parent polls with `wait4(WNOHANG)` +
+/// `sched_yield` and reports the decoded exit status as `poll: status=<code>`.
+fn poll_builtin() {
+    let path = b"/bin/polltest\0";
+    let arg0 = b"polltest\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"poll: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"poll: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"poll: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"poll: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/highmem` through execve.
+///
+/// The fixture validates the high user region (64 GiB VA), anonymous
+/// `mmap`/`munmap`/`mprotect`, `EFAULT` validation and `SIGSEGV` on user page
+/// faults. The parent polls with `wait4(WNOHANG)` + `sched_yield` and prints
+/// the decoded exit status as `highmem: status=<code>`; when the child is
+/// killed by a signal the raw wait status is appended so the smoke can tell
+/// that apart from a normal exit.
+fn highmem_builtin() {
+    let path = b"/bin/highmem\0";
+    let arg0 = b"highmem\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"highmem: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"highmem: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"highmem: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"highmem: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/busybox` through execve.
+///
+/// `bb` with no arguments prints the busybox version banner and exits. Up to
+/// [`BB_MAX_ARGS`] whitespace-separated arguments are copied into local
+/// NUL-terminated buffers of [`BB_ARG_SIZE`] bytes each; an argument that does
+/// not fit aborts the builtin with `bb: argument too long`. The parent polls
+/// with `wait4(WNOHANG)` + `sched_yield` and reports the exit status.
+fn busybox_builtin(rest: &[u8]) {
+    let path = b"/bin/busybox\0";
+    let arg0 = b"busybox\0";
+    // argv holds "busybox", up to BB_MAX_ARGS arguments and the NULL sentinel.
+    let mut argv = [0u64; BB_MAX_ARGS + 2];
+    let mut buffers = [[0u8; BB_ARG_SIZE]; BB_MAX_ARGS];
+    argv[0] = arg0.as_ptr() as u64;
+
+    let mut argc = 0;
+    let mut rest = trim(rest);
+    while !rest.is_empty() {
+        let (arg, tail) = split_command(rest);
+        if argc == BB_MAX_ARGS {
+            write(b"bb: too many arguments\n");
+            return;
+        }
+        if arg.len() >= BB_ARG_SIZE {
+            write(b"bb: argument too long\n");
+            return;
+        }
+        buffers[argc][..arg.len()].copy_from_slice(arg);
+        // buffers[argc][arg.len()] is the NUL terminator left by the zero
+        // initializer and stays valid for the child's execve.
+        argv[argc + 1] = buffers[argc].as_ptr() as u64;
+        argc += 1;
+        rest = trim(tail);
+    }
+    argv[argc + 1] = 0;
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"bb: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"bb: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"bb: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"bb: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Runs BusyBox `ash` non-interactively through execve.
+///
+/// The shell parser has no quoting, so the command line is fixed here:
+/// `busybox sh -c "echo hi"`. The path and every argument are static
+/// NUL-terminated literals referenced by a stack-local `[u64; 5]`; no
+/// allocation is involved. The parent polls with `wait4(WNOHANG)` +
+/// `sched_yield` and reports the exit status. Ash may need syscalls this
+/// kernel still lacks; the applet then prints its own error and the status
+/// makes the gap visible instead of hiding it.
+fn bsh_builtin() {
+    let path = b"/bin/busybox\0";
+    let arg0 = b"busybox\0";
+    let arg1 = b"sh\0";
+    let arg2 = b"-c\0";
+    let arg3 = b"echo hi\0";
+    let argv: [u64; 5] = [
+        arg0.as_ptr() as u64,
+        arg1.as_ptr() as u64,
+        arg2.as_ptr() as u64,
+        arg3.as_ptr() as u64,
+        0,
+    ];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"bsh: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"bsh: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"bsh: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"bsh: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+fn ls(rest: &[u8]) {
+    let mut path = first_arg(rest);
+    if path.is_empty() {
+        path = b"/";
+    }
+    let fd = sys_open(path, O_RDONLY | O_DIRECTORY);
+    if fd < 0 {
+        print_error(b"ls: ", fd);
+        return;
+    }
+    let mut buffer = [0u8; 2048];
+    loop {
+        let read = sys_getdents(fd, &mut buffer);
+        if read < 0 {
+            sys_close(fd);
+            print_error(b"ls: ", read);
+            return;
+        }
+        if read == 0 {
+            break;
+        }
+        let read = read as usize;
+        if read > buffer.len() {
+            // A well-behaved kernel never returns more bytes than requested.
+            break;
+        }
+        let mut offset = 0;
+        while offset < read {
+            if read - offset < DIRENT_HEADER {
+                break;
+            }
+            let record_len =
+                u16::from_le_bytes([buffer[offset + 16], buffer[offset + 17]]) as usize;
+            if record_len < DIRENT_HEADER
+                || record_len % 8 != 0
+                || record_len > read - offset
+            {
+                break;
+            }
+            let mut name_len = 0;
+            while 19 + name_len < record_len && buffer[offset + 19 + name_len] != 0 {
+                name_len += 1;
+            }
+            let name = &buffer[offset + 19..offset + 19 + name_len];
+            if name != b"." && name != b".." {
+                write(name);
+                write(b"\n");
+            }
+            offset += record_len;
+        }
+    }
+    sys_close(fd);
+}
+
+fn cat(rest: &[u8]) {
+    let path = first_arg(rest);
+    if path.is_empty() {
+        write(b"cat: missing file\n");
+        return;
+    }
+    let fd = sys_open(path, O_RDONLY);
+    if fd < 0 {
+        print_error(b"cat: ", fd);
+        return;
+    }
+    let mut buffer = [0u8; 512];
+    loop {
+        let read = sys_read_fd(fd, &mut buffer);
+        if read < 0 {
+            sys_close(fd);
+            print_error(b"cat: ", read);
+            return;
+        }
+        if read == 0 {
+            break;
+        }
+        let read = read as usize;
+        if read > buffer.len() {
+            // A well-behaved kernel never returns more bytes than requested.
+            break;
+        }
+        write(&buffer[..read]);
+    }
+    sys_close(fd);
+}
+
+fn first_arg(rest: &[u8]) -> &[u8] {
+    let (arg, _) = split_command(trim(rest));
+    arg
+}
+
+fn print_error(prefix: &[u8], errno: i64) {
+    write(prefix);
+    write(b"error ");
+    write_u64(errno.unsigned_abs());
+    write(b"\n");
+}
+
+fn trim(mut line: &[u8]) -> &[u8] {
+    while let Some((first, rest)) = line.split_first() {
+        if *first == b' ' || *first == b'\t' {
+            line = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((last, rest)) = line.split_last() {
+        if *last == b' ' || *last == b'\t' {
+            line = rest;
+        } else {
+            break;
+        }
+    }
+    line
+}
+
+fn split_command(line: &[u8]) -> (&[u8], &[u8]) {
+    for (index, byte) in line.iter().enumerate() {
+        if *byte == b' ' || *byte == b'\t' {
+            let mut rest = &line[index + 1..];
+            while let Some((first, tail)) = rest.split_first() {
+                if *first == b' ' || *first == b'\t' {
+                    rest = tail;
+                } else {
+                    break;
+                }
+            }
+            return (&line[..index], rest);
+        }
+    }
+    (line, &[])
+}
+
+fn write(bytes: &[u8]) {
+    let _ = syscall3(1, 1, bytes.as_ptr() as u64, bytes.len() as u64);
+}
+
+fn write_u64(mut value: u64) {
+    if value == 0 {
+        write(b"0");
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut len = 0;
+    while value > 0 {
+        digits[len] = b'0' + (value % 10) as u8;
+        value /= 10;
+        len += 1;
+    }
+    let mut out = [0u8; 20];
+    for index in 0..len {
+        out[index] = digits[len - 1 - index];
+    }
+    write(&out[..len]);
+}
+
+const AT_FDCWD: i64 = -100;
+const O_RDONLY: u64 = 0;
+const O_DIRECTORY: u64 = 0o200000;
+const ENAMETOOLONG: i64 = -36;
+const DIRENT_HEADER: usize = 19;
+const WNOHANG: u64 = 1;
+const BB_MAX_ARGS: usize = 8;
+const BB_ARG_SIZE: usize = 64;
+
+fn sys_read(byte: &mut u8) -> u64 {
+    syscall3(0, 0, byte as *mut u8 as u64, 1)
+}
+
+fn sys_read_fd(fd: i64, buffer: &mut [u8]) -> i64 {
+    syscall3(
+        0,
+        fd as u64,
+        buffer.as_mut_ptr() as u64,
+        buffer.len() as u64,
+    ) as i64
+}
+
+fn sys_open(path: &[u8], flags: u64) -> i64 {
+    const PATH_MAX: usize = 256;
+    if path.len() >= PATH_MAX {
+        return ENAMETOOLONG;
+    }
+    let mut buffer = [0u8; PATH_MAX];
+    buffer[..path.len()].copy_from_slice(path);
+    // The remaining zero at buffer[path.len()] terminates the path, which
+    // stays valid in this frame for the duration of the syscall.
+    syscall3(257, AT_FDCWD as u64, buffer.as_ptr() as u64, flags) as i64
+}
+
+fn sys_close(fd: i64) {
+    let _ = syscall3(3, fd as u64, 0, 0);
+}
+
+fn sys_getdents(fd: i64, buffer: &mut [u8]) -> i64 {
+    syscall3(
+        217,
+        fd as u64,
+        buffer.as_mut_ptr() as u64,
+        buffer.len() as u64,
+    ) as i64
+}
+
+fn sys_exit(status: u64) -> ! {
+    let _ = syscall3(60, status, 0, 0);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+fn sys_getpid() -> i64 {
+    syscall3(39, 0, 0, 0) as i64
+}
+
+fn sys_fork() -> i64 {
+    syscall3(57, 0, 0, 0) as i64
+}
+
+fn sys_wait4(pid: i64, status: &mut i32, options: u64) -> i64 {
+    // The status buffer is a 4-byte aligned local i32 for the duration of the
+    // syscall; the kernel writes the Linux wait status into it.
+    syscall4(61, pid as u64, status as *mut i32 as u64, options, 0) as i64
+}
+
+fn sys_sched_yield() {
+    let _ = syscall3(24, 0, 0, 0);
+}
+
+fn syscall3(number: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    let result: u64;
+    // SAFETY: `syscall` enters the kernel with the Linux x86_64 ABI and returns
+    // to the next instruction; rcx and r11 are clobbered by the instruction.
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            inlateout("rax") number => result,
+            in("rdi") a1,
+            in("rsi") a2,
+            in("rdx") a3,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    result
+}
+
+fn syscall4(number: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let result: u64;
+    // SAFETY: `syscall` enters the kernel with the Linux x86_64 ABI and returns
+    // to the next instruction; rcx and r11 are clobbered by the instruction.
+    // The fourth argument goes in r10, per that ABI.
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            inlateout("rax") number => result,
+            in("rdi") a1,
+            in("rsi") a2,
+            in("rdx") a3,
+            in("r10") a4,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    result
+}
