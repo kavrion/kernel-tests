@@ -3,8 +3,9 @@
 #
 # F0/L0 covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke, the
 # virtio, interactive, ash (when the fixture exists; includes fd redirection),
-# signal, poll/epoll, timer-preemption, FPU/SSE2 and high-user-region smokes,
-# and the framebuffer screenshot check. KVM is exercised by
+# signal, poll/epoll, timer-preemption, FPU/SSE2, high-user-region,
+# file-backed-mmap/CpioFs, dynamic hello-dyn/ld.so, bash/coreutils and
+# PTY/bash -i smokes, and the framebuffer screenshot check. KVM is exercised by
 # matrix-smoke.sh when the runner exposes /dev/kvm (self-hosted); GitHub-hosted
 # runners do not.
 # The Rust version below matches rust-toolchain.toml (1.100.0).
@@ -119,7 +120,8 @@ jobs:
         run: cargo xtask image --release
       - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
         # matrix-smoke.sh also runs virtio, interactive, ash (with
-        # redirections), signal, poll/epoll, preempt, fpu and high.
+        # redirections), signal, poll/epoll, preempt, fpu, high, filemap,
+        # dyn, bash and pty.
         run: bash repos/kernel-tests/qemu/matrix-smoke.sh
       - name: Upload boot logs
         if: always()

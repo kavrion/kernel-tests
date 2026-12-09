@@ -30,15 +30,20 @@ ejecuta con scripts de `qemu/` y `python3`.
 
 ## Estado
 
-**F0 completo, aceptación F1, bloque ABI inicial de F2 y F3 en curso**:
+**F0 completo, aceptación F1, bloque ABI inicial de F2, tests e2e de los
+Bloques 3, 4 y 6 preparados y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
 `wait4`); `poll`/`ppoll` con bloqueo real y `epoll_create1`/`epoll_ctl`/
 `epoll_wait` básicos; preempción por timer, estado FPU/SSE2 por tarea, fixture
 y smoke de la región alta de usuario (64 GiB VA, `mmap`/`mprotect`/`munmap`,
-`EFAULT` y `SIGSEGV`), ext4 read-only sobre virtio-blk y demo overlay
-`/overlay` con copy-up y whiteout:
+`EFAULT` y `SIGSEGV`), fixture y smoke de `mmap` file-backed (`/hello.txt` en
+tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` del initramfs), empaquetado de la
+closure dinámica mínima de `cache/rootfs` (incluida la de bash/coreutils del
+Bloque 4), fixture y smoke de PTY para el Bloque 6 (`/dev/ptmx`,
+`TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`, `/dev/pts/N` y `bash -i`), ext4 read-only
+sobre virtio-blk y demo overlay `/overlay` con copy-up y whiteout:
 `qemu/boot-smoke.sh` arranca `esp/` con OVMF y verifica arranque, framebuffer,
 memoria, paging, ACPI, APIC/timer, entrada a ring 3 y una shell interactiva con
 prompt `kernel> ` en serie. Verde en QEMU/OVMF.
@@ -220,6 +225,127 @@ tmpfile de variables OVMF; en éxito imprime `high-smoke: OK`. No debe
 ejecutarse contra un kernel sin la región alta: el fixture imprime
 `highmem: fail` y el smoke falla.
 
+`qemu/filemap-smoke.py` es el test e2e del `mmap` file-backed y del `CpioFs`
+del initramfs del Bloque 2 de F2. Arranca la misma ESP, espera `kernel> `,
+envía `filemap` y exige `filemap: ok` y `filemap: status=0` (en cualquier
+orden) más el prompt siguiente. El builtin hace `fork` +
+`execve("/bin/filemap")`; el fixture mapea `/hello.txt` (tmpfs) en solo
+lectura, comprueba el prefijo `hello from tmpfs\n` y lo desmapea, exige
+`EINVAL` para un `offset` no alineado y para `MAP_SHARED|PROT_WRITE`, y
+después mapea `/usr/bin/hello-dyn` desde el `CpioFs` montado en `/usr` con
+`PROT_READ|PROT_EXEC` y verifica el magic ELF. Si `/usr/bin/hello-dyn` no
+existe (`open` devuelve `ENOENT`), el fixture imprime `filemap: cpio skip`;
+el smoke lo acepta y lo registra en el log sin fallar, de modo que el camino
+tmpfs se valida aunque el kernel aún no haya montado el cpio. El padre cosecha
+con `wait4(WNOHANG)` + `sched_yield` e imprime `filemap: status=0`; si el
+fixture muere por señal, añade `raw=<status>`. Reutiliza
+`QemuSession`/`AnsiFilter` de `interactive-smoke.py` con `importlib`, usa solo
+la biblioteca estándar y no necesita busybox. Variables: `OVMF_CODE`,
+`OVMF_VARS`, `QEMU`, `TIMEOUT` (global), `ACCEL` y `SERIAL_LOG` (opcional). En
+fallo imprime las últimas 40 líneas de la consola, termina QEMU y borra el
+tmpfile de variables OVMF; en éxito imprime `filemap-smoke: OK`.
+
+`qemu/dyn-smoke.py` es el test e2e preparado para el Bloque 3 de F2
+(`PT_INTERP`, `ET_DYN`, auxv y `ld.so`). Arranca la misma ESP, espera
+`kernel> `, envía `dyn` y exige `hello dynamic` y `dyn: status=0` (en cualquier
+orden) más el prompt siguiente. El builtin `dyn` de la shell hace `fork` +
+`execve(59, "/usr/bin/hello-dyn", argv, NULL)`; el fixture es un `ET_DYN`
+dinámico cuyo `PT_INTERP` es `/lib64/ld-linux-x86-64.so.2`, imprime
+`hello dynamic\n` y sale con 0, y el padre cosecha con `wait4(WNOHANG)` +
+`sched_yield` e imprime `dyn: status=<code>` (con ` raw=<status>` si el hijo
+muere por señal). El builtin vive en `userland/shell.rs`; no hay un binario
+`/bin/dyn` en el cpio. Antes de arrancar, el smoke inspecciona
+`EFI/BOOT/initramfs.cpio` (formato `newc`) y falla con un mensaje claro si falta
+la closure dinámica (`usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2` o
+`usr/lib/libc.so.6`). Si el `execve` devuelve `ENOENT` (2, `dyn: exec error 2`)
+el error indica que el binario o el intérprete no están visibles en la imagen;
+si devuelve `ENOEXEC` (8, `dyn: exec error 8`) indica que el loader todavía no
+acepta `PT_INTERP`/`ET_DYN`. Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar y no
+necesita busybox. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
+(global), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime las últimas 40
+líneas de la consola, termina QEMU y borra el tmpfile de variables OVMF; en
+éxito imprime `dyn-smoke: OK`. Se ejecuta en la matriz con `DYN=1` (por
+defecto). No debe ejecutarse contra un kernel sin el loader dinámico integrado:
+falla con `ENOEXEC`, `ENOENT` o marcadores ausentes, así que no es un gate hasta
+que aterrice el Bloque 3.
+
+`qemu/bash-smoke.py` es el test e2e preparado para el Bloque 4 de F2 (`bash` y
+coreutils dinámicos). Arranca la misma ESP, espera `kernel> `, envía `bash` y
+exige `bash-ok`, `pipe-ok` y `bash: status=0` (en cualquier orden, con salto de
+línea final) más el prompt siguiente. El builtin `bash` de la shell hace `fork`
++ `execve(59, "/usr/bin/bash", ["bash", "-c", "echo bash-ok; echo pipe-ok |
+cat; ls /usr | head -n 1"], NULL)`; bash usa `ld.so`, `libc`, readline y
+ncurses, crea un pipe, ejecuta `cat` y `ls | head` y sale con 0, y el padre
+cosecha con `wait4(WNOHANG)` + `sched_yield` e imprime
+`bash: status=<code>` (con ` raw=<status>` si el hijo muere por señal). Antes de
+arrancar, el smoke inspecciona `EFI/BOOT/initramfs.cpio` (formato `newc`) y
+falla con un mensaje claro si falta la closure de bash/coreutils
+(`usr/bin/bash`, `lib64/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6`,
+`usr/lib/libreadline.so.8`, `usr/lib/libncursesw.so.6`, `usr/lib/libcap.so.2`,
+`usr/bin/cat`, `usr/bin/ls` o `usr/bin/head`). Si el `execve` devuelve `ENOENT`
+(2, `bash: exec error 2`) el error indica que el binario, el intérprete o una
+biblioteca no están visibles en la imagen; si devuelve `ENOEXEC` (8,
+`bash: exec error 8`) indica que el loader todavía no acepta `PT_INTERP`/
+`ET_DYN`. Reutiliza `QemuSession`/`AnsiFilter` de `interactive-smoke.py` con
+`importlib`, usa solo la biblioteca estándar y no necesita busybox. Variables:
+`OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (global), `ACCEL` y `SERIAL_LOG`
+(opcional). En fallo imprime las últimas 40 líneas de la consola, termina QEMU
+y borra el tmpfile de variables OVMF; en éxito imprime `bash-smoke: OK`. Se
+ejecuta en la matriz con `BASH=1` (por defecto). No debe ejecutarse contra un
+kernel sin el loader dinámico integrado: falla con `ENOEXEC`, `ENOENT` o
+marcadores ausentes, así que no es un gate hasta que aterrice el Bloque 4.
+
+`qemu/pty-smoke.py` es el test e2e preparado para el Bloque 6 de F2
+(`/dev/pts`, job control completo). Arranca la misma ESP, espera `kernel> `,
+envía `pty` y exige `pty-ok`, `pty: ok` y `pty: status=0` (en cualquier orden)
+más el prompt siguiente. El builtin `pty` de la shell hace `fork` +
+`execve(59, "/bin/pty", ["pty", NULL])`; el fixture abre `/dev/ptmx` con
+`O_RDWR`, desbloquea el esclavo con `ioctl(TIOCSPTLCK)` y obtiene `N` con
+`ioctl(TIOCGPTN)`, construye `/dev/pts/<N>` en un buffer fijo, abre el esclavo
+y hace `fork`. El hijo llama a `setsid`, `ioctl(slave, TIOCSCTTY, 0)` y
+`dup2(slave, 0/1/2)`, cierra ambos fds y ejecuta `/usr/bin/bash` con
+`["bash", "-i", NULL]` y entorno `["TERM=dumb", "PS1=pty$ ", NULL]`. El padre
+cierra el esclavo, escribe `echo pty-ok\n` al maestro, refleja el transcript
+del PTY en la consola y lee con `poll` (timeout acotado por intentos) hasta
+ver el eco de la línea y la salida `pty-ok`; después escribe `exit\n`, cosecha
+con `wait4(WNOHANG)` + `sched_yield` e imprime `pty: ok\n`. Cualquier fallo de
+`open`/`ioctl` produce `pty: fail <step> <errno>` (por ejemplo
+`pty: fail open-master 2` si falta `/dev/ptmx`) y sale con 1. Antes de
+arrancar, el smoke inspecciona `EFI/BOOT/initramfs.cpio` (formato `newc`) y
+falla con un mensaje claro si falta `bin/pty` o la closure de bash
+(`usr/bin/bash`, el intérprete `ld-linux-x86-64.so.2`, `libc.so.6`, readline
+o ncursesw). Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar y no
+necesita busybox. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
+(global), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime las últimas 40
+líneas de la consola, termina QEMU y borra el tmpfile de variables OVMF; en
+éxito imprime `pty-smoke: OK`. Se ejecuta en la matriz con `PTY=1` (por
+defecto). No debe ejecutarse contra un kernel sin `/dev/ptmx`, `/dev/pts/N` y
+los ioctls del Bloque 6: falla con `pty: fail open-master`, `open-slave` o
+`ptnum`, así que no es un gate hasta que aterrice la integración. Limitación:
+`bash -i` arranca con `TERM=dumb` y no se prueba `Ctrl-Z`/`fg`
+(`SIGTSTP`/`stop`/`cont` siguen ausentes en el kernel).
+
+`userland/build.sh` copia la closure dinámica mínima desde `cache/rootfs` del
+workspace al initramfs cuando ese directorio existe: `usr/bin/hello-dyn`,
+`lib64/ld-linux-x86-64.so.2`, `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6`
+y, si existen, `usr/lib/ld-linux-x86-64.so.2` y `usr/lib/libm.so.6`. Desde el
+Bloque 4 añade además `usr/bin/bash`, `ls`, `cat`, `grep`, `sort`, `wc`,
+`head`, `env`, `id`, `uname`, `echo`, `pwd`, `true`, `false` y `sleep` (solo
+los que existan en la cache) y las bibliotecas `libreadline.so.8`,
+`libncursesw.so.6`, `libcap.so.2` y `libpcre2-8.so.0`. Conserva symlinks y
+modos con `cp -a`, crea los directorios necesarios, informa
+`cache rootfs: incluida (N archivos, M de bash/coreutils)` o
+`cache rootfs: no encontrada` y nunca copia el rootfs completo (27 MB). Si la
+cache trae bash, la verificación del cpio exige `usr/bin/bash` y
+`usr/lib/libreadline.so.8`; si falta alguno, avisa de que `bash-smoke.py`
+fallará. El cpio resultante incluye esos ficheros para que el kernel pueda
+montar el initramfs como `CpioFs` en `/usr`, `/lib` y `/lib64`. El fixture
+estático `bin/pty` (desde `userland/pty.rs`) se empaqueta siempre; además
+`pty-smoke.py` exige `usr/bin/bash` y la closure de readline/ncursesw.
+`build.sh` verifica `bin/pty` en el cpio como el resto de fixtures.
+
 `qemu/virtio-smoke.py` es el smoke e2e de los drivers legacy virtio-blk y
 virtio-rng. Arranca la ESP con un disco raw temporal de 1 MiB (`mkstemp`) cuyo
 sector 0 empieza por `KERNEL0!`, adjuntado con
@@ -317,9 +443,26 @@ smoke de `poll`/`epoll` (`POLL=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke de preempción por timer (`PREEMPT=0` lo omite), el smoke de
 estado FPU/SSE2 por tarea (`FPU=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke de la región alta de usuario (`HIGH=0` lo omite; si falta
-`python3` se omite con un aviso) y `cargo xtask screenshot` (`SCREENSHOT=0` lo
-omite). Los smokes virtio, ext4, overlay, interactivo, ash, signal, poll,
-preempt, fpu y high usan `ACCEL=tcg` y heredan `TIMEOUT`.
+`python3` se omite con un aviso), el smoke de `mmap` file-backed y `CpioFs`
+(`FILEMAP=0` lo omite; si falta `python3` se omite con un aviso), el smoke
+dinámico `qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con
+un aviso), el smoke de bash/coreutils `qemu/bash-smoke.py` después del dyn
+(`BASH=0` lo omite; si falta `python3` se omite con un aviso), el smoke de PTY
+`qemu/pty-smoke.py` después del bash (`PTY=0` lo omite; si falta `python3` se
+omite con un aviso) y `cargo xtask screenshot` (`SCREENSHOT=0` lo omite). Los
+smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
+high, filemap, dyn, bash y pty usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke
+dyn falla si falta `dyn-smoke.py`; con el kernel actual, sin el loader de
+`PT_INTERP`, el paso falla con un mensaje de `ENOEXEC`/marcadores ausentes
+hasta que aterrice el Bloque 3. El smoke bash falla si falta `bash-smoke.py` o
+si la imagen no lleva la closure de bash/coreutils; con un kernel que aún no
+ejecuta binarios dinámicos falla con `ENOEXEC`/marcadores ausentes. El smoke
+pty falla si falta `pty-smoke.py`, si la imagen no lleva `bin/pty` o la closure
+de bash, o si el kernel aún no expone `/dev/ptmx`, `/dev/pts/N` y los ioctls
+del Bloque 6 (`pty: fail open-master`, `open-slave` o `ptnum`). `BASH` es una
+variable especial de bash: para omitir el paso hay que exportarla en el entorno
+del comando (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`), porque el
+script recupera el valor original desde `/proc/$$/environ`.
 La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
 
 ## Uso
@@ -330,7 +473,8 @@ cargo xtask image
 cargo xtask screenshot
 
 # Matriz: TCG + KVM (si /dev/kvm) + virtio + ext4 + overlay + interactivo +
-# ash + signal + poll + preempt + fpu + high + screenshot
+# ash + signal + poll + preempt + fpu + high + filemap + dyn + bash + pty +
+# screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
@@ -370,8 +514,20 @@ python3 repos/kernel-tests/qemu/fpu-smoke.py
 # Solo el smoke de la región alta de usuario (mmap/mprotect/munmap + SIGSEGV)
 python3 repos/kernel-tests/qemu/high-smoke.py
 
+# Solo el smoke de mmap file-backed (tmpfs + CpioFs del initramfs)
+python3 repos/kernel-tests/qemu/filemap-smoke.py
+
+# Solo el smoke dinámico (hello-dyn + ld.so; requiere el loader del Bloque 3)
+python3 repos/kernel-tests/qemu/dyn-smoke.py
+
+# Solo el smoke de bash/coreutils dinámicos (requiere el Bloque 4 integrado)
+python3 repos/kernel-tests/qemu/bash-smoke.py
+
+# Solo el smoke de PTY y bash -i (requiere el Bloque 6 integrado)
+python3 repos/kernel-tests/qemu/pty-smoke.py
+
 # Matriz sin smoke virtio, ext4, overlay, interactivo, ash, signal, poll,
-# preempt, fpu o high
+# preempt, fpu, high, filemap, dyn, bash o pty
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -382,6 +538,10 @@ POLL=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PREEMPT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 FPU=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 HIGH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+FILEMAP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+DYN=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+PTY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Desde kernel-tests, con una ESP concreta
 ./qemu/boot-smoke.sh ../../esp
@@ -396,6 +556,10 @@ python3 qemu/poll-smoke.py ../../esp
 python3 qemu/preempt-smoke.py ../../esp
 python3 qemu/fpu-smoke.py ../../esp
 python3 qemu/high-smoke.py ../../esp
+python3 qemu/filemap-smoke.py ../../esp
+python3 qemu/dyn-smoke.py ../../esp
+python3 qemu/bash-smoke.py ../../esp
+python3 qemu/pty-smoke.py ../../esp
 ```
 
 `boot-smoke.sh` acepta una ESP o una imagen de disco y usa `ACCEL=tcg` por
@@ -405,9 +569,10 @@ disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
 Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `boot-smoke.sh` usa además `OVMF_VARS_TMP` y `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
-`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `VIRTIO`, `EXT4`,
-`KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y `CARGO` para el
-screenshot).
+`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
+`DYN`, `BASH`, `PTY`, `VIRTIO`, `EXT4`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE`
+y `OVMF_VARS` (y `CARGO` para el screenshot). `BASH` se recupera del entorno
+original porque bash la sobrescribe con la ruta del shell.
 `virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
 cruda). `ext4-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta
 `mkfs.ext4`.
@@ -422,7 +587,19 @@ busybox (`bb sh`) en la imagen. `poll-smoke.py` acepta las comunes más
 `SERIAL_LOG` (opcional) y no necesita busybox. `preempt-smoke.py` acepta las comunes más
 `SERIAL_LOG` (opcional) y no necesita busybox. `fpu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y
 tampoco necesita busybox. `high-smoke.py` acepta las comunes más `SERIAL_LOG`
-(opcional) y no necesita busybox. Por defecto se usan
+(opcional) y no necesita busybox. `filemap-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional), no necesita busybox y acepta `filemap: cpio skip`
+cuando el kernel no expone aún el `CpioFs` en `/usr`. `dyn-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y falla con un mensaje
+claro si la imagen no contiene `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`
+o `usr/lib/libc.so.6`. `bash-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional), no necesita busybox y falla con un mensaje claro si la imagen no
+contiene la closure de bash/coreutils (`usr/bin/bash`, `libreadline.so.8`,
+`libncursesw.so.6`, `libcap.so.2`, `libc.so.6`, el intérprete y los coreutils
+`cat`/`ls`/`head`). `pty-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional), no necesita busybox y falla con un mensaje claro si la imagen no
+contiene `bin/pty` o la closure de bash, o si el guest reporta
+`pty: fail open-master`/`open-slave`/`ptnum`. Por defecto se usan
 `/usr/share/edk2/x64/OVMF_*.4m.fd`, `qemu-system-x86_64`, `ACCEL=tcg` y 60
 segundos.
 
@@ -448,7 +625,28 @@ y antes del screenshot se ejecuta `fpu-smoke.py` con
 ejecuta `high-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `HIGH=0` lo
 omite con un mensaje y, si falta `python3`, se omite con un aviso. El smoke
 falla si falta `high-smoke.py`, porque la imagen ya incluye el fixture
-`/bin/highmem`.
+`/bin/highmem`. Después del high y antes del screenshot se ejecuta
+`filemap-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `FILEMAP=0` lo omite
+con un mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si
+falta `filemap-smoke.py`, porque la imagen ya incluye el fixture
+`/bin/filemap`; `filemap: cpio skip` se registra pero no hace fallar el paso.
+Después del filemap y antes del screenshot se ejecuta `dyn-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `DYN=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `dyn-smoke.py` y
+exige `hello dynamic` y `dyn: status=0`; con un kernel sin `PT_INTERP` falla con
+`ENOEXEC` o marcadores ausentes (preparado para el Bloque 3). Después del dyn y
+antes del screenshot se ejecuta `bash-smoke.py` con `ACCEL=tcg` y el mismo
+`TIMEOUT`; `BASH=0` lo omite con un mensaje y, si falta `python3`, se omite con
+un aviso. El smoke falla si falta `bash-smoke.py` y exige `bash-ok`, `pipe-ok`
+y `bash: status=0`; con un kernel sin loader dinámico o sin la closure falla
+con `ENOEXEC`, `ENOENT` o marcadores ausentes (preparado para el Bloque 4).
+Después del bash y antes del screenshot se ejecuta `pty-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `PTY=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `pty-smoke.py`, si la
+imagen no lleva `bin/pty` o la closure de bash, o si el kernel no expone
+`/dev/ptmx`, `/dev/pts/N` y los ioctls `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`;
+exige `pty-ok`, `pty: ok`, `pty: status=0` y el prompt siguiente (preparado
+para el Bloque 6).
 
 La matriz F0/L0, los requisitos de OVMF/QEMU, las líneas serie esperadas y el
 workflow de CI están documentados en `ci/README.md`; el boceto ejecutable es

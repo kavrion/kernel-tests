@@ -14,8 +14,20 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 - Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`;
   `cargo xtask image` la genera en `esp/` en la raíz del workspace.
 - `python3` para los smokes interactivos, virtio, ext4, overlay, ash, signal,
-  poll, preempt, fpu y high. `matrix-smoke.sh` los omite con un aviso si falta, salvo
-  que se haya pedido explícitamente el paso interactivo.
+  poll, preempt, fpu, high, filemap, dyn, bash y pty. `matrix-smoke.sh` los
+  omite con un aviso si falta, salvo que se haya pedido explícitamente el paso
+  interactivo.
+- `cache/rootfs` (fixture del workspace, fuera de este repo) para que el cpio
+  incluya `usr/bin/hello-dyn`, la closure de bash/coreutils y las bibliotecas
+  del `CpioFs`; si no existe, `build.sh` genera el initramfs sin esa closure y
+  `filemap` imprime `filemap: cpio skip`, que el smoke acepta. `dyn-smoke.py`,
+  `bash-smoke.py` y `pty-smoke.py` son más estrictos: inspeccionan el cpio y
+  fallan con un mensaje claro si faltan `usr/bin/hello-dyn`,
+  `lib64/ld-linux-x86-64.so.2` o `usr/lib/libc.so.6`, o la closure de bash
+  (`usr/bin/bash`, `libreadline.so.8`, `libncursesw.so.6`, `libcap.so.2`, los
+  coreutils `cat`/`ls`/`head` y el intérprete). `pty-smoke.py` exige además
+  `bin/pty` (lo empaqueta `build.sh` siempre) y la closure de bash para
+  `bash -i`.
 - `e2fsprogs` (`mkfs.ext4`) para el smoke ext4; si falta, el paso se omite con
   un aviso y código 0.
 - `userland/build/busybox` (fixture opcional, no versionado) para el smoke
@@ -35,6 +47,10 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 | `preempt-smoke.py` | Preempción por timer con `spin`: exige `kernel: preempt `. | No |
 | `fpu-smoke.py` | Estado FPU/SSE2 por tarea con `fpu`: `fpu ok` y `fpu: status=0`. | No |
 | `high-smoke.py` | Región alta de usuario (64 GiB) con `highmem`: `mmap`/`mprotect`/`munmap`, W^X (`EINVAL`), `EFAULT` y `SIGSEGV` en hijos; exige `highmem: ok` y `highmem: status=0`. Falla contra un kernel sin la región alta. | No |
+| `filemap-smoke.py` | `mmap` file-backed con `filemap`: `/hello.txt` en tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` de `/usr`; exige `filemap: ok` y `filemap: status=0` y acepta/registra `filemap: cpio skip`. | No |
+| `dyn-smoke.py` | Bloque 3: `dyn` ejecuta `/usr/bin/hello-dyn` (`ET_DYN` con `PT_INTERP` a `ld.so`); exige `hello dynamic` y `dyn: status=0` y falla con un mensaje claro si el cpio no lleva la closure dinámica. | No |
+| `bash-smoke.py` | Bloque 4: `bash` ejecuta `/usr/bin/bash -c` con `echo` y un pipeline hacia `cat`; exige `bash-ok`, `pipe-ok` y `bash: status=0` y falla con un mensaje claro si el cpio no lleva bash/readline/coreutils. | No |
+| `pty-smoke.py` | Bloque 6: `pty` abre `/dev/ptmx`, desbloquea el esclavo (`TIOCSPTLCK`), obtiene `N` (`TIOCGPTN`), abre `/dev/pts/<N>`, hace `setsid`/`TIOCSCTTY`/`dup2` y ejecuta `bash -i`; exige `pty-ok`, `pty: ok` y `pty: status=0` y falla claro si faltan `bin/pty`, la closure de bash o `/dev/ptmx`. | No |
 | `virtio-smoke.py` | virtio-blk legacy de lectura (disco temporal de 1 MiB) y virtio-rng. | No |
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
@@ -42,8 +58,19 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 
 `matrix-smoke.sh` ejecuta, en este orden: boot TCG, boot KVM si `/dev/kvm` está
 disponible, virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
-high y screenshot.
-Los logs de boot quedan en `target/kernel-tests/`.
+high, filemap, dyn, bash, pty y screenshot.
+Los logs de boot quedan en `target/kernel-tests/`. El paso dyn se ejecuta por
+defecto (`DYN=1`) y requiere el loader de `PT_INTERP` del Bloque 3: contra el
+kernel actual falla con `ENOEXEC` o marcadores ausentes, y se omite con
+`DYN=0`. El paso bash se ejecuta por defecto (`BASH=1`), va después del dyn y
+requiere la closure de bash/coreutils en la imagen y el loader dinámico
+integrado; se omite con `BASH=0` (exportada en el entorno del comando, porque
+bash sobrescribe la variable `BASH` con la ruta del shell) y falla con
+`ENOEXEC`/`ENOENT`/marcadores ausentes si aún no está integrado el Bloque 4.
+El paso pty se ejecuta por defecto (`PTY=1`), va después del bash y requiere
+`/dev/ptmx`, `/dev/pts/N` y los ioctls del Bloque 6; se omite con `PTY=0` y
+falla con `pty: fail open-master`/`open-slave`/`ptnum` si aún no está
+integrado.
 
 ## Uso
 
@@ -65,6 +92,10 @@ python3 repos/kernel-tests/qemu/poll-smoke.py
 python3 repos/kernel-tests/qemu/preempt-smoke.py
 python3 repos/kernel-tests/qemu/fpu-smoke.py
 python3 repos/kernel-tests/qemu/high-smoke.py
+python3 repos/kernel-tests/qemu/filemap-smoke.py
+python3 repos/kernel-tests/qemu/dyn-smoke.py
+python3 repos/kernel-tests/qemu/bash-smoke.py
+python3 repos/kernel-tests/qemu/pty-smoke.py
 python3 repos/kernel-tests/qemu/virtio-smoke.py
 python3 repos/kernel-tests/qemu/ext4-smoke.py
 python3 repos/kernel-tests/qemu/overlay-smoke.py
@@ -83,6 +114,10 @@ python3 poll-smoke.py ../esp
 python3 preempt-smoke.py ../esp
 python3 fpu-smoke.py ../esp
 python3 high-smoke.py ../esp
+python3 filemap-smoke.py ../esp
+python3 dyn-smoke.py ../esp
+python3 bash-smoke.py ../esp
+python3 pty-smoke.py ../esp
 python3 virtio-smoke.py ../esp
 python3 ext4-smoke.py ../esp
 python3 overlay-smoke.py ../esp
@@ -96,8 +131,11 @@ consola cruda).
 
 `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con un valor por
 defecto propio. `matrix-smoke.sh` añade `KVM`, `VIRTIO`, `EXT4`, `OVERLAY`,
-`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH` y
-`SCREENSHOT`; cada uno se omite con `0`.
+`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
+`DYN`, `BASH`, `PTY` y `SCREENSHOT`; cada uno se omite con `0`. `BASH` es una
+variable especial de bash, así que el script recupera el valor exportado desde
+`/proc/$$/environ`; para omitir el paso hay que pasarla en el entorno
+(`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`).
 `ext4-smoke.py` se omite solo si falta `mkfs.ext4` (o `python3` en la matriz).
 `overlay-smoke.py` se omite si falta `userland/build/busybox` (o `python3` en la
 matriz) porque necesita `bb sh`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem y genera
-# build/initramfs.cpio.
+# build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem/filemap/pty
+# y genera build/initramfs.cpio.
 #
 # Uso:
 #   bash build.sh          # o ./build.sh
@@ -14,10 +14,19 @@
 #   build/sig.elf          ELF estático x86_64 con entry en 0x400000
 #   build/polltest.elf     ELF estático x86_64 con entry en 0x400000
 #   build/highmem.elf      ELF estático x86_64 con entry en 0x400000
+#   build/filemap.elf      ELF estático x86_64 con entry en 0x400000
+#   build/pty.elf          ELF estático x86_64 con entry en 0x400000
 #   build/initramfs.cpio   archivo newc con init, bin/echo, bin/spin, bin/fpu,
-#                          bin/sig, bin/polltest y bin/highmem (y bin/busybox más los
-#                          symlinks bin/<applet> -> busybox si existe
-#                          build/busybox)
+#                          bin/sig, bin/polltest, bin/highmem, bin/filemap y
+#                          bin/pty
+#                          (y bin/busybox más los symlinks bin/<applet> ->
+#                          busybox si existe build/busybox; y la closure
+#                          dinámica mínima de cache/rootfs, si existe)
+#
+# La closure dinámica copia solo usr/bin/hello-dyn, lib64/ y lib/
+# ld-linux-x86-64.so.2, usr/lib/libc.so.6, los binarios de bash/coreutils de
+# usr/bin y sus bibliotecas (libreadline, libncursesw, libcap, libpcre2-8)
+# cuando existen. Nunca copia cache/rootfs entero.
 set -euo pipefail
 
 # --- Toolchain ---------------------------------------------------------------
@@ -65,12 +74,12 @@ fi
 
 # --- Compilación -------------------------------------------------------------
 mkdir -p build
-rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/initramfs.cpio
+rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/initramfs.cpio
 
 echo
 echo "== rustc =="
 set -x
-for program in hello shell echo spin fpu sig polltest highmem; do
+for program in hello shell echo spin fpu sig polltest highmem filemap pty; do
     "$RUSTC" \
         --edition 2024 \
         --target x86_64-unknown-none \
@@ -87,8 +96,8 @@ done
 set +x
 
 # --- Initramfs ---------------------------------------------------------------
-# init at the root; echo, spin, fpu, sig, polltest and highmem under bin/
-# (newc, no "./" prefix).
+# init at the root; echo, spin, fpu, sig, polltest, highmem, filemap and pty
+# under bin/ (newc, no "./" prefix).
 rm -rf build/initramfs-root
 mkdir -p build/initramfs-root/bin
 cp build/shell.elf build/initramfs-root/init
@@ -105,6 +114,97 @@ cp build/polltest.elf build/initramfs-root/bin/polltest
 chmod 0755 build/initramfs-root/bin/polltest
 cp build/highmem.elf build/initramfs-root/bin/highmem
 chmod 0755 build/initramfs-root/bin/highmem
+cp build/filemap.elf build/initramfs-root/bin/filemap
+chmod 0755 build/initramfs-root/bin/filemap
+cp build/pty.elf build/initramfs-root/bin/pty
+chmod 0755 build/initramfs-root/bin/pty
+
+# Optional dynamic closure: when cache/rootfs exists in the workspace, copy
+# only the files hello-dyn needs so the kernel can mount the initramfs as
+# CpioFs on /usr, /lib and /lib64. The full rootfs (~27 MB) is never copied.
+# cp -a preserves symlinks and modes; the optional entries are skipped.
+cache_included=0
+cache_rootfs="$workspace_root/cache/rootfs"
+cache_count=0
+cache_bash_count=0
+if [[ -d "$cache_rootfs" ]]; then
+    cache_required=(
+        usr/bin/hello-dyn
+        lib64/ld-linux-x86-64.so.2
+        lib/ld-linux-x86-64.so.2
+        usr/lib/libc.so.6
+    )
+    cache_optional=(
+        usr/lib/ld-linux-x86-64.so.2
+        usr/lib/libm.so.6
+    )
+    # Bloque 4: bash y coreutils dinámicos de Arch. Solo se copian los que
+    # existan en la cache; libc/libm ya vienen en las listas anteriores.
+    cache_bash_bins=(
+        usr/bin/bash
+        usr/bin/ls
+        usr/bin/cat
+        usr/bin/grep
+        usr/bin/sort
+        usr/bin/wc
+        usr/bin/head
+        usr/bin/env
+        usr/bin/id
+        usr/bin/uname
+        usr/bin/echo
+        usr/bin/pwd
+        usr/bin/true
+        usr/bin/false
+        usr/bin/sleep
+    )
+    cache_bash_libs=(
+        usr/lib/libreadline.so.8
+        usr/lib/libncursesw.so.6
+        usr/lib/libcap.so.2
+        usr/lib/libpcre2-8.so.0
+    )
+
+    # Copy one cache entry preserving symlinks and modes. Returns 1 when the
+    # optional entry does not exist so the caller can skip it.
+    copy_cache_entry() {
+        local relative="$1"
+        if [[ ! -e "$cache_rootfs/$relative" ]]; then
+            return 1
+        fi
+        mkdir -p "build/initramfs-root/$(dirname -- "$relative")"
+        cp -a "$cache_rootfs/$relative" "build/initramfs-root/$relative"
+        cache_count=$((cache_count + 1))
+        return 0
+    }
+
+    for relative in "${cache_required[@]}"; do
+        if [[ ! -e "$cache_rootfs/$relative" ]]; then
+            echo "error: cache rootfs sin '$relative'" >&2
+            exit 1
+        fi
+        copy_cache_entry "$relative"
+    done
+    for relative in "${cache_optional[@]}"; do
+        copy_cache_entry "$relative" || true
+    done
+    for relative in "${cache_bash_bins[@]}" "${cache_bash_libs[@]}"; do
+        if copy_cache_entry "$relative"; then
+            cache_bash_count=$((cache_bash_count + 1))
+        fi
+    done
+    cache_included=1
+    echo
+    echo "cache rootfs: incluida ($cache_count archivos, $cache_bash_count de bash/coreutils)"
+    if [[ ! -e build/initramfs-root/usr/bin/bash ]]; then
+        echo "aviso: cache rootfs sin usr/bin/bash; bash-smoke.py fallará" >&2
+    fi
+    if [[ ! -e build/initramfs-root/usr/lib/libreadline.so.8 ]]; then
+        echo "aviso: cache rootfs sin usr/lib/libreadline.so.8; bash-smoke.py fallará" >&2
+    fi
+else
+    echo
+    echo "cache rootfs: no encontrada"
+fi
 
 # Optional fixture: a static busybox dropped in build/ is packaged as
 # /bin/busybox. The source binary stays untracked (build/ is ignored); the
@@ -154,7 +254,7 @@ echo
 echo "== verificación =="
 
 CPIO_FILE="build/initramfs.cpio"
-ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf)
+ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf)
 
 if command -v file >/dev/null 2>&1; then
     file "${ELF_FILES[@]}"
@@ -197,8 +297,10 @@ if command -v readelf >/dev/null 2>&1; then
 fi
 
 # Sanidad: el initramfs contiene init, bin, bin/echo, bin/spin, bin/fpu,
-# bin/sig, bin/polltest y bin/highmem (y bin/busybox más los symlinks de
-# applets si se copió).
+# bin/sig, bin/polltest, bin/highmem, bin/filemap y bin/pty (y bin/busybox más los
+# symlinks de applets si se copió; y usr/bin/hello-dyn + usr/lib/libc.so.6
+# cuando cache/rootfs está presente, más usr/bin/bash y
+# usr/lib/libreadline.so.8 si la cache los trae).
 CPIO_ENTRIES=""
 CPIO_VERBOSE=""
 if command -v bsdcpio >/dev/null 2>&1; then
@@ -218,9 +320,19 @@ echo
 echo "contenido del initramfs:"
 printf '%s\n' "$CPIO_ENTRIES"
 
-required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem)
+required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/pty)
 if [[ "$busybox_included" == "1" ]]; then
     required_entries+=(bin/busybox)
+fi
+if [[ "$cache_included" == "1" ]]; then
+    required_entries+=(usr/bin/hello-dyn usr/lib/libc.so.6)
+    # Bloque 4: si la cache trae bash, el cpio debe llevar bash y readline.
+    if [[ -e "$cache_rootfs/usr/bin/bash" ]]; then
+        required_entries+=(usr/bin/bash)
+    fi
+    if [[ -e "$cache_rootfs/usr/lib/libreadline.so.8" ]]; then
+        required_entries+=(usr/lib/libreadline.so.8)
+    fi
 fi
 
 for entry in "${required_entries[@]}"; do
@@ -255,10 +367,19 @@ ls -l "${ELF_FILES[@]}" "$CPIO_FILE"
 if [[ "$busybox_included" == "1" ]]; then
     ls -l build/initramfs-root/bin/busybox
 fi
+if [[ "$cache_included" == "1" ]]; then
+    for extra in usr/bin/hello-dyn usr/lib/libc.so.6 usr/bin/bash \
+        usr/lib/libreadline.so.8 usr/lib/libncursesw.so.6 \
+        usr/lib/libcap.so.2 usr/lib/libpcre2-8.so.0; do
+        if [[ -e "build/initramfs-root/$extra" ]]; then
+            ls -l "build/initramfs-root/$extra"
+        fi
+    done
+fi
 for elf in "${ELF_FILES[@]}"; do
     printf '%-20s %s bytes\n' "$elf" "$(stat -c %s "$elf")"
 done
 printf '%-20s %s bytes\n' "$CPIO_FILE" "$(stat -c %s "$CPIO_FILE")"
 
 echo
-echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf y build/initramfs.cpio generados"
+echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/pty.elf y build/initramfs.cpio generados"

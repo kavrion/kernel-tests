@@ -22,11 +22,37 @@ payload y repite el intercambio con `epoll_create1`/`epoll_ctl(ADD)`/
 región alta de usuario de 64 GiB (`0x0000_0010_0000_0000`) con `mmap`
 anónimo, `mprotect`/`munmap`, `EINVAL` para W^X, `EFAULT` en `write` y
 `SIGSEGV` en hijos que tocan páginas read-only o desmunmapadas, y escribe
-`highmem: ok\n`. El initramfs se empaqueta como `newc` con
-`init` (copia de `shell.elf`), `bin/echo` (copia de `echo.elf`), `bin/spin`
-(copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de
-`sig.elf`), `bin/polltest` (copia de `polltest.elf`) y `bin/highmem` (copia
-de `highmem.elf`), incluyendo el directorio `bin`. Si existe `build/busybox`, un
+`highmem: ok\n`. `filemap.rs` es `/bin/filemap`: mapea `/hello.txt` (tmpfs) en
+solo lectura, prueba `EINVAL` con `offset` no alineado y con
+`MAP_SHARED|PROT_WRITE`, y mapea `/usr/bin/hello-dyn` desde el `CpioFs` del
+initramfs para comprobar el magic ELF (`filemap: cpio ok`, o
+`filemap: cpio skip` si aún no está montado). `pty.rs` es `/bin/pty`: abre
+`/dev/ptmx`, desbloquea el esclavo con `TIOCSPTLCK`, obtiene `N` con
+`TIOCGPTN`, abre `/dev/pts/<N>`, y en el hijo hace `setsid`/`TIOCSCTTY`/
+`dup2` y ejecuta `bash -i` con `TERM=dumb`; el padre escribe
+`echo pty-ok`, lee el maestro con `poll` y cosecha al hijo. El builtin `dyn`
+ejecuta
+`/usr/bin/hello-dyn` (`ET_DYN` con `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`)
+para el test del Bloque 3; no hay binario `/bin/dyn`, el builtin vive en la
+shell. El builtin `bash` ejecuta `/usr/bin/bash -c "echo bash-ok; echo pipe-ok
+| cat; ls /usr | head -n 1"` para el test del Bloque 4 (bash y coreutils
+dinámicos, con pipe y `fork`/`exec`/`wait` internos de bash), con argv fijo
+porque el parser no admite comillas. El initramfs se empaqueta como
+`newc` con `init` (copia de `shell.elf`), `bin/echo` (copia de `echo.elf`),
+`bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig`
+(copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`),
+`bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de
+`filemap.elf`) y `bin/pty` (copia de `pty.elf`), incluyendo el directorio
+`bin`. Si existe
+`cache/rootfs` en el workspace, se añade además la closure dinámica mínima
+(`usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
+`lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6` y, si están,
+`usr/lib/ld-linux-x86-64.so.2` y `usr/lib/libm.so.6`) y la closure de
+bash/coreutils del Bloque 4 (`usr/bin/bash`, `ls`, `cat`, `grep`, `sort`,
+`wc`, `head`, `env`, `id`, `uname`, `echo`, `pwd`, `true`, `false`, `sleep` y
+`usr/lib/libreadline.so.8`, `libncursesw.so.6`, `libcap.so.2`,
+`libpcre2-8.so.0`, solo los que existan). Si existe
+`build/busybox`, un
 busybox estático oficial, se añade además `bin/busybox`, los builtins `bb`
 (argumentos libres) y `bsh` (ash no interactiva con argv fijo) de la shell
 permiten ejecutarlo, y se crean symlinks relativos de applets
@@ -46,15 +72,17 @@ recorrerlos con `ls` y leerlos con `cat`.
 | Archivo | Descripción |
 |---|---|
 | `hello.rs` | Fixture de compatibilidad: `#![no_std]`, `#![no_main]`, `_start`, panic handler, wrappers `int 0x80`. |
-| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`) y de busybox (`bb [args]`, `bsh`). |
+| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `dyn`, `bash`) y de busybox (`bb [args]`, `bsh`). |
 | `echo.rs` | Programa `/bin/echo`: `_start` naked, stack inicial SysV, `strlen` acotado y `write`/`exit` por `syscall`. |
 | `spin.rs` | Programa `/bin/spin`: `_start` naked, bucle de usuario con `core::hint::black_box` sin syscalls y `write`/`exit` al terminar. |
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
 | `sig.rs` | Programa `/bin/sig`: `rt_sigaction` de `SIGUSR1` con handler + restorer naked (`rt_sigreturn`), comprobación de la entrega y `SIGTERM` ignorado con `SIG_IGN`. |
 | `polltest.rs` | Programa `/bin/polltest`: `poll` y `epoll_wait` bloqueantes sobre pipes, hijo con spin de ~100M iteraciones, verificación de `pollfd.revents` y `epoll_event.data`, y marcadores `poll ok`/`epoll ok`. |
 | `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta de 64 GiB, patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
+| `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF y marcadores `filemap: cpio ok`/`cpio skip`/`ok`/`fail`. |
+| `pty.rs` | Programa `/bin/pty`: `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i`; marcadores `pty: ok`/`pty: fail`. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila, crea el cpio y verifica el resultado. |
+| `build.sh` | Compila, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils) si existe, crea el cpio y verifica el resultado. |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -63,7 +91,9 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `build/sig.elf` | Salida generada: ELF64 estático de `/bin/sig`. |
 | `build/polltest.elf` | Salida generada: ELF64 estático de `/bin/polltest`. |
 | `build/highmem.elf` | Salida generada: ELF64 estático de `/bin/highmem`. |
-| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`) y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
+| `build/filemap.elf` | Salida generada: ELF64 estático de `/bin/filemap`. |
+| `build/pty.elf` | Salida generada: ELF64 estático de `/bin/pty`. |
+| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/pty` (copia de `pty.elf`), la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
 | `build/busybox` | Fixture opcional, **no generado ni versionado** (`build/` está ignorado): busybox estático oficial que `build.sh` empaqueta como `/bin/busybox` y como destino de los symlinks de applets. |
 
 ## Requisitos
@@ -91,7 +121,7 @@ El script:
 2. Compila con:
 
    ```bash
-   for program in hello shell echo spin fpu sig polltest highmem; do
+   for program in hello shell echo spin fpu sig polltest highmem filemap pty; do
        rustc --edition 2024 --target x86_64-unknown-none \
            -C panic=abort -C relocation-model=static \
            -C strip=symbols \
@@ -106,8 +136,22 @@ El script:
 3. Crea un staging con `init` (copia de `shell.elf`), `bin/`, `bin/echo`
    (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia
    de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de
-   `polltest.elf`) y `bin/highmem` (copia de `highmem.elf`), los siete
-   ejecutables del initramfs (0755). Si existe `build/busybox`,
+   `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
+   (copia de `filemap.elf`) y `bin/pty` (copia de `pty.elf`), los ejecutables
+   del initramfs (0755). Si
+    existe `cache/rootfs` en el workspace, copia con `cp -a` la closure
+    dinámica mínima a `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
+    `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6` y, cuando están,
+    `usr/lib/ld-linux-x86-64.so.2` y `usr/lib/libm.so.6`; desde el Bloque 4
+    copia además los binarios de bash/coreutils que existan (`bash`, `ls`,
+    `cat`, `grep`, `sort`, `wc`, `head`, `env`, `id`, `uname`, `echo`, `pwd`,
+    `true`, `false`, `sleep`) y `usr/lib/libreadline.so.8`,
+    `libncursesw.so.6`, `libcap.so.2` y `libpcre2-8.so.0`. Crea los
+    directorios que falten, informa
+    `cache rootfs: incluida (N archivos, M de bash/coreutils)` (o
+    `cache rootfs: no encontrada`), avisa si falta `bash` o `readline` y nunca
+    copia el rootfs completo. Si existe
+   `build/busybox`,
    lo copia a `bin/busybox` (0755), crea en `bin/` symlinks relativos a
    `busybox` para los applets útiles (`ls`, `cat`, `sh`, `pwd`, `true`, `false`,
    `mkdir`, `rmdir`, `rm`, `mv`, `cp`, `ln`, `sleep`, `mount`, `umount`, `ps`,
@@ -120,31 +164,44 @@ El script:
    incluir `bin` y los symlinks.
 4. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
-   `fpu.elf`, `sig.elf`, `polltest.elf` y `highmem.elf`, que exista el
-   segmento R-X en `0x400000`, que `.bss` de `hello.elf` sea `NOBITS`, y que
-   el cpio contenga `init`, `bin`, `bin/echo`, `bin/spin`, `bin/fpu`,
-   `bin/sig`, `bin/polltest`, `bin/highmem` y, cuando se copió, `bin/busybox`
-   y cada `bin/<applet>`. Con `bsdcpio -itv` (o `cpio -itv`)
+   `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf` y
+   `pty.elf`, que exista el segmento R-X en `0x400000`, que `.bss` de
+   `hello.elf` sea `NOBITS`, y que el cpio contenga `init`, `bin`, `bin/echo`,
+    `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`, `bin/highmem`,
+    `bin/filemap` y `bin/pty`, la
+    closure de cache (`usr/bin/hello-dyn` y `usr/lib/libc.so.6`) cuando existe,
+    `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae, y,
+    cuando se copió, `bin/busybox` y cada `bin/<applet>`. Con
+   `bsdcpio -itv` (o `cpio -itv`)
    comprueba además que `bin/ls` y `bin/sh` (y el resto de applets) aparecen
    como `bin/<applet> -> busybox`, no como copias. Imprime tamaños.
 
-Tamaños de referencia con el toolchain actual (sin busybox):
+Tamaños de referencia con el toolchain actual (sin busybox ni closure de
+`cache/rootfs`; el cpio base solo lleva los fixtures estáticos):
 
 ```text
 build/hello.elf       12.720 bytes
-build/shell.elf       25.088 bytes
+build/shell.elf       33.280 bytes
 build/echo.elf        12.760 bytes
 build/spin.elf         8.632 bytes
 build/fpu.elf         12.744 bytes
 build/sig.elf         12.720 bytes
 build/polltest.elf    12.720 bytes
 build/highmem.elf     12.728 bytes
-build/initramfs.cpio  98.816 bytes
+build/filemap.elf     16.888 bytes
+build/pty.elf         20.992 bytes
+build/initramfs.cpio 144.896 bytes
 ```
 
-Con el fixture busybox (1.13 MB) el cpio resultante ronda 1.2 MB (medido:
-1.233.920 bytes con `bin/highmem`); el kernel lo
-acepta gracias al heap de 16 MiB del stub.
+Con el fixture busybox (1.13 MB) el cpio resultante ronda 1.3 MB (medido:
+1.280.512 bytes con `bin/pty`); el kernel lo acepta gracias al heap de 16 MiB
+del stub. Con la closure completa de `cache/rootfs` del Bloque 4 (hello-dyn +
+bash/coreutils, sin busybox) el cpio mide 7.951.872 bytes (~7.58 MiB) y con
+busybox más la closure 9.086.976 bytes (~8.67 MiB), medido con `bin/pty`,
+`bin/filemap`, `bin/busybox`, `usr/bin/bash`, los coreutils y las bibliotecas
+`libc`, `libm`, `libreadline`, `libncursesw`, `libcap` y `libpcre2-8`. Sigue
+por debajo del heap de 16 MiB del stub UEFI; la closure sin busybox cabe en el
+objetivo de 8 MiB del initramfs dinámico de `docs/22`.
 
 Los tamaños pueden variar ligeramente con otra versión de `rustc`/`lld`; lo
 contractual es la entry, la disposición de segmentos y el contenido del cpio.
@@ -168,8 +225,9 @@ LOAD  0x3000  0x0000000000402000  0x0008  0x1040  RW     0x1000   .data .bss
   RW (incluye el hueco entre `.data` y `.bss`).
 - Sin `PT_INTERP`, sin relocations, sin secciones dinámicas.
 
-`shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`, `polltest.elf` y
-`highmem.elf` usan el mismo script de enlace y comparten entry (`0x400000`); cambian los tamaños de
+`shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`, `polltest.elf`,
+`highmem.elf`, `filemap.elf` y `pty.elf` usan el mismo script de enlace y
+comparten entry (`0x400000`); cambian los tamaños de
 `.text`/`.rodata` y el contenido del segmento RW. `hello.elf`, `fpu.elf` y
 `sig.elf` conservan un `.bss` `NOBITS` no vacío (64 bytes en `hello.elf`;
 128 bytes en `fpu.elf` para el buffer `OUT`; 8 bytes en `sig.elf` para el
@@ -201,24 +259,33 @@ Usa la instrucción `syscall` con la ABI Linux x86_64:
 | `0` | `read` | `rdi` = fd, `rsi` = buf, `rdx` = len | bytes leídos, o `-errno` |
 | `1` | `write` | `rdi` = fd, `rsi` = buf, `rdx` = len | bytes escritos, o `-errno` |
 | `3` | `close` | `rdi` = fd | 0, o `-errno` |
+| `7` | `poll` | `rdi` = fds, `rsi` = nfds, `rdx` = timeout ms | nº de fds listos, 0 si expira, o `-errno` |
 | `9` | `mmap` | `rdi` = addr, `rsi` = len, `rdx` = prot, `r10` = flags, `r8` = fd, `r9` = offset | dirección mapeada, o `-errno` |
 | `10` | `mprotect` | `rdi` = addr, `rsi` = len, `rdx` = prot | 0, o `-errno` |
 | `11` | `munmap` | `rdi` = addr, `rsi` = len | 0, o `-errno` |
 | `13` | `rt_sigaction` | `rdi` = sig, `rsi` = act, `rdx` = oldact, `r10` = sigsetsize (8) | 0, o `-errno` |
 | `15` | `rt_sigreturn` | sin argumentos; lo emite el restorer con `rsp` sobre el frame guardado | restaura el contexto, o `-errno` |
+| `16` | `ioctl` | `rdi` = fd, `rsi` = request, `rdx` = arg | 0/valor, o `-errno` |
 | `24` | `sched_yield` | sin argumentos | 0, o `-errno` |
+| `33` | `dup2` | `rdi` = oldfd, `rsi` = newfd | newfd, o `-errno` |
 | `39` | `getpid` | sin argumentos | pid, o `-errno` |
 | `57` | `fork` | sin argumentos | 0 en el hijo, pid del hijo en el padre, o `-errno` |
 | `59` | `execve` | `rdi` = ruta NUL, `rsi` = argv (NUL final), `rdx` = envp (puede ser NULL) | solo retorna `-errno` si falla |
 | `60` | `exit` | `rdi` = status | no retorna |
 | `61` | `wait4` | `rdi` = pid, `rsi` = puntero a status, `rdx` = options, `r10` = rusage | 0 si sigue vivo con `WNOHANG`, pid si terminó, o `-errno` |
 | `62` | `kill` | `rdi` = pid, `rsi` = sig | 0, o `-errno` |
+| `112` | `setsid` | sin argumentos | sid, o `-errno` |
 | `217` | `getdents64` | `rdi` = fd, `rsi` = buf, `rdx` = len | bytes leídos, o `-errno` |
 | `257` | `openat` | `rdi` = dirfd, `rsi` = ruta NUL, `rdx` = flags | fd, o `-errno` |
 
 La shell usa las llamadas de proceso, consola y archivos; `/bin/sig` añade
-`rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI, y
-`/bin/highmem` añade `mmap` (9), `mprotect` (10) y `munmap` (11).
+`rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI,
+`/bin/highmem` añade `mmap` (9), `mprotect` (10) y `munmap` (11), y
+`/bin/filemap` usa `openat` (257), `close` (3), `mmap` (9) con `fd` y
+`offset`, `munmap` (11) y `write` (1). `/bin/pty` usa además `ioctl` (16) con
+`TIOCSPTLCK` (`0x4004_5431`), `TIOCGPTN` (`0x8004_5430`) y `TIOCSCTTY`
+(`0x540e`), `setsid` (112), `dup2` (33), `poll` (7), `kill` (62) y `wait4`
+(61); `/dev/ptmx` y `/dev/pts/<N>` se abren con `openat`.
 
 Reglas:
 
@@ -288,6 +355,10 @@ gestiona retroceso y ejecuta estos builtins:
 | `sig` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/sig", argv, NULL)` con `argv = ["sig", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `sig: status=<code>\n`; si el `execve` falla, el hijo imprime `sig: exec error <errno>\n`. El hijo prueba handler + `rt_sigreturn` con `SIGUSR1` y `SIG_IGN` con `SIGTERM`, y escribe `sig handler ok\n` y `sig ignore ok\n`. |
 | `poll` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/polltest", argv, NULL)` con `argv = ["polltest", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `poll: status=<code>\n`; el fixture imprime `poll ok\n` y `epoll ok\n` tras verificar los pipes. |
 | `highmem` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/highmem", argv, NULL)` con `argv = ["highmem", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `highmem: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida la región alta y escribe `highmem: ok\n`. |
+| `filemap` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/filemap", argv, NULL)` con `argv = ["filemap", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `filemap: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida el `mmap` file-backed de tmpfs y `CpioFs` y escribe `filemap: ok\n`. |
+| `dyn` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/hello-dyn", argv, NULL)` con `argv = ["hello-dyn", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `dyn: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El programa dinámico imprime `hello dynamic\n` y sale con 0 cuando el kernel carga `PT_INTERP`/`ld.so`. |
+| `bash` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/bash", argv, NULL)` con argv fijo `["bash", "-c", <comando>, NULL]`: `echo bash-ok`, un pipeline hacia `cat` con `pipe-ok` y `ls`/`head`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `bash: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. Bash, dinámico, imprime `bash-ok` y `pipe-ok`; es el fixture del Bloque 4. |
+| `pty` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/pty", argv, NULL)` con `argv = ["pty", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `pty: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture abre `/dev/ptmx`, crea `/dev/pts/<N>`, ejecuta `bash -i` sobre el esclavo y escribe `pty: ok\n` o `pty: fail <step> [<errno>]\n`. |
 | `bb [args]` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", args..., NULL]`; acepta hasta 8 argumentos separados por espacios o tabs, cada uno de hasta 63 bytes. El padre espera con `wait4` + `sched_yield` e imprime `bb: status=<code>\n`; si el `execve` falla, el hijo imprime `bb: exec error <errno>\n`. |
 | `bsh` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", "sh", "-c", "echo hi", NULL]`. El padre espera con `wait4` + `sched_yield` e imprime `bsh: status=<code>\n`; si el `execve` falla, el hijo imprime `bsh: exec error <errno>\n`. No acepta argumentos. |
 | `ls [ruta]` | Abre el directorio (por defecto `/`) con `openat(257)` y lista las entradas con `getdents64(217)`, un nombre por línea; omite `.` y `..`. |
@@ -577,6 +648,134 @@ siguiente. Este fixture necesita el kernel con la región alta; contra un
 kernel sin ella imprime `highmem: fail` y el smoke falla, así que no debe
 usarse como gate hasta que la integración de F2 aterrice.
 
+### `filemap`: mmap file-backed sobre tmpfs y CpioFs
+
+`filemap` valida el `mmap` file-backed del Bloque 2 de F2 descrito en
+`docs/22` §3.3/§4.5. El builtin encadena `fork` + `execve` igual que
+`highmem`:
+
+1. Construye `/bin/filemap\0` y argv `["filemap", NULL]`, hace `fork` (57) y,
+   en el hijo, `execve(59, "/bin/filemap", argv, NULL)`. Si falla, el hijo
+   sigue ejecutando la shell, imprime `filemap: exec error <errno>\n` y sale
+   con 1.
+2. El padre consulta `wait4(pid, &status, WNOHANG, 0)` en bucle y cede la CPU
+   con `sched_yield` (24) mientras el hijo siga vivo. Al cosecharlo imprime
+   `filemap: status=<code>\n` con `code = (status >> 8) & 0xff`; si el hijo
+   murió por señal añade ` raw=<status>` a la misma línea.
+3. `/bin/filemap` (`filemap.rs`) usa syscalls crudas y
+   `core::hint::black_box` para que el compilador no elimine los accesos. En
+   orden:
+   - `openat(AT_FDCWD, "/hello.txt", O_RDONLY)` y
+     `mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0)` deben exponer el
+     contenido del tmpfs; comprueba el prefijo `hello from tmpfs\n` y
+     desmapea con `munmap`.
+   - `mmap(..., MAP_PRIVATE, fd, 1)` con `offset` no alineado a 4 KiB debe
+     devolver `-EINVAL` (-22).
+   - `mmap(..., PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)` escribible debe
+     devolver `-EINVAL`; en F2 el cache solo comparte páginas limpias.
+   - `openat("/usr/bin/hello-dyn")`: si devuelve `-ENOENT` (-2) imprime
+     `filemap: cpio skip\n` y continúa; cualquier otro error falla. Si abre,
+     `mmap(NULL, 4096, PROT_READ|PROT_EXEC, MAP_PRIVATE, fd, 0)` debe
+     exponer el magic ELF (`\x7fELF`), se desmapea y se imprime
+     `filemap: cpio ok\n`.
+   - Imprime `filemap: ok\n` y sale con 0. Cualquier resultado distinto del
+     esperado imprime `filemap: fail\n` y sale con 1.
+
+Marcadores contractuales: `filemap: ok` y `filemap: status=0`; además, si el
+kernel ya monta el initramfs como `CpioFs` en `/usr`, aparece
+`filemap: cpio ok`. `filemap: cpio skip` es válido y el smoke
+`../qemu/filemap-smoke.py` lo registra sin fallar, para que el fixture pueda
+usarse antes de que aterrice el montaje del Bloque 2. El smoke exige también
+el prompt `kernel> ` siguiente.
+
+### `dyn`: hello-dyn dinámico con ld.so
+
+`dyn` es el builtin del test e2e del Bloque 3. No hay binario propio: la shell
+hace `fork` y el hijo ejecuta `execve(59, "/usr/bin/hello-dyn", argv, NULL)`
+con `argv = ["hello-dyn", NULL]`. El fichero viene de `cache/rootfs` y
+`build.sh` lo empaqueta como `usr/bin/hello-dyn`; es un `ET_DYN` dinámico con
+`PT_INTERP = /lib64/ld-linux-x86-64.so.2`, imprime `hello dynamic\n` y sale con
+0 cuando el kernel mapea el intérprete, construye el auxv completo y entra en
+`ld.so`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime
+`dyn: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. Si el
+`execve` falla, el hijo imprime `dyn: exec error <errno>\n` y sale con 1.
+Marcadores contractuales: `hello dynamic` y `dyn: status=0`. El smoke
+`../qemu/dyn-smoke.py` los exige, espera el prompt siguiente y falla con un
+mensaje claro si la imagen no contiene `/usr/bin/hello-dyn`, el intérprete o
+`libc.so.6`, o si el loader devuelve `ENOEXEC`/`ENOENT`. Hasta que aterrice el
+Bloque 3, este builtin falla contra el kernel actual y el paso se omite con
+`DYN=0`.
+
+### `bash`: bash y coreutils dinámicos
+
+`bash` es el builtin del test e2e del Bloque 4. No hay binario propio: la shell
+hace `fork` y el hijo ejecuta `execve(59, "/usr/bin/bash", argv, NULL)` con
+`argv = ["bash", "-c", "echo bash-ok; echo pipe-ok | cat; ls /usr | head -n
+1", NULL]`. La línea de comandos es una cadena estática NUL-terminada porque el
+parser de la shell no admite comillas; el array local `[u64; 4]` solo guarda
+sus punteros y el NULL final. El padre espera con `wait4(WNOHANG)` +
+`sched_yield` e imprime `bash: status=<code>\n`; si el hijo muere por señal
+añade ` raw=<status>`. Si el `execve` falla, el hijo imprime
+`bash: exec error <errno>\n` y sale con 1.
+
+Bash viene de `cache/rootfs` y `build.sh` lo empaqueta como `usr/bin/bash`
+junto con `libreadline.so.8`, `libncursesw.so.6`, `libcap.so.2`,
+`libpcre2-8.so.0` y los coreutils `ls`, `cat`, `grep`, `sort`, `wc`, `head`,
+`env`, `id`, `uname`, `echo`, `true`, `false` y `sleep`. Es un binario
+dinámico de Arch con `PT_INTERP = /lib64/ld-linux-x86-64.so.2`; el comando
+ejercita el intérprete, `libc`, readline/ncurses, `pipe`/`fork`/`execve`/
+`wait4` dentro de bash y las bibliotecas de `ls` (`libcap`) y `cat`. Marcadores
+contractuales: `bash-ok`, `pipe-ok` y `bash: status=0`. El smoke
+`../qemu/bash-smoke.py` los exige, espera el prompt siguiente y falla con un
+mensaje claro si la imagen no contiene bash, readline, ncurses, libc, el
+intérprete o los coreutils del comando, o si el loader devuelve
+`ENOEXEC`/`ENOENT`. Hasta que aterrice el Bloque 4, este builtin falla contra
+el kernel actual y el paso se omite con `BASH=0`.
+
+### `pty`: terminal virtual y `bash -i`
+
+`pty` es el fixture del Bloque 6. No hay binario oculto: la shell hace `fork`
+y el hijo ejecuta `execve(59, "/bin/pty", ["pty", NULL])`; el programa es
+`pty.rs` y enlaza con `user.ld` como el resto. Secuencia:
+
+1. `openat(257, AT_FDCWD, "/dev/ptmx", O_RDWR)`; si falla imprime
+   `pty: fail open-master <errno>` (el caso típico contra el kernel actual es
+   `2`, ENOENT).
+2. `ioctl(16, master, TIOCSPTLCK, &mut 0i32)` para desbloquear el esclavo
+   (`0x4004_5431`) y `ioctl(16, master, TIOCGPTN, &mut 0u32)` para obtener el
+   índice `N` (`0x8004_5430`).
+3. Construye `/dev/pts/<N>` en un buffer fijo de 64 bytes y la abre con
+   `openat` y `O_RDWR`; si falla imprime `pty: fail open-slave <errno>`.
+4. `fork` (57). El hijo hace `setsid` (112), `ioctl(slave, TIOCSCTTY, 0)`
+   (`0x540e`), `dup2` (33) del esclavo sobre 0, 1 y 2, cierra maestro y
+   esclavo y ejecuta `/usr/bin/bash` con `["bash", "-i", NULL]` y entorno
+   `["TERM=dumb", "PS1=pty$ ", NULL]`. Cada fallo imprime
+   `pty: fail <step> <errno>` y sale con 1; el `execve` fallido usa el paso
+   `exec`.
+5. El padre cierra el esclavo, escribe `echo pty-ok\n` al maestro con `write`
+   (1), refleja en stdout todo lo que lee del maestro y usa `poll` (7) con un
+   timeout acotado por intentos para esperar el eco de la línea y la salida
+   `pty-ok`. Exige **dos** apariciones del marcador (eco y salida); si no
+   llegan, imprime `pty: fail timeout` y sale con 1.
+6. Con los marcadores presentes escribe `exit\n`, espera al hijo con
+   `wait4(61, pid, &status, WNOHANG)` + `sched_yield` (24) y comprueba que el
+   estado sea 0; si no lo cosecha tras el límite, lo mata con `kill` (62,
+   `SIGKILL`) y reintenta. En éxito imprime `pty: ok\n` y sale con 0; si el
+   hijo murió por señal o el código no es 0 imprime `pty: fail status
+   <raw>` y sale con 1.
+
+Marcadores contractuales: `pty-ok` (el eco de la línea y la salida de bash;
+el fixture refleja el transcript en la consola), `pty: ok` y
+`pty: status=0` (lo imprime el builtin de la shell tras cosechar). El smoke
+`../qemu/pty-smoke.py` exige los tres y el prompt `kernel> ` siguiente; además
+falla con un mensaje claro si falta `bin/pty` o la closure de bash en el cpio,
+o si el guest reporta `pty: fail open-master 2` (`/dev/ptmx` ausente),
+`open-slave` (`/dev/pts/N` inaccesible) o `ptnum`/`unlock` (ioctls sin
+implementar). Este fixture necesita el Bloque 6 integrado; contra un kernel
+sin PTY falla con los marcadores `pty: fail` y no debe usarse como gate hasta
+entonces. Limitación: `bash -i` arranca con `TERM=dumb` y `PS1=pty$ `; no se
+prueba `Ctrl-Z`/`fg` porque el kernel aún no tiene `SIGTSTP`/`stop`/`cont`.
+
 ### `bb`: fixture busybox opcional
 
 `build.sh` no descarga nada: si el usuario deja un busybox estático oficial en
@@ -804,10 +1003,18 @@ y código de salida `0`.
    Contiene `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo`
    (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia
    de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de
-   `polltest.elf`) y `bin/highmem` (copia de `highmem.elf`), más `bin/busybox` y los
-   symlinks `bin/<applet> -> busybox` cuando el fixture opcional está
-   presente; hay que respetar los
-   subdirectorios y los `S_IFLNK` al extraer.
+   `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
+   (copia de `filemap.elf`) y `bin/pty` (copia de `pty.elf`), más `bin/busybox`
+   y los symlinks
+   `bin/<applet> -> busybox` cuando el fixture opcional está presente; cuando
+   existe `cache/rootfs`, añade `usr/bin/hello-dyn`, los `ld-linux` de `lib64/`
+   y `lib/`, `usr/lib/libc.so.6`, la closure de bash/coreutils (`usr/bin/bash`,
+   `ls`, `cat`, `grep`, `sort`, `wc`, `head`, `env`, `id`, `uname`, `echo`,
+   `true`, `false`, `sleep`) y las bibliotecas `libreadline.so.8`,
+   `libncursesw.so.6`, `libcap.so.2` y `libpcre2-8.so.0`, y, si están,
+   `usr/lib/ld-linux-x86-64.so.2` y `usr/lib/libm.so.6` para el `CpioFs` de
+   `/usr`, `/lib` y `/lib64`. Hay que respetar los subdirectorios y los
+   `S_IFLNK` al extraer.
    El stub UEFI lee el archivo completo en un heap bump estático de 16 MiB
    antes del handoff.
 2. Leer el ELF de `init` y validar `e_ident`, `ET_EXEC` y `EM_X86_64`.
@@ -824,8 +1031,8 @@ y código de salida `0`.
    inicial SysV (ver arriba): `argc`, `argv[]`, NULL, `envp[]`, NULL y `auxv`
    con al menos `AT_NULL, 0`. Es obligatoria para `shell.rs` (`call`/`ret` y
    variables locales), para que `echo.rs` lea sus argumentos y para que
-   `spin.rs`, `fpu.rs`, `sig.rs`, `polltest.rs` y `highmem.rs` alineen y usen
-   su propia pila.
+   `spin.rs`, `fpu.rs`, `sig.rs`, `polltest.rs`, `highmem.rs` y `filemap.rs`
+   alineen y usen su propia pila.
 5. Entrar en ring 3 en `e_entry` (`0x400000`).
 6. Para `shell.elf` (init), habilitar la entrada `syscall`/`iretq` con ABI
    Linux x86_64 y despachar por `rax`: `0` read, `1` write, `3` close,
@@ -850,12 +1057,24 @@ y código de salida `0`.
    fault de ring 3 en una página no accesible debe terminar el proceso con
    `SIGSEGV` (no colgar el kernel) y `write` sobre una dirección alta sin
    mapear debe devolver `EFAULT` sin tocar memoria del kernel.
+   `/bin/filemap` usa `257` openat, `3` close, `9` mmap con `fd`/`offset` y
+   `11` munmap: el `mmap` file-backed de `/hello.txt` (tmpfs) debe devolver
+   el contenido del page cache, `offset` no alineado y
+   `MAP_SHARED|PROT_WRITE` deben devolver `EINVAL`, y `/usr/bin/hello-dyn`
+   debe resolverse en el `CpioFs` montado en `/usr` con `PROT_READ|PROT_EXEC`
+   (si aún no está montado, `openat` devuelve `ENOENT` y el fixture imprime
+   `filemap: cpio skip`).
+   `/bin/pty` usa además `16` ioctl, `112` setsid, `33` dup2, `7` poll y `62`
+   kill: `/dev/ptmx` debe devolver un maestro, `TIOCSPTLCK`/`TIOCGPTN`/
+   `TIOCSCTTY` deben funcionar sobre él y el esclavo `/dev/pts/<N>` debe
+   abrirse; el eco de línea y la salida de `bash -i` deben llegar al maestro
+   para que `poll` despierte.
 7. Implementar `execve` (`59`): leer la ruta NUL de `rdi` y el argv de `rsi`
    (envp en `rdx`, puede ser NULL), resolver los symlinks del initramfs
    (máximo 8 saltos, targets absolutos o relativos al directorio del link, con
    `..` acotado en `/`), cargar el ELF indicado (aquí `/bin/echo`,
-   `/bin/spin`, `/bin/fpu`, `/bin/sig`, `/bin/polltest`, `/bin/highmem` o
-   `/bin/busybox`), construir
+   `/bin/spin`, `/bin/fpu`, `/bin/sig`, `/bin/polltest`, `/bin/highmem`,
+   `/bin/filemap`, `/bin/pty` o `/bin/busybox`), construir
    un stack inicial nuevo con `argc`/`argv`/`envp` y `auxv`, y saltar a su
    `e_entry` (`0x400000`). Si la carga falla, devolver `-errno` sin modificar
    el proceso actual; si tiene éxito, no retorna. Para `envp = NULL`, el stack
@@ -884,7 +1103,14 @@ y código de salida `0`.
    hasta que un hijo escribe en el pipe; el segundo valida la región alta,
    imprime `highmem: ok` y sale con 0 (sus hijos internos que tocan páginas
    read-only o desmunmapadas mueren con `SIGSEGV` dentro del propio fixture,
-   no en la shell). `bb [args]` hace lo mismo con
+   no en la shell). `filemap` hace lo mismo con `/bin/filemap`: valida el
+   `mmap` file-backed de tmpfs y del `CpioFs`, imprime `filemap: cpio ok` (o
+   `filemap: cpio skip` si `/usr/bin/hello-dyn` aún no existe) y `filemap: ok`,
+   y sale con 0; el padre reporta `filemap: status=0`. `pty` hace lo mismo con
+   `/bin/pty`: abre el PTY, ejecuta `bash -i` sobre el esclavo, valida el eco y
+   la salida `pty-ok`, imprime `pty: ok` y sale con 0; el padre reporta
+   `pty: status=0`. Si falta `/dev/ptmx`, `/dev/pts/<N>` o un ioctl, el fixture
+   imprime `pty: fail <step> <errno>`. `bb [args]` hace lo mismo con
    `/bin/busybox` y propaga los
    argumentos; con el fixture presente, `bb` sin argumentos imprime el banner
    `BusyBox v1.35.0` y sale con 0. `bsh` ejecuta la misma ruta con el argv fijo
@@ -903,12 +1129,14 @@ stdin (fd 0) para leer líneas y `execve`; `echo.rs` necesita la entrada
 `syscall`, el stack inicial y `write`/`exit`; `spin.rs` solo necesita una pila
 válida y `write`/`exit`, sin `argc`/`argv`. `fpu.rs` necesita además SSE2
 disponible en ring 3 (`CR4.OSFXSR`) y que el kernel guarde/restaure el estado
-XMM por tarea.
+XMM por tarea. `filemap.rs` necesita `openat`, `close`, `mmap` file-backed con
+`fd`/`offset`, `munmap` y `write`, y que el initramfs se pueda montar como
+`CpioFs` en `/usr` para el tramo `cpio`.
 
 ## Verificación manual
 
 ```bash
-file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf
+file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf
 readelf -h build/hello.elf
 readelf -h build/echo.elf
 readelf -h build/spin.elf
@@ -916,6 +1144,8 @@ readelf -h build/fpu.elf
 readelf -h build/sig.elf
 readelf -h build/polltest.elf
 readelf -h build/highmem.elf
+readelf -h build/filemap.elf
+readelf -h build/pty.elf
 readelf -l build/hello.elf
 readelf -l build/echo.elf
 readelf -l build/spin.elf
@@ -923,10 +1153,12 @@ readelf -l build/fpu.elf
 readelf -l build/sig.elf
 readelf -l build/polltest.elf
 readelf -l build/highmem.elf
+readelf -l build/filemap.elf
+readelf -l build/pty.elf
 objdump -d build/spin.elf
 objdump -d build/fpu.elf
 objdump -d build/sig.elf
-bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/busybox
+bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty, bin/busybox, usr/bin/{hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
 bsdcpio -itv < build/initramfs.cpio    # y bin/ls -> busybox, bin/sh -> busybox, ...
 ```
 
@@ -934,7 +1166,7 @@ Comprobaciones útiles:
 
 - `readelf -h` → `Entry point address: 0x400000` en `hello.elf`,
   `shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`,
-  `polltest.elf` y `highmem.elf`.
+  `polltest.elf`, `highmem.elf`, `filemap.elf` y `pty.elf`.
 - `readelf -l build/hello.elf` → dos `LOAD`: R E en `0x400000`, RW en
   `0x402000` con `MemSiz > FileSiz`.
 - `readelf -SW build/hello.elf` → `.bss` es `NOBITS`.
@@ -978,6 +1210,21 @@ Comprobaciones útiles:
   argumentos mueve el cuarto a `r10` (`sigsetsize = 8`). El handler guarda el
   argumento (10) en `HANDLED` (`0x403000`), el cuerpo compara con `0xa` y el
   handler devuelve con `ret`.
+- `objdump -d build/filemap.elf` → `_start` naked en `0x400000` y wrappers
+  `syscall`; los puntos de llamada cargan `0x9` (mmap), `0xb` (munmap), `0x3`
+  (close) y `0x101` (openat) en `eax`/`rax`; el `mmap` de seis argumentos pasa
+  `fd` y `offset` en `r8`/`r9`.
+- `objdump -d build/pty.elf` → `_start` naked en `0x400000` y wrappers
+  `syscall`; los puntos de llamada cargan `0x10` (ioctl), `0x70` (setsid),
+  `0x21` (dup2), `0x7` (poll), `0x3e` (kill) y `0x101` (openat).
+- `bsdcpio -it < build/initramfs.cpio` → además de los fixtures estáticos,
+  `bin/filemap` y `bin/pty`; cuando existe `cache/rootfs`, `usr/bin/hello-dyn`,
+  `usr/lib/libc.so.6`, `lib64/ld-linux-x86-64.so.2` y
+  `lib/ld-linux-x86-64.so.2` (más `usr/lib/libm.so.6` y
+  `usr/lib/ld-linux-x86-64.so.2` si están), la closure de bash/coreutils
+  (`usr/bin/bash`, `ls`, `cat`, `grep`, ...) y sus bibliotecas
+  (`libreadline.so.8`, `libncursesw.so.6`, `libcap.so.2`,
+  `libpcre2-8.so.0`).
 
 ## Limpieza
 
@@ -992,6 +1239,9 @@ endurecido y no pretende ser una base para aplicaciones. Su único objetivo es
 ejercitar carga de ELF, segmentos RW/R-X, `.bss`, pila de usuario, el stack
 inicial SysV, `execve`, la conservación del estado SSE por tarea, las señales
 POSIX básicas (`rt_sigaction`/`rt_sigreturn`/`kill`, handler y `SIG_IGN`), la
-región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`)
-y las entradas `syscall` (init/echo/spin/fpu/sig/polltest/highmem) e
-`int 0x80` (hello) del kernel.
+región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`),
+el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, el PTY
+maestro/esclavo con `bash -i` (`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/
+`TIOCSCTTY`, `/dev/pts/<N>`) y las entradas
+`syscall` (init/echo/spin/fpu/sig/polltest/highmem/filemap/pty) e `int 0x80`
+(hello) del kernel.

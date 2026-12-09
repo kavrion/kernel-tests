@@ -20,6 +20,27 @@ ejecutan con scripts y `python3`.
 - Región alta de usuario de 64 GiB: fixture `highmem` y smoke `high-smoke.py`
   para `mmap` anónimo, `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV` (se
   ejecutará cuando aterrice la integración de F2).
+- Bloque 2 de F2: fixture `filemap` y smoke `filemap-smoke.py` para `mmap`
+  file-backed sobre tmpfs (`/hello.txt`) y el `CpioFs` del initramfs
+  (`/usr/bin/hello-dyn`), con `EINVAL` para `offset` no alineado y
+  `MAP_SHARED|PROT_WRITE`; `build.sh` empaqueta la closure dinámica mínima de
+  `cache/rootfs` (`hello-dyn`, `ld-linux`, `libc.so.6`, `libm.so.6`) sin
+  copiar el rootfs completo.
+- Bloque 3 de F2 (preparado, pendiente del loader): builtin `dyn` y smoke
+  `dyn-smoke.py` para `/usr/bin/hello-dyn` (`ET_DYN` con `PT_INTERP` a
+  `ld.so`), con preflight del `initramfs.cpio` y mensajes claros si falta la
+  closure dinámica; se ejecuta con `DYN=1` en la matriz y falla contra un
+  kernel sin `PT_INTERP`/auxv/`ld.so`.
+- Bloque 4 de F2 (preparado, pendiente de la integración): builtin `bash`,
+  closure de bash/coreutils en `build.sh` (`bash`, coreutils seleccionados,
+  readline, ncursesw, libcap y libpcre2) y smoke `bash-smoke.py` que exige
+  `bash-ok`, `pipe-ok` y `bash: status=0`; se ejecuta con `BASH=1` en la
+  matriz y falla contra un kernel sin loader dinámico.
+- Bloque 6 de F2 (preparado, pendiente de la integración): fixture `pty`
+  (`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>` y
+  `bash -i`) y smoke `pty-smoke.py` que exige `pty-ok`, `pty: ok` y
+  `pty: status=0`; se ejecuta con `PTY=1` en la matriz y falla con
+  `pty: fail open-master`/`open-slave`/`ptnum` contra un kernel sin PTY.
 - Smoke legacy de virtio-blk (`disable-modern=on`) y virtio-rng.
 - F3: smoke ext4 read-only sobre virtio-blk con una imagen real de 16 MiB
   creada con `mkfs.ext4 -d` (`/mnt`, `hello.txt`, `subdir`) y smoke overlay
@@ -58,8 +79,8 @@ xattrs/opaque/rename) están en `tecnica.md` y en el README del repo.
    ```
 
    La matriz arranca TCG, añade KVM si `/dev/kvm` está disponible y ejecuta los
-   smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu
-   y high.
+   smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
+   high, filemap, dyn, bash y pty.
 
 3. Si un paso falla, revisa el log serie de la matriz en
    `target/kernel-tests/` y el README de `qemu/`. Cada smoke imprime las últimas

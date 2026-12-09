@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, bb, bsh, ls, cat, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, dyn, bash, pty, bb, bsh, ls, cat, clear, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -74,6 +74,10 @@ fn run(line: &[u8]) {
         b"sig" => sig_builtin(),
         b"poll" => poll_builtin(),
         b"highmem" => highmem_builtin(),
+        b"filemap" => filemap_builtin(),
+        b"dyn" => dyn_builtin(),
+        b"bash" => bash_builtin(),
+        b"pty" => pty_builtin(),
         b"bb" => busybox_builtin(rest),
         b"bsh" => bsh_builtin(),
         b"ls" => ls(rest),
@@ -383,6 +387,212 @@ fn highmem_builtin() {
         }
         if reaped == pid {
             write(b"highmem: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/filemap` through execve.
+///
+/// The fixture validates file-backed `mmap` on tmpfs (`/hello.txt`) and on the
+/// initramfs `CpioFs` mounted on `/usr` (`/usr/bin/hello-dyn`), including the
+/// `EINVAL` cases for an unaligned offset and a writable `MAP_SHARED` mapping.
+/// The parent polls with `wait4(WNOHANG)` + `sched_yield` and prints the
+/// decoded exit status as `filemap: status=<code>`; when the child is killed
+/// by a signal the raw wait status is appended so the smoke can tell that
+/// apart from a normal exit.
+fn filemap_builtin() {
+    let path = b"/bin/filemap\0";
+    let arg0 = b"filemap\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"filemap: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"filemap: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"filemap: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"filemap: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/usr/bin/hello-dyn` through execve.
+///
+/// The fixture is a dynamically linked `ET_DYN` executable whose `PT_INTERP`
+/// is `/lib64/ld-linux-x86-64.so.2`; the kernel loader must map the
+/// interpreter, build the full auxv and enter `ld.so`. The parent polls with
+/// `wait4(WNOHANG)` + `sched_yield` and prints the decoded exit status as
+/// `dyn: status=<code>`; when the child is killed by a signal the raw wait
+/// status is appended so the smoke can tell that apart from a normal exit.
+fn dyn_builtin() {
+    let path = b"/usr/bin/hello-dyn\0";
+    let arg0 = b"hello-dyn\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"dyn: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"dyn: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"dyn: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"dyn: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/usr/bin/bash` through execve.
+///
+/// The shell parser has no quoting, so the command line is fixed here:
+/// `bash -c "echo bash-ok; echo pipe-ok | cat; ls /usr | head -n 1"`. The
+/// path and every argument are static NUL-terminated literals referenced by a
+/// stack-local `[u64; 4]`; no allocation is involved. Bash is a dynamically
+/// linked Arch binary, so the kernel must map `ld.so`, `libc`, readline and
+/// ncurses for it to run. The parent polls with `wait4(WNOHANG)` +
+/// `sched_yield` and prints `bash: status=<code>`; when the child is killed by
+/// a signal the raw wait status is appended so the smoke can tell that apart
+/// from a normal exit.
+fn bash_builtin() {
+    let path = b"/usr/bin/bash\0";
+    let arg0 = b"bash\0";
+    let arg1 = b"-c\0";
+    let arg2 = b"echo bash-ok; echo pipe-ok | cat; ls /usr | head -n 1\0";
+    let argv: [u64; 4] = [
+        arg0.as_ptr() as u64,
+        arg1.as_ptr() as u64,
+        arg2.as_ptr() as u64,
+        0,
+    ];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"bash: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"bash: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"bash: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"bash: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/pty` through execve.
+///
+/// The fixture opens `/dev/ptmx`, creates a `/dev/pts/<N>` slave, and runs
+/// `bash -i` on it; it prints `pty: ok` or `pty: fail <step> [<errno>]`. The
+/// parent polls with `wait4(WNOHANG)` + `sched_yield` and prints
+/// `pty: status=<code>`; when the child is killed by a signal the raw wait
+/// status is appended so the smoke can tell that apart from a normal exit.
+fn pty_builtin() {
+    let path = b"/bin/pty\0";
+    let arg0 = b"pty\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"pty: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"pty: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"pty: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"pty: status=");
             write_u64(((status >> 8) & 0xff) as u64);
             let signal = status & 0x7f;
             if signal != 0 && signal != 0x7f {

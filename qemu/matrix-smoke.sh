@@ -2,7 +2,7 @@
 # Matrix smoke for F0/L0: boot the staged ESP with TCG and, when /dev/kvm is
 # available, with KVM. Then run the legacy virtio-blk smoke, the read-only ext4
 # smoke, the overlay demo smoke and, optionally, the
-# interactive/ash/signal/poll/preempt/fpu/high smokes.
+# interactive/ash/signal/poll/preempt/fpu/high/filemap/dyn/bash/pty smokes.
 # Optionally verify the framebuffer pixels with `cargo xtask screenshot`.
 #
 # Usage: matrix-smoke.sh [IMAGE]
@@ -26,6 +26,20 @@
 #                missing it is skipped)
 #   HIGH        (default 1; 0 skips the high user region smoke; when python3
 #                is missing it is skipped)
+#   FILEMAP     (default 1; 0 skips the file-backed mmap/CpioFs smoke; when
+#                python3 is missing it is skipped)
+#   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
+#                python3 is missing it is skipped; it fails on a kernel whose
+#                loader does not handle PT_INTERP yet)
+#   BASH        (default 1; 0 skips the dynamic bash/coreutils smoke; when
+#                python3 is missing it is skipped; it fails when the image
+#                lacks the bash closure or the kernel does not run dynamic
+#                binaries yet). BASH is a special bash variable, so the
+#                exported value is recovered from /proc/$$/environ.
+#   PTY         (default 1; 0 skips the /dev/ptmx + bash -i smoke; when
+#                python3 is missing it is skipped; it fails when the image
+#                lacks the pty fixture or the bash closure, or when the kernel
+#                does not expose /dev/ptmx, /dev/pts/N and the PTY ioctls)
 #   VIRTIO      (default 1; 0 skips the legacy virtio-blk smoke; when python3
 #                is missing it is skipped)
 #   EXT4        (default 1; 0 skips the read-only ext4 smoke; it is also
@@ -34,7 +48,9 @@
 #   TIMEOUT     (default 60; forwarded to boot-smoke.sh, virtio-smoke.py,
 #                ext4-smoke.py, overlay-smoke.py, interactive-smoke.py,
 #                ash-smoke.py, signal-smoke.py, poll-smoke.py,
-#                preempt-smoke.py, fpu-smoke.py and high-smoke.py)
+#                preempt-smoke.py, fpu-smoke.py, high-smoke.py,
+#                filemap-smoke.py, dyn-smoke.py, bash-smoke.py and
+#                pty-smoke.py)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -58,6 +74,19 @@ POLL="${POLL:-1}"
 PREEMPT="${PREEMPT:-1}"
 FPU="${FPU:-1}"
 HIGH="${HIGH:-1}"
+FILEMAP="${FILEMAP:-1}"
+DYN="${DYN:-1}"
+PTY="${PTY:-1}"
+# `BASH` is a special bash variable that holds the shell path, so a plain
+# assignment would always see /usr/bin/bash. Recover the value the user
+# exported from the original environment; default to 1 (run the smoke).
+bash_toggle=1
+if [[ -r "/proc/$$/environ" ]]; then
+  bash_env="$(tr '\0' '\n' < "/proc/$$/environ" | sed -n 's/^BASH=//p' | tail -n 1)"
+  if [[ -n "$bash_env" ]]; then
+    bash_toggle="$bash_env"
+  fi
+fi
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
 TIMEOUT="${TIMEOUT:-60}"
@@ -337,6 +366,86 @@ else
       exit 1
     fi
     echo "matrix-smoke: high smoke OK"
+  fi
+fi
+
+if [[ "$FILEMAP" == "0" ]]; then
+  echo "matrix-smoke: filemap smoke skipped (FILEMAP=0)"
+else
+  filemap_smoke="$script_dir/filemap-smoke.py"
+  if [[ ! -f "$filemap_smoke" ]]; then
+    echo "matrix-smoke: missing filemap-smoke.py at $filemap_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: filemap smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: filemap smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$filemap_smoke" "$image"; then
+      echo "matrix-smoke: filemap smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: filemap smoke OK"
+  fi
+fi
+
+if [[ "$DYN" == "0" ]]; then
+  echo "matrix-smoke: dyn smoke skipped (DYN=0)"
+else
+  dyn_smoke="$script_dir/dyn-smoke.py"
+  if [[ ! -f "$dyn_smoke" ]]; then
+    echo "matrix-smoke: missing dyn-smoke.py at $dyn_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: dyn smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: dyn smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$dyn_smoke" "$image"; then
+      echo "matrix-smoke: dyn smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: dyn smoke OK"
+  fi
+fi
+
+if [[ "$bash_toggle" == "0" ]]; then
+  echo "matrix-smoke: bash smoke skipped (BASH=0)"
+else
+  bash_smoke="$script_dir/bash-smoke.py"
+  if [[ ! -f "$bash_smoke" ]]; then
+    echo "matrix-smoke: missing bash-smoke.py at $bash_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: bash smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: bash smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$bash_smoke" "$image"; then
+      echo "matrix-smoke: bash smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: bash smoke OK"
+  fi
+fi
+
+if [[ "$PTY" == "0" ]]; then
+  echo "matrix-smoke: pty smoke skipped (PTY=0)"
+else
+  pty_smoke="$script_dir/pty-smoke.py"
+  if [[ ! -f "$pty_smoke" ]]; then
+    echo "matrix-smoke: missing pty-smoke.py at $pty_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: pty smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: pty smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$pty_smoke" "$image"; then
+      echo "matrix-smoke: pty smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: pty smoke OK"
   fi
 fi
 
