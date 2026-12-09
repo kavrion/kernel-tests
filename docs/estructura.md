@@ -35,6 +35,7 @@ kernel-tests/
 │   ├── dyn-smoke.py       # Bloque 3: hello-dyn dinámico (PT_INTERP/ld.so)
 │   ├── bash-smoke.py      # Bloque 4: bash y coreutils dinámicos
 │   ├── pty-smoke.py       # Bloque 6: /dev/ptmx, /dev/pts/N y bash -i
+│   ├── pthread-smoke.py   # Bloque 7: pthread create/join, mutex y condición
 │   ├── virtio-smoke.py    # virtio-blk legacy de lectura + virtio-rng
 │   ├── ext4-smoke.py      # ext4 read-only sobre virtio-blk (imagen real)
 │   ├── overlay-smoke.py   # demo /overlay: lower, copy-up y whiteout
@@ -53,8 +54,9 @@ kernel-tests/
     ├── highmem.rs         # /bin/highmem: región alta, mmap y SIGSEGV
     ├── filemap.rs         # /bin/filemap: mmap file-backed (tmpfs + CpioFs)
     ├── pty.rs             # /bin/pty: PTY maestro/esclavo y bash -i
+    ├── pthread.c          # /usr/bin/pthread: pthreads glibc (C, dinámico)
     └── build/             # Generado e ignorado (elf, cpio, staging, busybox,
-                           #   closure dinámica de cache/rootfs)
+                           #   closure dinámica de cache/rootfs, pthread.elf)
 ```
 
 ## 2. Responsabilidad de cada archivo
@@ -86,7 +88,7 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `DYN=0`, `BASH=0`, `PTY=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
 | `signal-smoke.py` | Verifica `sig` (`rt_sigaction`, `rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (byte 0x03) sobre ash; necesita busybox en la imagen. |
@@ -98,6 +100,7 @@ kernel-tests/
 | `dyn-smoke.py` | Ejecuta `dyn` y exige `hello dynamic`/`dyn: status=0` y el prompt siguiente; valida `/usr/bin/hello-dyn` (`ET_DYN`, `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`) a través del loader. Inspecciona el `initramfs.cpio` y falla con un mensaje claro si falta la closure dinámica; no necesita busybox. Se ejecuta por defecto (`DYN=1`) y requiere el loader del Bloque 3. |
 | `bash-smoke.py` | Ejecuta `bash` y exige `bash-ok`, `pipe-ok` y `bash: status=0` y el prompt siguiente; valida `/usr/bin/bash -c` con pipe, `cat` y `ls`/`head`, el loader y las bibliotecas readline/ncurses/libcap. Inspecciona el `initramfs.cpio` y falla claro si falta la closure de bash/coreutils; no necesita busybox. Se ejecuta por defecto (`BASH=1`) y requiere el Bloque 4 integrado. |
 | `pty-smoke.py` | Ejecuta `pty` y exige `pty-ok`, `pty: ok` y `pty: status=0` y el prompt siguiente; valida `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i` con `TERM=dumb`. Inspecciona el `initramfs.cpio` y falla claro si faltan `bin/pty` o la closure de bash; reporta `pty: fail open-master`/`open-slave`/`ptnum`. No necesita busybox. Se ejecuta por defecto (`PTY=1`) y requiere el Bloque 6 integrado. |
+| `pthread-smoke.py` | Ejecuta `pthread` y exige `pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el prompt siguiente; valida `/usr/bin/pthread` (C, glibc dinámica, mutex y condición). Inspecciona el `initramfs.cpio` y falla claro si faltan el fixture, libc o `ld.so`; reporta `pthread: fail <step>` como falta de `CLONE_THREAD`/futex. No necesita busybox. Se ejecuta por defecto (`PTHREAD=1`), se omite si el fixture no se compiló y requiere el Bloque 7 integrado. |
 | `virtio-smoke.py` | Arranca con un disco raw temporal de 1 MiB (`KERNEL0!`) y virtio-rng; exige capacidad 2048, sector 0 y `virtio-rng ok`; comprueba que el disco no cambió. El disco no es ext4, así que exige además el flujo normal con `kernel: ext4 none` implícito. |
 | `ext4-smoke.py` | Crea una imagen ext4 de 16 MiB con `mkfs.ext4 -d` (`hello.txt`, `subdir/`), la adjunta como virtio-blk legacy y exige `kernel: ext4 mounted`, `ls /mnt`, `cat /mnt/hello.txt` y `kernel: userland exit status=0`; se omite si falta `mkfs.ext4`. |
 | `overlay-smoke.py` | Ejecuta `ls /overlay` y `cat /overlay/hello.txt`, entra en ash (`bb sh`), crea `new.txt` (copy-up), borra `hello.txt` (whiteout `.wh.hello.txt`) y comprueba ENOENT; necesita el fixture busybox y se omite si falta. |
@@ -122,8 +125,9 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | `highmem.rs` | `/bin/highmem`: `mmap` anónimo en la región alta de 64 GiB, patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`; imprime `highmem: ok` o `highmem: fail`. |
 | `filemap.rs` | `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs` en `/usr`), magic ELF, `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`; imprime `filemap: cpio ok`/`filemap: cpio skip`, `filemap: ok` o `filemap: fail`. |
 | `pty.rs` | `/bin/pty`: abre `/dev/ptmx`, desbloquea con `TIOCSPTLCK`, obtiene `N` con `TIOCGPTN`, abre `/dev/pts/<N>`, hace `setsid`/`TIOCSCTTY`/`dup2` en el hijo y ejecuta `bash -i`; el padre escribe `echo pty-ok`, lee con `poll` y cosecha; imprime `pty: ok` o `pty: fail <step> [<errno>]`. |
+| `pthread.c` | `/usr/bin/pthread`: fixture C con glibc dinámica; dos hilos incrementan un contador con mutex 10000 veces cada uno, `pthread_join` y comprobación de 20000, y condición con `signal`/`wait`; imprime `pthread: join ok`/`cond ok`/`ok` o `pthread: fail <step>`. |
 | `user.ld` | Script de enlace: base `0x400000`, `ENTRY(_start)`, `PT_LOAD` R-X y RW, `.bss` al final del segmento RW. |
-| `build.sh` | Compila `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap` y `pty`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido. |
+| `build.sh` | Compila `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap` y `pty`; si hay `gcc`/`cc` y `cache/rootfs`, compila `pthread.c -O2 -pthread`, lo empaqueta como `usr/bin/pthread` y valida su intérprete/`NEEDED`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido. |
 | `build/` | Salida generada: `.elf`, `initramfs.cpio`, `initramfs-root/`, la closure de `cache/rootfs` (hello-dyn y bash/coreutils) y, si existe, `busybox`. Ignorado por git. |
 | `README.md` | Contrato de los fixtures: layout ELF, ABI de syscalls, builtins, stack inicial y verificación manual. |
 
@@ -143,7 +147,9 @@ bash/coreutils del Bloque 4 (`usr/bin/bash`, `ls`, `cat`, `grep`, `sort`,
 El smoke `filemap` acepta que el kernel todavía no monte ese subárbol como
 `CpioFs`; `dyn-smoke.py`, `bash-smoke.py` y `pty-smoke.py` son más estrictos e
 inspeccionan el cpio para exigir la closure de hello-dyn, la de bash/coreutils
-y `bin/pty` con la closure de bash, respectivamente.
+y `bin/pty` con la closure de bash, respectivamente. `pthread.elf` no viene de
+`cache/rootfs`: lo genera `build.sh` con `gcc`/`cc -O2 -pthread` cuando la cache
+existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
 
 ## 3. Dónde añadir código nuevo
 
@@ -172,7 +178,9 @@ y `bin/pty` con la closure de bash, respectivamente.
 
 1. Crea `userland/<nombre>.rs` con `#![no_std]`, `#![no_main]`, `_start` y
    panic handler; usa `user.ld` y el ABI `syscall` (o `int 0x80` solo si el
-   fixture prueba esa entrada).
+   fixture prueba esa entrada). La excepción es un fixture C con libc como
+   `pthread.c`: se declara la dependencia de `gcc`/`cc`, se compila aparte y se
+   omite con aviso si falta el compilador o la cache.
 2. Añade el programa a la lista `for program in ...` de `userland/build.sh`,
    a la copia del staging (`init` o `bin/<nombre>`) y a la verificación del
    cpio.

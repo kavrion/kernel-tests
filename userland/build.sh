@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem/filemap/pty
-# y genera build/initramfs.cpio.
+# y pthread (C), y genera build/initramfs.cpio.
 #
 # Uso:
 #   bash build.sh          # o ./build.sh
@@ -16,9 +16,12 @@
 #   build/highmem.elf      ELF estático x86_64 con entry en 0x400000
 #   build/filemap.elf      ELF estático x86_64 con entry en 0x400000
 #   build/pty.elf          ELF estático x86_64 con entry en 0x400000
+#   build/pthread.elf      ELF dinámico glibc (gcc -O2 -pthread), si hay
+#                          gcc/cc y cache/rootfs; interpreter
+#                          /lib64/ld-linux-x86-64.so.2
 #   build/initramfs.cpio   archivo newc con init, bin/echo, bin/spin, bin/fpu,
-#                          bin/sig, bin/polltest, bin/highmem, bin/filemap y
-#                          bin/pty
+#                          bin/sig, bin/polltest, bin/highmem, bin/filemap,
+#                          bin/pty y usr/bin/pthread
 #                          (y bin/busybox más los symlinks bin/<applet> ->
 #                          busybox si existe build/busybox; y la closure
 #                          dinámica mínima de cache/rootfs, si existe)
@@ -26,7 +29,9 @@
 # La closure dinámica copia solo usr/bin/hello-dyn, lib64/ y lib/
 # ld-linux-x86-64.so.2, usr/lib/libc.so.6, los binarios de bash/coreutils de
 # usr/bin y sus bibliotecas (libreadline, libncursesw, libcap, libpcre2-8)
-# cuando existen. Nunca copia cache/rootfs entero.
+# cuando existen. Nunca copia cache/rootfs entero. El fixture pthread usa
+# gcc/cc y la libc de cache/rootfs; si falta el compilador o la cache se omite
+# con un aviso y el cpio sigue siendo válido.
 set -euo pipefail
 
 # --- Toolchain ---------------------------------------------------------------
@@ -74,7 +79,7 @@ fi
 
 # --- Compilación -------------------------------------------------------------
 mkdir -p build
-rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/initramfs.cpio
+rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/pthread.elf build/initramfs.cpio
 
 echo
 echo "== rustc =="
@@ -206,6 +211,36 @@ else
     echo "cache rootfs: no encontrada"
 fi
 
+# Optional pthread fixture: glibc pthreads need the host gcc/cc and the libc
+# closure from cache/rootfs (both are glibc 2.44 on this host). The binary is
+# linked dynamically against libc with the normal interpreter
+# /lib64/ld-linux-x86-64.so.2, so only the executable is added to the image;
+# libc and ld.so are already in the closure. Without a compiler the build
+# stays green and the PTHREAD smoke is skipped.
+pthread_included=0
+pthread_cc=""
+if command -v gcc >/dev/null 2>&1; then
+    pthread_cc="$(command -v gcc)"
+elif command -v cc >/dev/null 2>&1; then
+    pthread_cc="$(command -v cc)"
+fi
+if [[ -n "$pthread_cc" && -d "$cache_rootfs" ]]; then
+    echo
+    echo "== pthread =="
+    "$pthread_cc" -O2 -pthread -o build/pthread.elf pthread.c
+    mkdir -p build/initramfs-root/usr/bin
+    cp build/pthread.elf build/initramfs-root/usr/bin/pthread
+    chmod 0755 build/initramfs-root/usr/bin/pthread
+    pthread_included=1
+    echo "pthread: $pthread_cc -O2 -pthread -> usr/bin/pthread"
+elif [[ -z "$pthread_cc" ]]; then
+    echo
+    echo "pthread: fixture omitido (sin gcc)"
+else
+    echo
+    echo "pthread: fixture omitido (sin cache/rootfs)"
+fi
+
 # Optional fixture: a static busybox dropped in build/ is packaged as
 # /bin/busybox. The source binary stays untracked (build/ is ignored); the
 # initramfs is still valid without it.
@@ -296,11 +331,47 @@ if command -v readelf >/dev/null 2>&1; then
     echo "segmentos OK: R-X 0x400000 en todos + .bss NOBITS en $ELF_FILE"
 fi
 
+# pthread fixture sanity: it must be a normal dynamic ELF with interpreter
+# /lib64/ld-linux-x86-64.so.2 and NEEDED libc.so.6 (glibc >= 2.34 ships pthread
+# in libc; libpthread.so.0 is not required).
+if [[ "$pthread_included" == "1" ]]; then
+    echo
+    echo "pthread: fixture dinámico"
+    if command -v file >/dev/null 2>&1; then
+        file build/pthread.elf
+    fi
+    if command -v readelf >/dev/null 2>&1; then
+        readelf -h build/pthread.elf | sed -n '/Class:/p;/OS\/ABI:/p;/Type:/p;/Machine:/p;/Entry point/p'
+        readelf -lW build/pthread.elf | sed -n '/INTERP/p;/Requesting program interpreter/p'
+        readelf -dW build/pthread.elf | sed -n '/NEEDED/p'
+        PTHREAD_TYPE="$(readelf -h build/pthread.elf | sed -n 's/^ *Type: *//p')"
+        case "$PTHREAD_TYPE" in
+            *DYN*|*EXEC*) ;;
+            *)
+                echo "error: build/pthread.elf no es ET_DYN/ET_EXEC: '$PTHREAD_TYPE'" >&2
+                exit 1
+                ;;
+        esac
+        PTHREAD_INTERP="$(readelf -lW build/pthread.elf | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')"
+        if [[ "$PTHREAD_INTERP" != "/lib64/ld-linux-x86-64.so.2" ]]; then
+            echo "error: build/pthread.elf: interpreter inesperado: '$PTHREAD_INTERP' (se esperaba /lib64/ld-linux-x86-64.so.2)" >&2
+            exit 1
+        fi
+        if ! readelf -dW build/pthread.elf | grep -q 'NEEDED.*libc\.so\.6'; then
+            echo "error: build/pthread.elf no tiene NEEDED libc.so.6" >&2
+            exit 1
+        fi
+        echo "pthread: ELF dinámico OK ($PTHREAD_TYPE, interpreter $PTHREAD_INTERP)"
+    else
+        echo "aviso: readelf no está; no se valida el intérprete de build/pthread.elf" >&2
+    fi
+fi
+
 # Sanidad: el initramfs contiene init, bin, bin/echo, bin/spin, bin/fpu,
-# bin/sig, bin/polltest, bin/highmem, bin/filemap y bin/pty (y bin/busybox más los
-# symlinks de applets si se copió; y usr/bin/hello-dyn + usr/lib/libc.so.6
-# cuando cache/rootfs está presente, más usr/bin/bash y
-# usr/lib/libreadline.so.8 si la cache los trae).
+# bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty y, si se compiló,
+# usr/bin/pthread (y bin/busybox más los symlinks de applets si se copió; y
+# usr/bin/hello-dyn + usr/lib/libc.so.6 cuando cache/rootfs está presente, más
+# usr/bin/bash y usr/lib/libreadline.so.8 si la cache los trae).
 CPIO_ENTRIES=""
 CPIO_VERBOSE=""
 if command -v bsdcpio >/dev/null 2>&1; then
@@ -323,6 +394,9 @@ printf '%s\n' "$CPIO_ENTRIES"
 required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/pty)
 if [[ "$busybox_included" == "1" ]]; then
     required_entries+=(bin/busybox)
+fi
+if [[ "$pthread_included" == "1" ]]; then
+    required_entries+=(usr/bin/pthread)
 fi
 if [[ "$cache_included" == "1" ]]; then
     required_entries+=(usr/bin/hello-dyn usr/lib/libc.so.6)
@@ -364,6 +438,9 @@ fi
 echo
 echo "== tamaños =="
 ls -l "${ELF_FILES[@]}" "$CPIO_FILE"
+if [[ "$pthread_included" == "1" ]]; then
+    ls -l build/pthread.elf build/initramfs-root/usr/bin/pthread
+fi
 if [[ "$busybox_included" == "1" ]]; then
     ls -l build/initramfs-root/bin/busybox
 fi
@@ -379,7 +456,10 @@ fi
 for elf in "${ELF_FILES[@]}"; do
     printf '%-20s %s bytes\n' "$elf" "$(stat -c %s "$elf")"
 done
+if [[ "$pthread_included" == "1" ]]; then
+    printf '%-20s %s bytes\n' "build/pthread.elf" "$(stat -c %s build/pthread.elf)"
+fi
 printf '%-20s %s bytes\n' "$CPIO_FILE" "$(stat -c %s "$CPIO_FILE")"
 
 echo
-echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/pty.elf y build/initramfs.cpio generados"
+echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/pty.elf, build/pthread.elf (si gcc y cache/rootfs) y build/initramfs.cpio generados"

@@ -31,7 +31,7 @@ ejecuta con scripts de `qemu/` y `python3`.
 ## Estado
 
 **F0 completo, aceptación F1, bloque ABI inicial de F2, tests e2e de los
-Bloques 3, 4 y 6 preparados y F3 en curso**:
+Bloques 3, 4, 6 y 7 preparados y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
@@ -42,7 +42,9 @@ y smoke de la región alta de usuario (64 GiB VA, `mmap`/`mprotect`/`munmap`,
 tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` del initramfs), empaquetado de la
 closure dinámica mínima de `cache/rootfs` (incluida la de bash/coreutils del
 Bloque 4), fixture y smoke de PTY para el Bloque 6 (`/dev/ptmx`,
-`TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`, `/dev/pts/N` y `bash -i`), ext4 read-only
+`TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`, `/dev/pts/N` y `bash -i`), fixture C y
+smoke de pthread para el Bloque 7 (create/join, mutex y variable de condición;
+se omite si el build no pudo compilar el fixture), ext4 read-only
 sobre virtio-blk y demo overlay `/overlay` con copy-up y whiteout:
 `qemu/boot-smoke.sh` arranca `esp/` con OVMF y verifica arranque, framebuffer,
 memoria, paging, ACPI, APIC/timer, entrada a ring 3 y una shell interactiva con
@@ -327,6 +329,46 @@ los ioctls del Bloque 6: falla con `pty: fail open-master`, `open-slave` o
 `bash -i` arranca con `TERM=dumb` y no se prueba `Ctrl-Z`/`fg`
 (`SIGTSTP`/`stop`/`cont` siguen ausentes en el kernel).
 
+`userland/pthread.c` es el fixture del Bloque 7 (hilos reales y futex
+compartido). Es C con glibc: crea dos hilos con `pthread_create` que
+incrementan un contador protegido con `pthread_mutex_lock`/`unlock` 10000 veces
+cada uno, hace `pthread_join` de ambos y comprueba que el total es 20000
+(marcador `pthread: join ok`); después crea un hilo que espera con
+`pthread_mutex`/`pthread_cond_wait`, el principal hace `pthread_cond_signal` y
+espera el `pthread_join` del hilo (marcador `pthread: cond ok`). Termina con
+`pthread: ok` y estado 0; cualquier fallo imprime `pthread: fail <step>` y sale
+con 1. No usa rutas locales ni variables de entorno obligatorias. `build.sh`
+lo compila con `gcc`/`cc -O2 -pthread` (enlazado dinámico normal, interpreter
+`/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`) solo cuando existe
+`cache/rootfs`; lo empaqueta como `usr/bin/pthread` y valida el ELF con
+`readelf`. Si no hay compilador imprime `pthread: fixture omitido (sin gcc)` y
+el build sigue en verde; si falta `cache/rootfs` avisa
+`pthread: fixture omitido (sin cache/rootfs)`. El fixture no necesita
+`libpthread.so.0`: glibc 2.34+ incluye pthread en `libc.so.6`.
+
+`qemu/pthread-smoke.py` es el test e2e preparado para el Bloque 7. Arranca la
+misma ESP, espera `kernel> `, envía `pthread` y exige `pthread: join ok`,
+`pthread: cond ok`, `pthread: ok` y `pthread: status=0` (en cualquier orden)
+más el prompt siguiente. El builtin `pthread` de la shell hace `fork` +
+`execve(59, "/usr/bin/pthread", ["pthread", NULL])`; el padre cosecha con
+`wait4(WNOHANG)` + `sched_yield` e imprime `pthread: status=<code>` (con
+` raw=<status>` si el hijo muere por señal). Antes de arrancar, el smoke
+inspecciona `EFI/BOOT/initramfs.cpio` y falla con un mensaje claro si falta
+`usr/bin/pthread`, `lib64/ld-linux-x86-64.so.2` o `usr/lib/libc.so.6`; un
+`pthread: exec error 2` se reporta como fixture/intérprete/libc no visible y un
+`pthread: exec error 8` como loader sin `PT_INTERP`/`ET_DYN`. Un
+`pthread: fail <step>` del guest se reporta como falta de
+`CLONE_THREAD`/`CLONE_VM`, futex compartido o `exit_group`. Reutiliza
+`QemuSession`/`AnsiFilter` de `interactive-smoke.py` con `importlib`, usa solo
+la biblioteca estándar, no necesita busybox y acepta `OVMF_CODE`, `OVMF_VARS`,
+`QEMU`, `TIMEOUT` (global), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime
+las últimas 40 líneas de la consola, termina QEMU y borra el tmpfile de
+variables OVMF; en éxito imprime `pthread-smoke: OK`. Se ejecuta en la matriz
+con `PTHREAD=1` (por defecto) después del PTY; si el fixture no se pudo
+compilar (sin `gcc` o sin `cache/rootfs`), la matriz lo omite con un aviso. No
+debe ejecutarse contra un kernel sin hilos reales: falla con `pthread: fail` o
+marcadores ausentes, así que no es un gate hasta que aterrice el Bloque 7.
+
 `userland/build.sh` copia la closure dinámica mínima desde `cache/rootfs` del
 workspace al initramfs cuando ese directorio existe: `usr/bin/hello-dyn`,
 `lib64/ld-linux-x86-64.so.2`, `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6`
@@ -344,7 +386,13 @@ fallará. El cpio resultante incluye esos ficheros para que el kernel pueda
 montar el initramfs como `CpioFs` en `/usr`, `/lib` y `/lib64`. El fixture
 estático `bin/pty` (desde `userland/pty.rs`) se empaqueta siempre; además
 `pty-smoke.py` exige `usr/bin/bash` y la closure de readline/ncursesw.
-`build.sh` verifica `bin/pty` en el cpio como el resto de fixtures.
+`build.sh` verifica `bin/pty` en el cpio como el resto de fixtures. Desde el
+Bloque 7, cuando existen `gcc`/`cc` y `cache/rootfs`, compila
+`userland/pthread.c` con `-O2 -pthread` en `build/pthread.elf`, lo copia a
+`usr/bin/pthread`, comprueba con `readelf` que es un ELF dinámico con
+interpreter `/lib64/ld-linux-x86-64.so.2` y `NEEDED libc.so.6`, y exige
+`usr/bin/pthread` en el cpio; si no hay compilador avisa
+`pthread: fixture omitido (sin gcc)` sin romper el build.
 
 `qemu/virtio-smoke.py` es el smoke e2e de los drivers legacy virtio-blk y
 virtio-rng. Arranca la ESP con un disco raw temporal de 1 MiB (`mkstemp`) cuyo
@@ -449,9 +497,12 @@ dinámico `qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con
 un aviso), el smoke de bash/coreutils `qemu/bash-smoke.py` después del dyn
 (`BASH=0` lo omite; si falta `python3` se omite con un aviso), el smoke de PTY
 `qemu/pty-smoke.py` después del bash (`PTY=0` lo omite; si falta `python3` se
-omite con un aviso) y `cargo xtask screenshot` (`SCREENSHOT=0` lo omite). Los
+omite con un aviso), el smoke de pthread `qemu/pthread-smoke.py` después del
+PTY (`PTHREAD=0` lo omite; si falta `python3` se omite con un aviso; si el
+fixture no se compiló por falta de `gcc`/`cc` o `cache/rootfs`, se omite con un
+aviso) y `cargo xtask screenshot` (`SCREENSHOT=0` lo omite). Los
 smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
-high, filemap, dyn, bash y pty usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke
+high, filemap, dyn, bash, pty y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke
 dyn falla si falta `dyn-smoke.py`; con el kernel actual, sin el loader de
 `PT_INTERP`, el paso falla con un mensaje de `ENOEXEC`/marcadores ausentes
 hasta que aterrice el Bloque 3. El smoke bash falla si falta `bash-smoke.py` o
@@ -459,7 +510,12 @@ si la imagen no lleva la closure de bash/coreutils; con un kernel que aún no
 ejecuta binarios dinámicos falla con `ENOEXEC`/marcadores ausentes. El smoke
 pty falla si falta `pty-smoke.py`, si la imagen no lleva `bin/pty` o la closure
 de bash, o si el kernel aún no expone `/dev/ptmx`, `/dev/pts/N` y los ioctls
-del Bloque 6 (`pty: fail open-master`, `open-slave` o `ptnum`). `BASH` es una
+del Bloque 6 (`pty: fail open-master`, `open-slave` o `ptnum`). El smoke
+pthread falla si falta `pthread-smoke.py`, si el fixture se compiló pero la
+imagen no lleva `usr/bin/pthread`, libc o `ld.so`, o si el kernel aún no
+implementa `CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group` (el guest
+imprime `pthread: fail <step>` o no llegan los marcadores); si el fixture no se
+pudo compilar, la matriz lo omite con un aviso. `BASH` es una
 variable especial de bash: para omitir el paso hay que exportarla en el entorno
 del comando (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`), porque el
 script recupera el valor original desde `/proc/$$/environ`.
@@ -474,7 +530,7 @@ cargo xtask screenshot
 
 # Matriz: TCG + KVM (si /dev/kvm) + virtio + ext4 + overlay + interactivo +
 # ash + signal + poll + preempt + fpu + high + filemap + dyn + bash + pty +
-# screenshot
+# pthread + screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
@@ -526,8 +582,11 @@ python3 repos/kernel-tests/qemu/bash-smoke.py
 # Solo el smoke de PTY y bash -i (requiere el Bloque 6 integrado)
 python3 repos/kernel-tests/qemu/pty-smoke.py
 
+# Solo el smoke de pthread (requiere el Bloque 7 integrado)
+python3 repos/kernel-tests/qemu/pthread-smoke.py
+
 # Matriz sin smoke virtio, ext4, overlay, interactivo, ash, signal, poll,
-# preempt, fpu, high, filemap, dyn, bash o pty
+# preempt, fpu, high, filemap, dyn, bash, pty o pthread
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -542,6 +601,7 @@ FILEMAP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 DYN=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PTY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+PTHREAD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Desde kernel-tests, con una ESP concreta
 ./qemu/boot-smoke.sh ../../esp
@@ -560,6 +620,7 @@ python3 qemu/filemap-smoke.py ../../esp
 python3 qemu/dyn-smoke.py ../../esp
 python3 qemu/bash-smoke.py ../../esp
 python3 qemu/pty-smoke.py ../../esp
+python3 qemu/pthread-smoke.py ../../esp
 ```
 
 `boot-smoke.sh` acepta una ESP o una imagen de disco y usa `ACCEL=tcg` por
@@ -570,9 +631,9 @@ Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `boot-smoke.sh` usa además `OVMF_VARS_TMP` y `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
 `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
-`DYN`, `BASH`, `PTY`, `VIRTIO`, `EXT4`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE`
-y `OVMF_VARS` (y `CARGO` para el screenshot). `BASH` se recupera del entorno
-original porque bash la sobrescribe con la ruta del shell.
+`DYN`, `BASH`, `PTY`, `PTHREAD`, `VIRTIO`, `EXT4`, `KVM`, `TIMEOUT`, `QEMU`,
+`OVMF_CODE` y `OVMF_VARS` (y `CARGO` para el screenshot). `BASH` se recupera
+del entorno original porque bash la sobrescribe con la ruta del shell.
 `virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
 cruda). `ext4-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta
 `mkfs.ext4`.
@@ -599,8 +660,12 @@ contiene la closure de bash/coreutils (`usr/bin/bash`, `libreadline.so.8`,
 `cat`/`ls`/`head`). `pty-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional), no necesita busybox y falla con un mensaje claro si la imagen no
 contiene `bin/pty` o la closure de bash, o si el guest reporta
-`pty: fail open-master`/`open-slave`/`ptnum`. Por defecto se usan
-`/usr/share/edk2/x64/OVMF_*.4m.fd`, `qemu-system-x86_64`, `ACCEL=tcg` y 60
+`pty: fail open-master`/`open-slave`/`ptnum`. `pthread-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y falla con un mensaje
+claro si el cpio no contiene `usr/bin/pthread`, `lib64/ld-linux-x86-64.so.2` o
+`usr/lib/libc.so.6`, o si el guest reporta `pthread: fail <step>`; el fixture
+solo existe si `build.sh` encontró `gcc`/`cc` y `cache/rootfs`. Por defecto se
+usan `/usr/share/edk2/x64/OVMF_*.4m.fd`, `qemu-system-x86_64`, `ACCEL=tcg` y 60
 segundos.
 
 `matrix-smoke.sh` ejecuta el smoke virtio tras los boot smoke y antes del
@@ -646,7 +711,15 @@ Después del bash y antes del screenshot se ejecuta `pty-smoke.py` con
 imagen no lleva `bin/pty` o la closure de bash, o si el kernel no expone
 `/dev/ptmx`, `/dev/pts/N` y los ioctls `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`;
 exige `pty-ok`, `pty: ok`, `pty: status=0` y el prompt siguiente (preparado
-para el Bloque 6).
+para el Bloque 6). Después del pty y antes del screenshot se ejecuta
+`pthread-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `PTHREAD=0` lo omite
+con un mensaje, si falta `python3` se omite con un aviso y, si no existe
+`userland/build/pthread.elf` (build sin `gcc`/`cc` o sin `cache/rootfs`), se
+omite con un aviso. El smoke falla si falta `pthread-smoke.py`, si la imagen no
+lleva `usr/bin/pthread`, libc o `ld.so`, o si el kernel no implementa
+`CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group`; exige
+`pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el
+prompt siguiente (preparado para el Bloque 7).
 
 La matriz F0/L0, los requisitos de OVMF/QEMU, las líneas serie esperadas y el
 workflow de CI están documentados en `ci/README.md`; el boceto ejecutable es

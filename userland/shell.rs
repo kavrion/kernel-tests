@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, dyn, bash, pty, bb, bsh, ls, cat, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, dyn, bash, pty, pthread, bb, bsh, ls, cat, clear, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -78,6 +78,7 @@ fn run(line: &[u8]) {
         b"dyn" => dyn_builtin(),
         b"bash" => bash_builtin(),
         b"pty" => pty_builtin(),
+        b"pthread" => pthread_builtin(),
         b"bb" => busybox_builtin(rest),
         b"bsh" => bsh_builtin(),
         b"ls" => ls(rest),
@@ -593,6 +594,57 @@ fn pty_builtin() {
         }
         if reaped == pid {
             write(b"pty: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        // wait4 does not block in this kernel yet: poll with WNOHANG and
+        // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/usr/bin/pthread` through execve.
+///
+/// The fixture is a dynamically linked glibc program (`PT_INTERP` to
+/// `/lib64/ld-linux-x86-64.so.2`) that creates two mutex-protected counter
+/// threads, joins them, and signals a condition variable. The kernel needs
+/// `CLONE_THREAD`/`CLONE_VM`, a shared futex and `exit_group` for it to run;
+/// until Bloque 7 lands the child may block or fail inside glibc. The parent
+/// polls with `wait4(WNOHANG)` + `sched_yield` and prints
+/// `pthread: status=<code>`; when the child is killed by a signal the raw wait
+/// status is appended so the smoke can tell that apart from a normal exit.
+fn pthread_builtin() {
+    let path = b"/usr/bin/pthread\0";
+    let arg0 = b"pthread\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"pthread: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        // execve(59, path, argv, envp = NULL). It only returns on failure.
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"pthread: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"pthread: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"pthread: status=");
             write_u64(((status >> 8) & 0xff) as u64);
             let signal = status & 0x7f;
             if signal != 0 && signal != 0x7f {

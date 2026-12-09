@@ -1,6 +1,6 @@
 # kernel-tests — documentación técnica
 
-**Versión:** 0.18 · **Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por timer, estado FPU/SSE2 por tarea, región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed sobre tmpfs y `CpioFs` del initramfs (`filemap`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils), tests e2e preparados para el Bloque 3 (`dyn`, `hello-dyn` con `PT_INTERP`/`ET_DYN` y `ld.so`), el Bloque 4 (`bash`, coreutils dinámicos) y el Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`), smoke virtio legacy blk+rng, smoke ext4 read-only sobre virtio-blk y demo overlay `/overlay` con copy-up/whiteout (host + QEMU/OVMF + shell interactiva)
+**Versión:** 0.19 · **Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por timer, estado FPU/SSE2 por tarea, región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed sobre tmpfs y `CpioFs` del initramfs (`filemap`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils), tests e2e preparados para el Bloque 3 (`dyn`, `hello-dyn` con `PT_INTERP`/`ET_DYN` y `ld.so`), el Bloque 4 (`bash`, coreutils dinámicos), el Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`) y el Bloque 7 (`pthread`, create/join, mutex y condición con glibc dinámica), smoke virtio legacy blk+rng, smoke ext4 read-only sobre virtio-blk y demo overlay `/overlay` con copy-up/whiteout (host + QEMU/OVMF + shell interactiva)
 
 Documentación relacionada: [`README.md`](../README.md) (uso y estado),
 [`estructura.md`](estructura.md) (árbol y límites), [`qemu/README.md`](../qemu/README.md)
@@ -59,7 +59,10 @@ bash/coreutils `qemu/bash-smoke.py` después del dyn con `ACCEL=tcg`
 (`BASH=0` lo omite; requiere la closure de bash en la imagen y el loader
 dinámico integrado), el smoke de PTY `qemu/pty-smoke.py` después del bash con
 `ACCEL=tcg` (`PTY=0` lo omite; requiere `/dev/ptmx`, `/dev/pts/N` y los ioctls
-del Bloque 6) y `cargo xtask screenshot` (`SCREENSHOT=0` lo omite).
+del Bloque 6), el smoke de pthread `qemu/pthread-smoke.py` después del pty con
+`ACCEL=tcg` (`PTHREAD=0` lo omite; requiere `usr/bin/pthread`, libc y el
+soporte de hilos del Bloque 7; si el fixture no se compiló, se omite con un
+aviso) y `cargo xtask screenshot` (`SCREENSHOT=0` lo omite).
 Los logs de la matriz se guardan en `target/kernel-tests/`.
 
 El smoke interactivo usa stdio de QEMU (`-serial stdio`), espera el prompt
@@ -301,6 +304,34 @@ marcadores `pty: fail` anteriores, así que no es un gate hasta que aterrice la
 integración. Limitación: `bash -i` arranca con `TERM=dumb` y no se prueba
 `Ctrl-Z`/`fg` (`SIGTSTP`/`stop`/`cont` siguen ausentes).
 
+El smoke de pthread (`qemu/pthread-smoke.py`) es el test e2e preparado para el
+Bloque 7 de F2 y se ejecuta por defecto con `PTHREAD=1`, después del pty.
+Espera `kernel> `, envía `pthread` y exige `pthread: join ok`,
+`pthread: cond ok`, `pthread: ok` y `pthread: status=0` (en cualquier orden)
+más el prompt siguiente. El builtin `pthread` de `userland/shell.rs` hace
+`fork` + `execve(59, "/usr/bin/pthread", ["pthread", NULL])`; el fixture
+`userland/pthread.c` se compila con `gcc`/`cc -O2 -pthread` (dinámico glibc,
+interpreter `/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`), crea dos hilos
+que incrementan un contador con mutex 10000 veces cada uno y los une
+(comprobando 20000), y valida una condición con `pthread_cond_wait`/
+`pthread_cond_signal`. El padre cosecha con `wait4(WNOHANG)` + `sched_yield` e
+imprime `pthread: status=<code>` (con ` raw=<status>` si el hijo muere por
+señal). Antes de arrancar, el smoke inspecciona el `initramfs.cpio` (formato
+`newc`) y falla con un mensaje claro si faltan `usr/bin/pthread`,
+`lib64/ld-linux-x86-64.so.2` o `usr/lib/libc.so.6`. Un `pthread: fail <step>`
+se reporta como falta de `CLONE_THREAD`/`CLONE_VM`, futex compartido o
+`exit_group`; un `pthread: exec error 2`/`8` como fixture/libc no visible o
+loader sin `PT_INTERP`. Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar, no
+necesita busybox y acepta `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (global,
+60 s por defecto), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime las
+últimas 40 líneas de la consola, termina QEMU y borra el tmpfile de variables
+OVMF; el éxito se anuncia como `pthread-smoke: OK`. Si el fixture no se pudo
+compilar (sin `gcc`/`cc` o sin `cache/rootfs`), la matriz omite el paso con un
+aviso. No debe ejecutarse contra un kernel sin hilos reales: falla con
+`pthread: fail` o marcadores ausentes, así que no es un gate hasta que aterrice
+el Bloque 7.
+
 `userland/build.sh` empaqueta la closure dinámica mínima desde `cache/rootfs`
 del workspace cuando existe: `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
 `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6` y, si están,
@@ -311,12 +342,18 @@ la closure de bash/coreutils que exista en la cache (`usr/bin/bash`, `ls`,
 `libncursesw.so.6`, `libcap.so.2` y `libpcre2-8.so.0`. Usa `cp -a` para
 conservar symlinks y modos, crea los directorios que falten, informa
 `cache rootfs: incluida (N archivos, M de bash/coreutils)` o
-`cache rootfs: no encontrada` y nunca copia el rootfs completo. La verificación
+`cache rootfs: no encontrada` y nunca copia el rootfs completo. Desde el
+Bloque 7, si existen `gcc`/`cc` y `cache/rootfs`, compila `userland/pthread.c`
+con `-O2 -pthread` en `build/pthread.elf`, lo copia a `usr/bin/pthread`, exige
+que su interpreter sea `/lib64/ld-linux-x86-64.so.2` y que tenga
+`NEEDED libc.so.6`, y lo exige en el cpio; sin compilador avisa
+`pthread: fixture omitido (sin gcc)` y sigue. La verificación
 exige `bin/filemap` y `bin/pty` siempre, añade `usr/bin/hello-dyn` y
-`usr/lib/libc.so.6` cuando la cache está presente y, si la cache trae bash,
-exige además `usr/bin/bash` y `usr/lib/libreadline.so.8` en el cpio. Medido
-con la cache actual: 7.951.872 bytes sin busybox (~7.58 MiB) y 9.086.976 bytes
-con busybox (~8.67 MiB).
+`usr/lib/libc.so.6` cuando la cache está presente, `usr/bin/pthread` cuando se
+compiló y, si la cache trae bash, exige además `usr/bin/bash` y
+`usr/lib/libreadline.so.8` en el cpio. Medido con la cache actual:
+7.968.768 bytes sin busybox (~7.60 MiB) y 9.103.872 bytes con busybox
+(~8.68 MiB), ya con el fixture pthread.
 
 El smoke virtio (`qemu/virtio-smoke.py`) arranca la ESP con un disco raw
 temporal de 1 MiB (`mkstemp`) cuyo sector 0 empieza por `KERNEL0!`, adjuntado
@@ -429,7 +466,7 @@ workflow (fmt/clippy/test, build UEFI offline, boot TCG y screenshot) está en
 | fmt/clippy | PR | estilo y lints |
 | host | PR | `cargo test --workspace` |
 | uefi-offline | PR | `cargo xtask uefi --release --offline`; PE en `target/x86_64-unknown-uefi/release/` |
-| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, dyn, bash y pty) |
+| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread; este último se omite si no hay fixture C) |
 | boot-kvm | PR/local | `qemu/matrix-smoke.sh` si el runner tiene `/dev/kvm` |
 | screenshot | PR/nightly | `cargo xtask screenshot` |
 | LTP/syzkaller | nightly (futuro) | F2/F3+ |
@@ -490,7 +527,13 @@ ABI del nivel actual.
     `initramfs.cpio` para exigir `bin/pty`, `bash` y su closure; el paso se
     activará como gate cuando el kernel exponga `/dev/ptmx`, `/dev/pts/N` y
     los ioctls `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`.
-16. Script L2 (pacman) con mirror local.
-17. LTP subset y syzkaller en nightly.
-18. Harness de input/screenshot.
-19. Job de hardware.
+16. Test e2e del Bloque 7 preparado antes de la integración: fixture C
+    `userland/pthread.c` (create/join, mutex y condición), builtin `pthread` en
+    `userland/shell.rs`, `qemu/pthread-smoke.py` (integrado con `PTHREAD=1`) y
+    preflight del `initramfs.cpio` para exigir `usr/bin/pthread`, libc y el
+    intérprete; el paso se activará como gate cuando el kernel implemente
+    `CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group`.
+17. Script L2 (pacman) con mirror local.
+18. LTP subset y syzkaller en nightly.
+19. Harness de input/screenshot.
+20. Job de hardware.

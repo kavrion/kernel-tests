@@ -41,6 +41,13 @@ ejecutan con scripts y `python3`.
   `bash -i`) y smoke `pty-smoke.py` que exige `pty-ok`, `pty: ok` y
   `pty: status=0`; se ejecuta con `PTY=1` en la matriz y falla con
   `pty: fail open-master`/`open-slave`/`ptnum` contra un kernel sin PTY.
+- Bloque 7 de F2 (preparado, pendiente de la integración): fixture C
+  `pthread.c` (create/join, mutex y variable de condición) compilado con
+  `gcc -O2 -pthread` y empaquetado como `usr/bin/pthread`, builtin `pthread` y
+  smoke `pthread-smoke.py` que exige `pthread: join ok`, `pthread: cond ok`,
+  `pthread: ok` y `pthread: status=0`; se ejecuta con `PTHREAD=1` en la matriz,
+  se omite con aviso si el fixture no se pudo compilar y falla con
+  `pthread: fail <step>` contra un kernel sin `CLONE_THREAD`/futex.
 - Smoke legacy de virtio-blk (`disable-modern=on`) y virtio-rng.
 - F3: smoke ext4 read-only sobre virtio-blk con una imagen real de 16 MiB
   creada con `mkfs.ext4 -d` (`/mnt`, `hello.txt`, `subdir`) y smoke overlay
@@ -50,7 +57,8 @@ ejecutan con scripts y `python3`.
 
 Las limitaciones conocidas (SIGCHLD mínimo, sin `SIGTSTP`/`stop`/`cont`, procfs
 estática, sin XSAVE/AVX, ext4 solo lectura sin journal/page cache, overlay sin
-xattrs/opaque/rename) están en `tecnica.md` y en el README del repo.
+xattrs/opaque/rename, kernel sin `CLONE_THREAD`/futex compartido todavía) están
+en `tecnica.md` y en el README del repo.
 
 ## Índice
 
@@ -80,7 +88,7 @@ xattrs/opaque/rename) están en `tecnica.md` y en el README del repo.
 
    La matriz arranca TCG, añade KVM si `/dev/kvm` está disponible y ejecuta los
    smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
-   high, filemap, dyn, bash y pty.
+   high, filemap, dyn, bash, pty y pthread.
 
 3. Si un paso falla, revisa el log serie de la matriz en
    `target/kernel-tests/` y el README de `qemu/`. Cada smoke imprime las últimas

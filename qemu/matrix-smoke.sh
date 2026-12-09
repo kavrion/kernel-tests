@@ -2,7 +2,8 @@
 # Matrix smoke for F0/L0: boot the staged ESP with TCG and, when /dev/kvm is
 # available, with KVM. Then run the legacy virtio-blk smoke, the read-only ext4
 # smoke, the overlay demo smoke and, optionally, the
-# interactive/ash/signal/poll/preempt/fpu/high/filemap/dyn/bash/pty smokes.
+# interactive/ash/signal/poll/preempt/fpu/high/filemap/dyn/bash/pty/pthread
+# smokes.
 # Optionally verify the framebuffer pixels with `cargo xtask screenshot`.
 #
 # Usage: matrix-smoke.sh [IMAGE]
@@ -40,6 +41,12 @@
 #                python3 is missing it is skipped; it fails when the image
 #                lacks the pty fixture or the bash closure, or when the kernel
 #                does not expose /dev/ptmx, /dev/pts/N and the PTY ioctls)
+#   PTHREAD     (default 1; 0 skips the pthread create/join/mutex/cond smoke;
+#                when python3 is missing it is skipped; when the fixture could
+#                not be compiled (no gcc/cc or no cache/rootfs) it is skipped
+#                with a warning; it fails when the image lacks
+#                usr/bin/pthread/libc/ld.so, or when the kernel does not
+#                implement CLONE_THREAD/CLONE_VM/futex yet)
 #   VIRTIO      (default 1; 0 skips the legacy virtio-blk smoke; when python3
 #                is missing it is skipped)
 #   EXT4        (default 1; 0 skips the read-only ext4 smoke; it is also
@@ -77,6 +84,7 @@ HIGH="${HIGH:-1}"
 FILEMAP="${FILEMAP:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
+PTHREAD="${PTHREAD:-1}"
 # `BASH` is a special bash variable that holds the shell path, so a plain
 # assignment would always see /usr/bin/bash. Recover the value the user
 # exported from the original environment; default to 1 (run the smoke).
@@ -446,6 +454,29 @@ else
       exit 1
     fi
     echo "matrix-smoke: pty smoke OK"
+  fi
+fi
+
+if [[ "$PTHREAD" == "0" ]]; then
+  echo "matrix-smoke: pthread smoke skipped (PTHREAD=0)"
+else
+  pthread_smoke="$script_dir/pthread-smoke.py"
+  pthread_fixture="$script_dir/../userland/build/pthread.elf"
+  if [[ ! -f "$pthread_fixture" ]]; then
+    echo "matrix-smoke: pthread smoke skipped (pthread fixture missing: $pthread_fixture; rebuild it with userland/build.sh, gcc/cc and cache/rootfs)"
+  elif [[ ! -f "$pthread_smoke" ]]; then
+    echo "matrix-smoke: missing pthread-smoke.py at $pthread_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: pthread smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: pthread smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$pthread_smoke" "$image"; then
+      echo "matrix-smoke: pthread smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: pthread smoke OK"
   fi
 fi
 

@@ -37,13 +37,20 @@ para el test del Bloque 3; no hay binario `/bin/dyn`, el builtin vive en la
 shell. El builtin `bash` ejecuta `/usr/bin/bash -c "echo bash-ok; echo pipe-ok
 | cat; ls /usr | head -n 1"` para el test del Bloque 4 (bash y coreutils
 dinámicos, con pipe y `fork`/`exec`/`wait` internos de bash), con argv fijo
-porque el parser no admite comillas. El initramfs se empaqueta como
+porque el parser no admite comillas. `pthread.c` es el fixture C del Bloque 7:
+con glibc y `-pthread`, crea dos hilos que incrementan un contador con mutex
+10000 veces cada uno, hace `join` y comprueba 20000, y valida una variable de
+condición con `signal`/`wait`; imprime `pthread: join ok`, `pthread: cond ok` y
+`pthread: ok`, o `pthread: fail <step>`. Es el único fixture con libc y
+compilador C; `build.sh` lo compila y empaqueta como `usr/bin/pthread` solo si
+existen `gcc`/`cc` y `cache/rootfs`. El initramfs se empaqueta como
 `newc` con `init` (copia de `shell.elf`), `bin/echo` (copia de `echo.elf`),
 `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig`
 (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`),
 `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de
-`filemap.elf`) y `bin/pty` (copia de `pty.elf`), incluyendo el directorio
-`bin`. Si existe
+`filemap.elf`) y `bin/pty` (copia de `pty.elf`), e incluye el directorio
+`bin`; cuando hay `gcc`/`cc` y `cache/rootfs`, añade `usr/bin/pthread` (copia
+de `build/pthread.elf`). Si existe
 `cache/rootfs` en el workspace, se añade además la closure dinámica mínima
 (`usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
 `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6` y, si están,
@@ -63,16 +70,17 @@ además un `tmpfs` en `/` con `/hello.txt` (contenido `hello from tmpfs\n`),
 `/motd` y los directorios `/dev`, `/etc` y `/tmp`, para que la shell pueda
 recorrerlos con `ls` y leerlos con `cat`.
 
-> **Esto es un fixture de pruebas, no un producto.** No hay `std`, libc,
-> asignador, TLS, constructores, enlazador dinámico ni ABI estable. Puede
-> cambiar o desaparecer cuando el kernel avance de nivel.
+> **Esto es un fixture de pruebas, no un producto.** Los fixtures Rust no usan
+> `std`, libc, asignador, TLS, constructores ni enlazador dinámico; `pthread.c`
+> es la excepción deliberada (C + glibc dinámica) para el Bloque 7. No hay ABI
+> estable. Puede cambiar o desaparecer cuando el kernel avance de nivel.
 
 ## Contenido
 
 | Archivo | Descripción |
 |---|---|
 | `hello.rs` | Fixture de compatibilidad: `#![no_std]`, `#![no_main]`, `_start`, panic handler, wrappers `int 0x80`. |
-| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `dyn`, `bash`) y de busybox (`bb [args]`, `bsh`). |
+| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `dyn`, `bash`, `pty`, `pthread`) y de busybox (`bb [args]`, `bsh`). |
 | `echo.rs` | Programa `/bin/echo`: `_start` naked, stack inicial SysV, `strlen` acotado y `write`/`exit` por `syscall`. |
 | `spin.rs` | Programa `/bin/spin`: `_start` naked, bucle de usuario con `core::hint::black_box` sin syscalls y `write`/`exit` al terminar. |
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
@@ -81,8 +89,9 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta de 64 GiB, patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
 | `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF y marcadores `filemap: cpio ok`/`cpio skip`/`ok`/`fail`. |
 | `pty.rs` | Programa `/bin/pty`: `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i`; marcadores `pty: ok`/`pty: fail`. |
+| `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils) si existe, crea el cpio y verifica el resultado. |
+| `build.sh` | Compila los fixtures Rust, compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea el cpio y verifica el resultado (incluido el intérprete de `pthread.elf`). |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -93,7 +102,8 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `build/highmem.elf` | Salida generada: ELF64 estático de `/bin/highmem`. |
 | `build/filemap.elf` | Salida generada: ELF64 estático de `/bin/filemap`. |
 | `build/pty.elf` | Salida generada: ELF64 estático de `/bin/pty`. |
-| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/pty` (copia de `pty.elf`), la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
+| `build/pthread.elf` | Salida generada (si hay `gcc`/`cc` y `cache/rootfs`): ELF64 dinámico glibc de `/usr/bin/pthread`, interpreter `/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`. |
+| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/pty` (copia de `pty.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
 | `build/busybox` | Fixture opcional, **no generado ni versionado** (`build/` está ignorado): busybox estático oficial que `build.sh` empaqueta como `/bin/busybox` y como destino de los symlinks de applets. |
 
 ## Requisitos
@@ -102,9 +112,13 @@ recorrerlos con `ls` y leerlos con `cat`.
   `rust-toolchain.toml`; con ese toolchain el target ya está instalado.
   Si faltara: `rustup target add x86_64-unknown-none`.
 - `bsdcpio` (libarchive) o `cpio` (GNU) para el initramfs.
+- `gcc` o `cc` y `cache/rootfs` (workspace) para el fixture `pthread.c`; sin
+  ellos el build sigue en verde, avisa `pthread: fixture omitido (sin gcc)` (o
+  `sin cache/rootfs`) y no empaqueta `usr/bin/pthread`.
 - Opcionales para verificación: `file`, `readelf`, `objdump`.
 
-No se usan crates externos ni C.
+Los fixtures Rust no usan crates externos; `pthread.c` es la única excepción
+con C y glibc, deliberada para el Bloque 7.
 
 ## Build
 
@@ -133,7 +147,13 @@ El script:
 
    (si encuentra `rust-lld` en el sysroot lo usa como linker; si no, deja el
    driver por defecto de `rustc`).
-3. Crea un staging con `init` (copia de `shell.elf`), `bin/`, `bin/echo`
+3. Si existen `gcc`/`cc` y `cache/rootfs`, compila el fixture C con
+   `gcc -O2 -pthread -o build/pthread.elf pthread.c` (enlazado dinámico
+   normal, sin `-static`), lo copia a `build/initramfs-root/usr/bin/pthread` y
+   falla si el ELF no es `ET_DYN`/`ET_EXEC`, si su interpreter no es
+   `/lib64/ld-linux-x86-64.so.2` o si no tiene `NEEDED libc.so.6`. Sin
+   compilador o sin cache imprime el aviso y continúa.
+4. Crea un staging con `init` (copia de `shell.elf`), `bin/`, `bin/echo`
    (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia
    de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de
    `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
@@ -162,19 +182,21 @@ El script:
    `build/initramfs.cpio` con `bsdcpio -o --format newc` o
    `cpio -o -H newc`. El `find` recorre todo el árbol (sin `-maxdepth`) para
    incluir `bin` y los symlinks.
-4. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
+5. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
    `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf` y
    `pty.elf`, que exista el segmento R-X en `0x400000`, que `.bss` de
    `hello.elf` sea `NOBITS`, y que el cpio contenga `init`, `bin`, `bin/echo`,
     `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`, `bin/highmem`,
-    `bin/filemap` y `bin/pty`, la
+    `bin/filemap` y `bin/pty`, `usr/bin/pthread` cuando se compiló, la
     closure de cache (`usr/bin/hello-dyn` y `usr/lib/libc.so.6`) cuando existe,
     `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae, y,
     cuando se copió, `bin/busybox` y cada `bin/<applet>`. Con
    `bsdcpio -itv` (o `cpio -itv`)
    comprueba además que `bin/ls` y `bin/sh` (y el resto de applets) aparecen
-   como `bin/<applet> -> busybox`, no como copias. Imprime tamaños.
+   como `bin/<applet> -> busybox`, no como copias. Para `pthread.elf`
+   comprueba `readelf -h`/`-l`/`-d`: tipo `ET_DYN`/`ET_EXEC`, interpreter
+   `/lib64/ld-linux-x86-64.so.2` y `NEEDED libc.so.6`. Imprime tamaños.
 
 Tamaños de referencia con el toolchain actual (sin busybox ni closure de
 `cache/rootfs`; el cpio base solo lleva los fixtures estáticos):
@@ -190,18 +212,21 @@ build/polltest.elf    12.720 bytes
 build/highmem.elf     12.728 bytes
 build/filemap.elf     16.888 bytes
 build/pty.elf         20.992 bytes
+build/pthread.elf     16.824 bytes (solo con gcc/cc y cache/rootfs)
 build/initramfs.cpio 144.896 bytes
 ```
 
 Con el fixture busybox (1.13 MB) el cpio resultante ronda 1.3 MB (medido:
 1.280.512 bytes con `bin/pty`); el kernel lo acepta gracias al heap de 16 MiB
 del stub. Con la closure completa de `cache/rootfs` del Bloque 4 (hello-dyn +
-bash/coreutils, sin busybox) el cpio mide 7.951.872 bytes (~7.58 MiB) y con
-busybox más la closure 9.086.976 bytes (~8.67 MiB), medido con `bin/pty`,
-`bin/filemap`, `bin/busybox`, `usr/bin/bash`, los coreutils y las bibliotecas
-`libc`, `libm`, `libreadline`, `libncursesw`, `libcap` y `libpcre2-8`. Sigue
-por debajo del heap de 16 MiB del stub UEFI; la closure sin busybox cabe en el
-objetivo de 8 MiB del initramfs dinámico de `docs/22`.
+bash/coreutils, sin busybox) y el fixture `pthread` el cpio mide 7.968.768
+bytes (~7.60 MiB), y con busybox más la closure 9.103.872 bytes (~8.68 MiB),
+medido con `bin/pty`, `bin/filemap`, `bin/busybox`, `usr/bin/pthread`,
+`usr/bin/bash`, los coreutils y las bibliotecas `libc`, `libm`, `libreadline`,
+`libncursesw`, `libcap` y `libpcre2-8`. Sigue por debajo del heap de 16 MiB
+del stub UEFI; la closure sin busybox cabe en el objetivo de 8 MiB del
+initramfs dinámico de `docs/22`. El fixture `pthread` añade 16.824 bytes al
+binario (16.896 con el redondeo del cpio).
 
 Los tamaños pueden variar ligeramente con otra versión de `rustc`/`lld`; lo
 contractual es la entry, la disposición de segmentos y el contenido del cpio.
@@ -359,6 +384,7 @@ gestiona retroceso y ejecuta estos builtins:
 | `dyn` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/hello-dyn", argv, NULL)` con `argv = ["hello-dyn", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `dyn: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El programa dinámico imprime `hello dynamic\n` y sale con 0 cuando el kernel carga `PT_INTERP`/`ld.so`. |
 | `bash` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/bash", argv, NULL)` con argv fijo `["bash", "-c", <comando>, NULL]`: `echo bash-ok`, un pipeline hacia `cat` con `pipe-ok` y `ls`/`head`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `bash: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. Bash, dinámico, imprime `bash-ok` y `pipe-ok`; es el fixture del Bloque 4. |
 | `pty` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/pty", argv, NULL)` con `argv = ["pty", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `pty: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture abre `/dev/ptmx`, crea `/dev/pts/<N>`, ejecuta `bash -i` sobre el esclavo y escribe `pty: ok\n` o `pty: fail <step> [<errno>]\n`. |
+| `pthread` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/pthread", argv, NULL)` con `argv = ["pthread", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `pthread: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture usa pthreads de glibc (create/join, mutex y condición) y escribe `pthread: join ok`, `pthread: cond ok`, `pthread: ok` o `pthread: fail <step>`. |
 | `bb [args]` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", args..., NULL]`; acepta hasta 8 argumentos separados por espacios o tabs, cada uno de hasta 63 bytes. El padre espera con `wait4` + `sched_yield` e imprime `bb: status=<code>\n`; si el `execve` falla, el hijo imprime `bb: exec error <errno>\n`. |
 | `bsh` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", "sh", "-c", "echo hi", NULL]`. El padre espera con `wait4` + `sched_yield` e imprime `bsh: status=<code>\n`; si el `execve` falla, el hijo imprime `bsh: exec error <errno>\n`. No acepta argumentos. |
 | `ls [ruta]` | Abre el directorio (por defecto `/`) con `openat(257)` y lista las entradas con `getdents64(217)`, un nombre por línea; omite `.` y `..`. |
@@ -776,6 +802,45 @@ sin PTY falla con los marcadores `pty: fail` y no debe usarse como gate hasta
 entonces. Limitación: `bash -i` arranca con `TERM=dumb` y `PS1=pty$ `; no se
 prueba `Ctrl-Z`/`fg` porque el kernel aún no tiene `SIGTSTP`/`stop`/`cont`.
 
+### `pthread`: hilos glibc del Bloque 7
+
+`pthread` es el fixture del Bloque 7 (hilos reales y futex compartido). Es el
+único fixture en C: `pthread.c` se compila con `gcc`/`cc -O2 -pthread` contra la
+glibc del host (2.44, la misma que `cache/rootfs`) y queda enlazado
+dinámicamente, con interpreter `/lib64/ld-linux-x86-64.so.2` y
+`NEEDED libc.so.6` (glibc 2.34+ ya incluye pthread en libc; no se necesita
+`libpthread.so.0`). `build.sh` lo empaqueta como `usr/bin/pthread` solo cuando
+existen compilador y `cache/rootfs`; la shell lo lanza con `fork` +
+`execve(59, "/usr/bin/pthread", ["pthread", NULL])`. Secuencia del fixture:
+
+1. Crea dos hilos con `pthread_create`; cada uno ejecuta 10000 veces
+   `pthread_mutex_lock`, incremento del contador y `pthread_mutex_unlock`.
+2. Hace `pthread_join` de ambos y comprueba que el contador vale 20000; si no,
+   imprime `pthread: fail counter` y sale con 1. En éxito imprime
+   `pthread: join ok`.
+3. Crea un tercer hilo que toma `cond_mutex` y espera con `pthread_cond_wait`
+   mientras `cond_ready` sea 0. El principal toma el mismo mutex, pone
+   `cond_ready = 1`, hace `pthread_cond_signal`, suelta el mutex y hace
+   `pthread_join`; el hilo comprueba el predicado, marca `cond_done` y termina.
+   Si el join o el predicado fallan, imprime `pthread: fail cond`; en éxito
+   imprime `pthread: cond ok`.
+4. Imprime `pthread: ok` y sale con 0. Cualquier fallo de creación, lock,
+   unlock, signal o join imprime `pthread: fail <step>` y sale con 1.
+
+Marcadores contractuales: `pthread: join ok`, `pthread: cond ok`,
+`pthread: ok` y `pthread: status=0` (este último lo imprime el builtin de la
+shell). El smoke `../qemu/pthread-smoke.py` los exige junto con el prompt
+`kernel> ` siguiente; además inspecciona el cpio y falla claro si faltan
+`usr/bin/pthread`, `lib64/ld-linux-x86-64.so.2` o `usr/lib/libc.so.6`, o si el
+guest reporta `pthread: fail <step>`. Para pasar, el kernel necesita
+`CLONE_THREAD`/`CLONE_VM`, un futex compartido por address space,
+`exit_group`, `set_tid_address`/`CLONE_CHILD_CLEARTID` y stacks de hilo en la
+región alta; hasta que aterrice el Bloque 7 el fixture falla o se bloquea y el
+paso no debe usarse como gate. Si `build.sh` no encontró `gcc`/`cc` o
+`cache/rootfs`, imprime `pthread: fixture omitido (sin gcc)` (o
+`sin cache/rootfs`), no hay `usr/bin/pthread` en el cpio y la matriz omite el
+paso con un aviso.
+
 ### `bb`: fixture busybox opcional
 
 `build.sh` no descarga nada: si el usuario deja un busybox estático oficial en
@@ -1121,7 +1186,8 @@ y código de salida `0`.
 
 El shell no consume `argc`/`argv`, pero el kernel debe construir el mismo stack
 inicial estándar para `init` y para `execve`; `echo.rs` sí lee `argc`/`argv`.
-Ninguno de los programas usa TLS, constructores ni enlazador dinámico.
+Los fixtures Rust no usan TLS, constructores ni enlazador dinámico; `pthread.c`
+sí usa la glibc dinámica, TLS y el arranque de pthread del Bloque 7.
 `hello.rs`
 solo necesita un cargador ELF que respete los flags de los segmentos, una pila
 válida y la gate de `int 0x80`; `shell.rs` necesita además la entrada `syscall`,
@@ -1136,7 +1202,7 @@ XMM por tarea. `filemap.rs` necesita `openat`, `close`, `mmap` file-backed con
 ## Verificación manual
 
 ```bash
-file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf
+file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/pthread.elf
 readelf -h build/hello.elf
 readelf -h build/echo.elf
 readelf -h build/spin.elf
@@ -1155,10 +1221,13 @@ readelf -l build/polltest.elf
 readelf -l build/highmem.elf
 readelf -l build/filemap.elf
 readelf -l build/pty.elf
+readelf -h build/pthread.elf
+readelf -l build/pthread.elf     # interpreter /lib64/ld-linux-x86-64.so.2
+readelf -d build/pthread.elf     # NEEDED libc.so.6
 objdump -d build/spin.elf
 objdump -d build/fpu.elf
 objdump -d build/sig.elf
-bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty, bin/busybox, usr/bin/{hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
+bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty, bin/busybox, usr/bin/{pthread,hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
 bsdcpio -itv < build/initramfs.cpio    # y bin/ls -> busybox, bin/sh -> busybox, ...
 ```
 
@@ -1217,6 +1286,9 @@ Comprobaciones útiles:
 - `objdump -d build/pty.elf` → `_start` naked en `0x400000` y wrappers
   `syscall`; los puntos de llamada cargan `0x10` (ioctl), `0x70` (setsid),
   `0x21` (dup2), `0x7` (poll), `0x3e` (kill) y `0x101` (openat).
+- `readelf -h build/pthread.elf` → `Type: DYN` (PIE) o `EXEC`, x86-64;
+  `readelf -l` muestra `Requesting program interpreter:
+  /lib64/ld-linux-x86-64.so.2` y `readelf -d` muestra `NEEDED libc.so.6`.
 - `bsdcpio -it < build/initramfs.cpio` → además de los fixtures estáticos,
   `bin/filemap` y `bin/pty`; cuando existe `cache/rootfs`, `usr/bin/hello-dyn`,
   `usr/lib/libc.so.6`, `lib64/ld-linux-x86-64.so.2` y
@@ -1242,6 +1314,7 @@ POSIX básicas (`rt_sigaction`/`rt_sigreturn`/`kill`, handler y `SIG_IGN`), la
 región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`),
 el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, el PTY
 maestro/esclavo con `bash -i` (`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/
-`TIOCSCTTY`, `/dev/pts/<N>`) y las entradas
-`syscall` (init/echo/spin/fpu/sig/polltest/highmem/filemap/pty) e `int 0x80`
-(hello) del kernel.
+`TIOCSCTTY`, `/dev/pts/<N>`), pthreads glibc (`pthread_create`/`join`, mutex y
+condición) y las entradas
+`syscall` (init/echo/spin/fpu/sig/polltest/highmem/filemap/pty/pthread) e
+`int 0x80` (hello) del kernel.

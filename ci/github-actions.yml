@@ -4,10 +4,12 @@
 # F0/L0 covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke, the
 # virtio, interactive, ash (when the fixture exists; includes fd redirection),
 # signal, poll/epoll, timer-preemption, FPU/SSE2, high-user-region,
-# file-backed-mmap/CpioFs, dynamic hello-dyn/ld.so, bash/coreutils and
-# PTY/bash -i smokes, and the framebuffer screenshot check. KVM is exercised by
-# matrix-smoke.sh when the runner exposes /dev/kvm (self-hosted); GitHub-hosted
-# runners do not.
+# file-backed-mmap/CpioFs, dynamic hello-dyn/ld.so, bash/coreutils,
+# PTY/bash -i and pthread create/join/mutex/cond smokes, and the framebuffer
+# screenshot check. The pthread fixture is built only when gcc/cc and
+# cache/rootfs exist; otherwise matrix-smoke.sh skips it with a warning.
+# KVM is exercised by matrix-smoke.sh when the runner exposes /dev/kvm
+# (self-hosted); GitHub-hosted runners do not.
 # The Rust version below matches rust-toolchain.toml (1.100.0).
 
 name: kernel-ci
@@ -106,7 +108,7 @@ jobs:
       - name: Install QEMU and OVMF
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf cpio python3
+          sudo apt-get install -y qemu-system-x86 ovmf cpio python3 gcc
       - name: Select OVMF firmware
         run: |
           if [[ -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then
@@ -121,7 +123,7 @@ jobs:
       - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
         # matrix-smoke.sh also runs virtio, interactive, ash (with
         # redirections), signal, poll/epoll, preempt, fpu, high, filemap,
-        # dyn, bash and pty.
+        # dyn, bash, pty and pthread (skipped when the C fixture is absent).
         run: bash repos/kernel-tests/qemu/matrix-smoke.sh
       - name: Upload boot logs
         if: always()
@@ -146,7 +148,7 @@ jobs:
       - name: Install QEMU and OVMF
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf cpio python3
+          sudo apt-get install -y qemu-system-x86 ovmf cpio python3 gcc
       - name: Expose OVMF paths expected by xtask
         run: |
           if [[ ! -f /usr/share/OVMF/OVMF_CODE.fd && -f /usr/share/OVMF/OVMF_CODE_4M.fd ]]; then
