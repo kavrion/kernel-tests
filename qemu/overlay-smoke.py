@@ -8,6 +8,15 @@ whiteouts. The test enters BusyBox ash with `bb sh` to exercise the write path:
 
     echo new > /overlay/new.txt   -> copy-up/new file in the upper layer
     cat /overlay/new.txt          -> new
+    ln -s hello.txt /overlay/link -> symlink created in the upper layer
+    readlink /overlay/link        -> hello.txt
+    chmod/chown /overlay/hello.txt -> metadata copy-up in the upper layer
+    touch -d @1234567890 /overlay/dir/a -> utimensat copy-up under a lower dir
+    busybox setfattr -n/-x user.k on hello.txt -> xattr set/remove after copy-up
+    ln /overlay/hello.txt /overlay/hard -> hard link in the upper layer
+    stat -c %h /overlay/hello.txt -> 2, then 1 after removing the link
+    mv /overlay/new.txt /overlay/moved -> file rename via take/put child
+    [ ! -e /overlay/new.txt ]     -> old name is gone after the rename
     rm /overlay/hello.txt         -> whiteout hides the lower entry
     cat /overlay/hello.txt        -> cat error (ENOENT, whiteout validated)
     true                          -> reset $? for the ash exit
@@ -90,6 +99,97 @@ ASH_STEPS = (
         "cat /overlay/new.txt",
         (b"\nnew\n",),
         "cat reads the upper-layer file ('new')",
+    ),
+    (
+        "ln -s hello.txt /overlay/link",
+        (),
+        "create a symlink in the upper layer",
+    ),
+    (
+        "readlink /overlay/link",
+        (b"\nhello.txt\n",),
+        "readlink returns the symlink target",
+    ),
+    (
+        "stat -c %F /overlay/link",
+        (b"\nsymbolic link\n",),
+        "stat reports the symlink type",
+    ),
+    (
+        "chmod 640 /overlay/hello.txt",
+        (),
+        "chmod a lower-layer file (copy-up)",
+    ),
+    (
+        "stat -c %a /overlay/hello.txt",
+        (b"\n640\n",),
+        "stat reports the chmod mode",
+    ),
+    (
+        "chown 1000:1000 /overlay/hello.txt",
+        (),
+        "chown a lower-layer file",
+    ),
+    (
+        "stat -c %u:%g /overlay/hello.txt",
+        (b"\n1000:1000\n",),
+        "stat reports the chown owner",
+    ),
+    (
+        "touch -d @1234567890 /overlay/dir/a",
+        (),
+        "utimensat a lower-layer file under a lower directory",
+    ),
+    (
+        "stat -c %Y /overlay/dir/a",
+        (b"\n1234567890\n",),
+        "stat reports the utimensat mtime",
+    ),
+    (
+        "busybox setfattr -n user.k -v v /overlay/hello.txt "
+        "&& busybox setfattr -x user.k /overlay/hello.txt && echo xattr-ok",
+        (b"\nxattr-ok\n",),
+        "setfattr/removexattr on a copied-up file",
+    ),
+    (
+        "ln /overlay/hello.txt /overlay/hard",
+        (),
+        "create a hard link in the upper layer",
+    ),
+    (
+        "stat -c %h /overlay/hello.txt",
+        (b"\n2\n",),
+        "stat reports two links to hello.txt",
+    ),
+    (
+        "cat /overlay/hard",
+        (b"\nhello from overlay\n",),
+        "cat reads the hard link contents",
+    ),
+    (
+        "rm /overlay/hard",
+        (),
+        "remove one hard link",
+    ),
+    (
+        "stat -c %h /overlay/hello.txt",
+        (b"\n1\n",),
+        "stat reports one link after rm",
+    ),
+    (
+        "mv /overlay/new.txt /overlay/moved",
+        (),
+        "rename a file in the upper layer",
+    ),
+    (
+        "cat /overlay/moved",
+        (b"\nnew\n",),
+        "cat reads the renamed file",
+    ),
+    (
+        "[ ! -e /overlay/new.txt ] && echo rename-ok",
+        (b"\nrename-ok\n",),
+        "the old name is gone after the rename",
     ),
     (
         "rm /overlay/hello.txt",

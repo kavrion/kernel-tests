@@ -24,13 +24,32 @@ anónimo, `mprotect`/`munmap`, `EINVAL` para W^X, `EFAULT` en `write` y
 `SIGSEGV` en hijos que tocan páginas read-only o desmunmapadas, y escribe
 `highmem: ok\n`. `filemap.rs` es `/bin/filemap`: mapea `/hello.txt` (tmpfs) en
 solo lectura, prueba `EINVAL` con `offset` no alineado y con
-`MAP_SHARED|PROT_WRITE`, y mapea `/usr/bin/hello-dyn` desde el `CpioFs` del
+`MAP_SHARED|PROT_WRITE`, mapea `/usr/bin/hello-dyn` desde el `CpioFs` del
 initramfs para comprobar el magic ELF (`filemap: cpio ok`, o
-`filemap: cpio skip` si aún no está montado). `pty.rs` es `/bin/pty`: abre
+`filemap: cpio skip` si aún no está montado) y, cuando hay `CpioFs`, valida
+los pins compartidos de page cache con `PageCacheRefs:` de `/proc/meminfo`
+(`filemap: share ok`). `fsat.rs` es `/bin/fsat`: abre `/tmp` con
+`openat(AT_FDCWD, O_RDONLY|O_DIRECTORY)` y usa ese descriptor en
+`newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`,
+`fchmodat`, `fchownat`, `utimensat` y `unlinkat`; comprueba `EBADF`, `ENOTDIR`
+y que una ruta absoluta funciona con un `dirfd` inválido. `xattrflock.rs` es
+`/bin/xattrflock`: ejercita xattrs por fd y por ruta (`XATTR_CREATE`/
+`XATTR_REPLACE`, `ENODATA`) y `flock` (`SH`/`EX`/`NB`/`UN`), incluido el
+bloqueo real entre padre e hijo a través de un pipe. `mknod.rs` es
+`/bin/mknod`: crea con `mknodat` una FIFO y ficheros regulares (y otro regular
+con `mknod` absoluto), comprueba los tipos con `newfstatat`, hace I/O no
+bloqueante sobre la FIFO, verifica el EOF al cerrar el último escritor y
+limpia con `unlinkat`. `job.rs` es `/bin/job`:
+para y reanuda un hijo con
+`SIGSTOP`/`SIGCONT` y comprueba `WUNTRACED`, `WCONTINUED` y la muerte por
+`SIGKILL` al grupo. `pty.rs` es `/bin/pty`: abre
 `/dev/ptmx`, desbloquea el esclavo con `TIOCSPTLCK`, obtiene `N` con
 `TIOCGPTN`, abre `/dev/pts/<N>`, y en el hijo hace `setsid`/`TIOCSCTTY`/
 `dup2` y ejecuta `bash -i` con `TERM=dumb`; el padre escribe
-`echo pty-ok`, lee el maestro con `poll` y cosecha al hijo. El builtin `dyn`
+`echo pty-ok`, lee el maestro con `poll` y cosecha al hijo. `ptyjob.rs` es
+`/bin/ptyjob`: reutiliza el PTY, lanza `bash -i` con `PS1=job$ ` y valida
+`SIGWINCH` con `trap` y `TIOCSWINSZ`, Ctrl-Z, `jobs`, `bg`, `fg`,
+`kill -9 %1` y `exit`; es el fixture de job control de F2.1. El builtin `dyn`
 ejecuta
 `/usr/bin/hello-dyn` (`ET_DYN` con `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`)
 para el test del Bloque 3; no hay binario `/bin/dyn`, el builtin vive en la
@@ -48,7 +67,10 @@ existen `gcc`/`cc` y `cache/rootfs`. El initramfs se empaqueta como
 `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig`
 (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`),
 `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de
-`filemap.elf`) y `bin/pty` (copia de `pty.elf`), e incluye el directorio
+`filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de
+`xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/job` (copia de
+`job.elf`), `bin/pty` (copia de `pty.elf`) y `bin/ptyjob` (copia de
+`ptyjob.elf`), e incluye el directorio
 `bin`; cuando hay `gcc`/`cc` y `cache/rootfs`, añade `usr/bin/pthread` (copia
 de `build/pthread.elf`). Si existe
 `cache/rootfs` en el workspace, se añade además la closure dinámica mínima
@@ -64,7 +86,9 @@ busybox estático oficial, se añade además `bin/busybox`, los builtins `bb`
 (argumentos libres) y `bsh` (ash no interactiva con argv fijo) de la shell
 permiten ejecutarlo, y se crean symlinks relativos de applets
 (`bin/ls -> busybox`, `bin/cat -> busybox`, ...) para que ash interactivo
-encuentre los comandos en el `PATH` (fixture opcional, fuera de git). El kernel
+encuentre los comandos en el `PATH` (fixture opcional, fuera de git). Entre
+ellos están los de metadatos `chmod`, `chown`, `readlink`, `stat` y `touch`,
+que usa `../qemu/fsmeta-smoke.py` (F3.1-a) a través de `bb`. El kernel
 resuelve esos symlinks dentro del initramfs durante `execve`. El kernel monta
 además un `tmpfs` en `/` con `/hello.txt` (contenido `hello from tmpfs\n`),
 `/motd` y los directorios `/dev`, `/etc` y `/tmp`, para que la shell pueda
@@ -80,18 +104,23 @@ recorrerlos con `ls` y leerlos con `cat`.
 | Archivo | Descripción |
 |---|---|
 | `hello.rs` | Fixture de compatibilidad: `#![no_std]`, `#![no_main]`, `_start`, panic handler, wrappers `int 0x80`. |
-| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `dyn`, `bash`, `pty`, `pthread`) y de busybox (`bb [args]`, `bsh`). |
+| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `job`, `dyn`, `bash`, `pty`, `ptyjob`, `pthread`) y de busybox (`bb [args]`, `bsh`). Los builtins `fsat`, `xattrflock` y `mknod` usan el helper `run_fixture_builtin`. |
 | `echo.rs` | Programa `/bin/echo`: `_start` naked, stack inicial SysV, `strlen` acotado y `write`/`exit` por `syscall`. |
 | `spin.rs` | Programa `/bin/spin`: `_start` naked, bucle de usuario con `core::hint::black_box` sin syscalls y `write`/`exit` al terminar. |
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
 | `sig.rs` | Programa `/bin/sig`: `rt_sigaction` de `SIGUSR1` con handler + restorer naked (`rt_sigreturn`), comprobación de la entrega y `SIGTERM` ignorado con `SIG_IGN`. |
 | `polltest.rs` | Programa `/bin/polltest`: `poll` y `epoll_wait` bloqueantes sobre pipes, hijo con spin de ~100M iteraciones, verificación de `pollfd.revents` y `epoll_event.data`, y marcadores `poll ok`/`epoll ok`. |
 | `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta de 64 GiB, patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
-| `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF y marcadores `filemap: cpio ok`/`cpio skip`/`ok`/`fail`. |
+| `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF, pins compartidos con `/proc/meminfo` y marcadores `filemap: cpio ok`/`share ok`/`cpio skip`/`ok`/`fail`. |
+| `fsat.rs` | Programa `/bin/fsat`: `openat` con `O_DIRECTORY` sobre `/tmp`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos al `dirfd`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; marcadores `fsat: ok`/`fail`. |
+| `xattrflock.rs` | Programa `/bin/xattrflock`: `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; marcadores `xattrflock: ok`/`fail`. |
+| `mknod.rs` | Programa `/bin/mknod`: `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`; marcadores `mknod: ok`/`fail`. |
+| `job.rs` | Programa `/bin/job`: `setpgid`, `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` al grupo; marcadores `job: ok`/`fail`. |
 | `pty.rs` | Programa `/bin/pty`: `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i`; marcadores `pty: ok`/`pty: fail`. |
+| `ptyjob.rs` | Programa `/bin/ptyjob`: PTY + `bash -i` con `PS1=job$ `, `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; marcadores `ptyjob: ok`/`fail`. |
 | `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila los fixtures Rust, compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea el cpio y verifica el resultado (incluido el intérprete de `pthread.elf`). |
+| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock` y `mknod`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod` y el intérprete de `pthread.elf`). |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -101,9 +130,14 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `build/polltest.elf` | Salida generada: ELF64 estático de `/bin/polltest`. |
 | `build/highmem.elf` | Salida generada: ELF64 estático de `/bin/highmem`. |
 | `build/filemap.elf` | Salida generada: ELF64 estático de `/bin/filemap`. |
+| `build/fsat.elf` | Salida generada: ELF64 estático de `/bin/fsat`. |
+| `build/xattrflock.elf` | Salida generada: ELF64 estático de `/bin/xattrflock`. |
+| `build/mknod.elf` | Salida generada: ELF64 estático de `/bin/mknod`. |
+| `build/job.elf` | Salida generada: ELF64 estático de `/bin/job`. |
 | `build/pty.elf` | Salida generada: ELF64 estático de `/bin/pty`. |
+| `build/ptyjob.elf` | Salida generada: ELF64 estático de `/bin/ptyjob`. |
 | `build/pthread.elf` | Salida generada (si hay `gcc`/`cc` y `cache/rootfs`): ELF64 dinámico glibc de `/usr/bin/pthread`, interpreter `/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`. |
-| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/pty` (copia de `pty.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
+| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de `pty.elf`), `bin/ptyjob` (copia de `ptyjob.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
 | `build/busybox` | Fixture opcional, **no generado ni versionado** (`build/` está ignorado): busybox estático oficial que `build.sh` empaqueta como `/bin/busybox` y como destino de los symlinks de applets. |
 
 ## Requisitos
@@ -135,7 +169,7 @@ El script:
 2. Compila con:
 
    ```bash
-   for program in hello shell echo spin fpu sig polltest highmem filemap pty; do
+   for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod; do
        rustc --edition 2024 --target x86_64-unknown-none \
            -C panic=abort -C relocation-model=static \
            -C strip=symbols \
@@ -156,9 +190,12 @@ El script:
 4. Crea un staging con `init` (copia de `shell.elf`), `bin/`, `bin/echo`
    (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia
    de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de
-   `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
-   (copia de `filemap.elf`) y `bin/pty` (copia de `pty.elf`), los ejecutables
-   del initramfs (0755). Si
+    `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
+    (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`),
+    `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de
+    `mknod.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de
+    `pty.elf`) y `bin/ptyjob` (copia de `ptyjob.elf`), los ejecutables del
+    initramfs (0755). Si
     existe `cache/rootfs` en el workspace, copia con `cp -a` la closure
     dinámica mínima a `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
     `lib/ld-linux-x86-64.so.2`, `usr/lib/libc.so.6` y, cuando están,
@@ -174,21 +211,24 @@ El script:
    `build/busybox`,
    lo copia a `bin/busybox` (0755), crea en `bin/` symlinks relativos a
    `busybox` para los applets útiles (`ls`, `cat`, `sh`, `pwd`, `true`, `false`,
-   `mkdir`, `rmdir`, `rm`, `mv`, `cp`, `ln`, `sleep`, `mount`, `umount`, `ps`,
-   `kill`, `grep`, `sed`, `wc`, `head`, `tail`, `sort`, `uniq`, `env`, `id`,
-   `df`, `du`, `find`, `tar` y `gzip`) con
-   `ln -sfn busybox bin/<applet>`, y los exige al verificar el cpio; si no
-   existe, avisa y sigue sin busybox ni symlinks. Genera
+    `mkdir`, `rmdir`, `rm`, `mv`, `cp`, `ln`, `sleep`, `mount`, `umount`, `ps`,
+    `kill`, `grep`, `sed`, `wc`, `head`, `tail`, `sort`, `uniq`, `env`, `id`,
+    `df`, `du`, `find`, `tar`, `gzip`, `chmod`, `chown`, `readlink`, `stat` y
+    `touch`) con `ln -sfn busybox bin/<applet>`, y los exige al verificar el
+    cpio; si no existe, avisa y sigue sin busybox ni symlinks. Genera
    `build/initramfs.cpio` con `bsdcpio -o --format newc` o
    `cpio -o -H newc`. El `find` recorre todo el árbol (sin `-maxdepth`) para
    incluir `bin` y los symlinks.
 5. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
-   `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf` y
-   `pty.elf`, que exista el segmento R-X en `0x400000`, que `.bss` de
-   `hello.elf` sea `NOBITS`, y que el cpio contenga `init`, `bin`, `bin/echo`,
-    `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`, `bin/highmem`,
-    `bin/filemap` y `bin/pty`, `usr/bin/pthread` cuando se compiló, la
+    `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf`,
+    `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `job.elf`, `pty.elf` y
+    `ptyjob.elf`, que exista el segmento R-X en `0x400000`, que `.bss` de
+    `hello.elf` sea `NOBITS`, y que el cpio contenga `init`, `bin`, `bin/echo`,
+     `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`, `bin/highmem`,
+     `bin/filemap`, `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/job`,
+     `bin/pty` y `bin/ptyjob`,
+    `usr/bin/pthread` cuando se compiló, la
     closure de cache (`usr/bin/hello-dyn` y `usr/lib/libc.so.6`) cuando existe,
     `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae, y,
     cuando se copió, `bin/busybox` y cada `bin/<applet>`. Con
@@ -198,38 +238,15 @@ El script:
    comprueba `readelf -h`/`-l`/`-d`: tipo `ET_DYN`/`ET_EXEC`, interpreter
    `/lib64/ld-linux-x86-64.so.2` y `NEEDED libc.so.6`. Imprime tamaños.
 
-Tamaños de referencia con el toolchain actual (sin busybox ni closure de
-`cache/rootfs`; el cpio base solo lleva los fixtures estáticos):
-
-```text
-build/hello.elf       12.720 bytes
-build/shell.elf       33.280 bytes
-build/echo.elf        12.760 bytes
-build/spin.elf         8.632 bytes
-build/fpu.elf         12.744 bytes
-build/sig.elf         12.720 bytes
-build/polltest.elf    12.720 bytes
-build/highmem.elf     12.728 bytes
-build/filemap.elf     16.888 bytes
-build/pty.elf         20.992 bytes
-build/pthread.elf     16.824 bytes (solo con gcc/cc y cache/rootfs)
-build/initramfs.cpio 144.896 bytes
-```
-
-Con el fixture busybox (1.13 MB) el cpio resultante ronda 1.3 MB (medido:
-1.280.512 bytes con `bin/pty`); el kernel lo acepta gracias al heap de 16 MiB
-del stub. Con la closure completa de `cache/rootfs` del Bloque 4 (hello-dyn +
-bash/coreutils, sin busybox) y el fixture `pthread` el cpio mide 7.968.768
-bytes (~7.60 MiB), y con busybox más la closure 9.103.872 bytes (~8.68 MiB),
-medido con `bin/pty`, `bin/filemap`, `bin/busybox`, `usr/bin/pthread`,
-`usr/bin/bash`, los coreutils y las bibliotecas `libc`, `libm`, `libreadline`,
-`libncursesw`, `libcap` y `libpcre2-8`. Sigue por debajo del heap de 16 MiB
-del stub UEFI; la closure sin busybox cabe en el objetivo de 8 MiB del
-initramfs dinámico de `docs/22`. El fixture `pthread` añade 16.824 bytes al
-binario (16.896 con el redondeo del cpio).
-
-Los tamaños pueden variar ligeramente con otra versión de `rustc`/`lld`; lo
-contractual es la entry, la disposición de segmentos y el contenido del cpio.
+El build imprime los tamaños de cada `.elf` y del `initramfs.cpio`. No se fijan
+cifras exactas en este documento porque cambian con el toolchain y con los
+fixtures opcionales; el contrato es la entry `0x400000`, la disposición de
+segmentos y el contenido del cpio. Los fixtures estáticos base incluyen
+`fsat`, `xattrflock`, `mknod`, `job` y `ptyjob`. Con busybox y/o la closure completa de
+`cache/rootfs` el cpio
+crece, pero debe seguir por debajo del heap bump de 16 MiB que usa el stub UEFI
+para leer el initramfs; la closure sin busybox cabe en el objetivo de 8 MiB del
+initramfs dinámico de `docs/22`.
 
 ## ELF esperado
 
@@ -251,8 +268,9 @@ LOAD  0x3000  0x0000000000402000  0x0008  0x1040  RW     0x1000   .data .bss
 - Sin `PT_INTERP`, sin relocations, sin secciones dinámicas.
 
 `shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`, `polltest.elf`,
-`highmem.elf`, `filemap.elf` y `pty.elf` usan el mismo script de enlace y
-comparten entry (`0x400000`); cambian los tamaños de
+`highmem.elf`, `filemap.elf`, `fsat.elf`, `xattrflock.elf`, `mknod.elf`,
+`job.elf`, `pty.elf` y `ptyjob.elf` usan el
+mismo script de enlace y comparten entry (`0x400000`); cambian los tamaños de
 `.text`/`.rodata` y el contenido del segmento RW. `hello.elf`, `fpu.elf` y
 `sig.elf` conservan un `.bss` `NOBITS` no vacío (64 bytes en `hello.elf`;
 128 bytes en `fpu.elf` para el buffer `OUT`; 8 bytes en `sig.elf` para el
@@ -299,6 +317,7 @@ Usa la instrucción `syscall` con la ABI Linux x86_64:
 | `60` | `exit` | `rdi` = status | no retorna |
 | `61` | `wait4` | `rdi` = pid, `rsi` = puntero a status, `rdx` = options, `r10` = rusage | 0 si sigue vivo con `WNOHANG`, pid si terminó, o `-errno` |
 | `62` | `kill` | `rdi` = pid, `rsi` = sig | 0, o `-errno` |
+| `109` | `setpgid` | `rdi` = pid, `rsi` = pgid | 0, o `-errno` |
 | `112` | `setsid` | sin argumentos | sid, o `-errno` |
 | `217` | `getdents64` | `rdi` = fd, `rsi` = buf, `rdx` = len | bytes leídos, o `-errno` |
 | `257` | `openat` | `rdi` = dirfd, `rsi` = ruta NUL, `rdx` = flags | fd, o `-errno` |
@@ -307,10 +326,22 @@ La shell usa las llamadas de proceso, consola y archivos; `/bin/sig` añade
 `rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI,
 `/bin/highmem` añade `mmap` (9), `mprotect` (10) y `munmap` (11), y
 `/bin/filemap` usa `openat` (257), `close` (3), `mmap` (9) con `fd` y
-`offset`, `munmap` (11) y `write` (1). `/bin/pty` usa además `ioctl` (16) con
-`TIOCSPTLCK` (`0x4004_5431`), `TIOCGPTN` (`0x8004_5430`) y `TIOCSCTTY`
-(`0x540e`), `setsid` (112), `dup2` (33), `poll` (7), `kill` (62) y `wait4`
-(61); `/dev/ptmx` y `/dev/pts/<N>` se abren con `openat`.
+`offset`, `munmap` (11) y `write` (1). `/bin/job` usa `setpgid` (109), `kill`
+(62) con pid negativo de grupo y `wait4` (61) con `WUNTRACED`/`WCONTINUED`.
+`/bin/pty` usa además `ioctl` (16) con `TIOCSPTLCK` (`0x4004_5431`),
+`TIOCGPTN` (`0x8004_5430`) y `TIOCSCTTY` (`0x540e`), `setsid` (112), `dup2`
+(33), `poll` (7), `kill` (62) y `wait4` (61); `/dev/ptmx` y `/dev/pts/<N>` se
+abren con `openat`. `/bin/ptyjob` añade `TIOCSWINSZ` (`0x5414`) y usa el mismo
+job control de `bash -i`. `/bin/fsat` usa `openat` (257), `mkdirat` (258),
+`fchownat` (260), `newfstatat` (262), `unlinkat` (263), `renameat` (264),
+`linkat` (265), `symlinkat` (266), `readlinkat` (267), `fchmodat` (268) y
+`utimensat` (280), casi siempre con un `dirfd` real. `/bin/xattrflock` usa
+`pipe` (22), `dup` (32), `fork` (57), `wait4` (61), `flock` (73),
+`setxattr`/`getxattr`/`listxattr`/`removexattr` (188/191/194/197), sus
+variantes por fd (190/193/196/199), `openat` (257), `mkdirat` (258) y
+`unlinkat` (263). `/bin/mknod` usa `mknod` (133), `mknodat` (259), `openat`
+(257), `mkdirat` (258), `newfstatat` (262) y `unlinkat` (263); abre la FIFO
+con `O_RDONLY|O_NONBLOCK` y `O_WRONLY|O_NONBLOCK`.
 
 Reglas:
 
@@ -380,10 +411,15 @@ gestiona retroceso y ejecuta estos builtins:
 | `sig` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/sig", argv, NULL)` con `argv = ["sig", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `sig: status=<code>\n`; si el `execve` falla, el hijo imprime `sig: exec error <errno>\n`. El hijo prueba handler + `rt_sigreturn` con `SIGUSR1` y `SIG_IGN` con `SIGTERM`, y escribe `sig handler ok\n` y `sig ignore ok\n`. |
 | `poll` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/polltest", argv, NULL)` con `argv = ["polltest", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `poll: status=<code>\n`; el fixture imprime `poll ok\n` y `epoll ok\n` tras verificar los pipes. |
 | `highmem` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/highmem", argv, NULL)` con `argv = ["highmem", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `highmem: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida la región alta y escribe `highmem: ok\n`. |
-| `filemap` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/filemap", argv, NULL)` con `argv = ["filemap", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `filemap: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida el `mmap` file-backed de tmpfs y `CpioFs` y escribe `filemap: ok\n`. |
+| `filemap` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/filemap", argv, NULL)` con `argv = ["filemap", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `filemap: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida el `mmap` file-backed de tmpfs y `CpioFs`, los pins compartidos con `/proc/meminfo` y escribe `filemap: share ok`/`filemap: ok\n`. |
+| `fsat` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/fsat", argv, NULL)` con `argv = ["fsat", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `fsat: status=<code>\n`; el fixture valida las syscalls `*at` con `dirfd` real y escribe `fsat: ok\n` o `fsat: fail\n`. |
+| `xattrflock` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/xattrflock", argv, NULL)` con `argv = ["xattrflock", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `xattrflock: status=<code>\n`; el fixture valida xattrs y `flock` y escribe `xattrflock: ok\n` o `xattrflock: fail\n`. |
+| `mknod` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/mknod", argv, NULL)` con `argv = ["mknod", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `mknod: status=<code>\n`; el fixture valida `mknod`/`mknodat`, FIFO y regulares y escribe `mknod: ok\n` o `mknod: fail\n`. |
+| `job` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/job", argv, NULL)` con `argv = ["job", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `job: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED` y `SIGKILL` al grupo y escribe `job: ok\n`. |
 | `dyn` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/hello-dyn", argv, NULL)` con `argv = ["hello-dyn", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `dyn: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El programa dinámico imprime `hello dynamic\n` y sale con 0 cuando el kernel carga `PT_INTERP`/`ld.so`. |
 | `bash` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/bash", argv, NULL)` con argv fijo `["bash", "-c", <comando>, NULL]`: `echo bash-ok`, un pipeline hacia `cat` con `pipe-ok` y `ls`/`head`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `bash: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. Bash, dinámico, imprime `bash-ok` y `pipe-ok`; es el fixture del Bloque 4. |
 | `pty` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/pty", argv, NULL)` con `argv = ["pty", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `pty: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture abre `/dev/ptmx`, crea `/dev/pts/<N>`, ejecuta `bash -i` sobre el esclavo y escribe `pty: ok\n` o `pty: fail <step> [<errno>]\n`. |
+| `ptyjob` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/ptyjob", argv, NULL)` con `argv = ["ptyjob", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `ptyjob: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida `bash -i` con `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`, y escribe `ptyjob: ok\n` o `ptyjob: fail <step> [<errno>]\n`. |
 | `pthread` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/pthread", argv, NULL)` con `argv = ["pthread", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `pthread: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture usa pthreads de glibc (create/join, mutex y condición) y escribe `pthread: join ok`, `pthread: cond ok`, `pthread: ok` o `pthread: fail <step>`. |
 | `bb [args]` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", args..., NULL]`; acepta hasta 8 argumentos separados por espacios o tabs, cada uno de hasta 63 bytes. El padre espera con `wait4` + `sched_yield` e imprime `bb: status=<code>\n`; si el `execve` falla, el hijo imprime `bb: exec error <errno>\n`. |
 | `bsh` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", "sh", "-c", "echo hi", NULL]`. El padre espera con `wait4` + `sched_yield` e imprime `bsh: status=<code>\n`; si el `execve` falla, el hijo imprime `bsh: exec error <errno>\n`. No acepta argumentos. |
@@ -728,9 +764,8 @@ con `argv = ["hello-dyn", NULL]`. El fichero viene de `cache/rootfs` y
 Marcadores contractuales: `hello dynamic` y `dyn: status=0`. El smoke
 `../qemu/dyn-smoke.py` los exige, espera el prompt siguiente y falla con un
 mensaje claro si la imagen no contiene `/usr/bin/hello-dyn`, el intérprete o
-`libc.so.6`, o si el loader devuelve `ENOEXEC`/`ENOENT`. Hasta que aterrice el
-Bloque 3, este builtin falla contra el kernel actual y el paso se omite con
-`DYN=0`.
+`libc.so.6`, o si el loader devuelve `ENOEXEC`/`ENOENT`. Requiere el loader del
+Bloque 3 integrado; contra un kernel sin él, el paso se omite con `DYN=0`.
 
 ### `bash`: bash y coreutils dinámicos
 
@@ -755,8 +790,8 @@ contractuales: `bash-ok`, `pipe-ok` y `bash: status=0`. El smoke
 `../qemu/bash-smoke.py` los exige, espera el prompt siguiente y falla con un
 mensaje claro si la imagen no contiene bash, readline, ncurses, libc, el
 intérprete o los coreutils del comando, o si el loader devuelve
-`ENOEXEC`/`ENOENT`. Hasta que aterrice el Bloque 4, este builtin falla contra
-el kernel actual y el paso se omite con `BASH=0`.
+`ENOEXEC`/`ENOENT`. Requiere el Bloque 4 integrado; contra un kernel sin él, el
+paso se omite con `BASH=0`.
 
 ### `pty`: terminal virtual y `bash -i`
 
@@ -765,8 +800,7 @@ y el hijo ejecuta `execve(59, "/bin/pty", ["pty", NULL])`; el programa es
 `pty.rs` y enlaza con `user.ld` como el resto. Secuencia:
 
 1. `openat(257, AT_FDCWD, "/dev/ptmx", O_RDWR)`; si falla imprime
-   `pty: fail open-master <errno>` (el caso típico contra el kernel actual es
-   `2`, ENOENT).
+   `pty: fail open-master <errno>` (por ejemplo, `2`/ENOENT si falta el nodo).
 2. `ioctl(16, master, TIOCSPTLCK, &mut 0i32)` para desbloquear el esclavo
    (`0x4004_5431`) y `ioctl(16, master, TIOCGPTN, &mut 0u32)` para obtener el
    índice `N` (`0x8004_5430`).
@@ -798,9 +832,80 @@ falla con un mensaje claro si falta `bin/pty` o la closure de bash en el cpio,
 o si el guest reporta `pty: fail open-master 2` (`/dev/ptmx` ausente),
 `open-slave` (`/dev/pts/N` inaccesible) o `ptnum`/`unlock` (ioctls sin
 implementar). Este fixture necesita el Bloque 6 integrado; contra un kernel
-sin PTY falla con los marcadores `pty: fail` y no debe usarse como gate hasta
-entonces. Limitación: `bash -i` arranca con `TERM=dumb` y `PS1=pty$ `; no se
-prueba `Ctrl-Z`/`fg` porque el kernel aún no tiene `SIGTSTP`/`stop`/`cont`.
+sin PTY falla con los marcadores `pty: fail`. Limitación: este fixture solo valida el eco y `exit`; el job control
+de `bash -i` se prueba en `ptyjob`.
+
+### `mknod`: FIFO y nodos regulares
+
+`mknod` es el fixture de F3.1-c para `mknod`/`mknodat` y FIFOs con nombre. La
+shell hace `fork` + `execve(59, "/bin/mknod", ["mknod", NULL])` mediante el
+builtin `mknod` y `run_fixture_builtin`; el programa:
+
+1. Abre `/tmp` con `openat(AT_FDCWD, O_RDONLY|O_DIRECTORY)`; si falla, sale con
+   1.
+2. Limpia restos de una ejecución anterior con `unlinkat` (incluido
+   `AT_REMOVEDIR` para el directorio) y crea `/tmp/mknod` con `mkdirat`.
+3. Crea una FIFO con `mknodat(dir, "mknod/fifo", S_IFIFO|0600, 0)` y comprueba
+   con `newfstatat` que los bits de tipo de `st_mode` son `S_IFIFO`.
+4. Abre el lector con `O_RDONLY|O_NONBLOCK` y el escritor con
+   `O_WRONLY|O_NONBLOCK`; escribe un byte (`F`), lo lee del lector y comprueba
+   que coincide.
+5. Cierra el escritor (último escritor) y hace otra lectura: debe devolver 0
+   (EOF) sin bloquear; después cierra el lector.
+6. Crea un fichero regular con `mknodat(S_IFREG|0640)` y otro con `mknod`
+   absoluto (`/tmp/mknod/abs`, `S_IFREG|0600`), y comprueba `S_IFREG` con
+   `newfstatat`.
+7. Borra las entradas con `unlinkat` (incluido `AT_REMOVEDIR` para el
+   directorio), cierra el descriptor de `/tmp`, imprime `mknod: ok` y sale con
+   0. Cualquier resultado inesperado imprime `mknod: fail` y sale con 1.
+
+Marcadores contractuales: `mknod: ok` y `mknod: status=0` (lo imprime el
+builtin de la shell). El smoke `../qemu/mknod-smoke.py` los exige junto con el
+prompt `kernel> ` siguiente y no necesita busybox ni `cache/rootfs` porque
+`build.sh` empaqueta siempre `bin/mknod`. Limitación: no cubre `O_RDWR` sobre
+FIFO, nodos de carácter/bloque/socket, `dev_t`, apertura bloqueante ni permisos
+efectivos.
+
+### `job`: stop/continue y estados de `wait4`
+
+`job` es el fixture de F2.1 para la semántica de parada y reanudación. La shell
+hace `fork` + `execve(59, "/bin/job", ["job", NULL])`; el programa:
+
+1. Crea un hijo que gira en ring 3 con `sched_yield` y lo pone en su propio
+   grupo con `setpgid(109, pid, pid)`.
+2. Envía `SIGSTOP` (19) al grupo con `kill(62, -pid, SIGSTOP)` y espera con
+   `wait4(61, pid, &status, WNOHANG|WUNTRACED)`: el estado debe ser `0x7f` y la
+   señal detenida 19.
+3. Envía `SIGCONT` (18) al grupo y espera con
+   `wait4(..., WNOHANG|WCONTINUED)` el estado `0xffff`.
+4. Lo vuelve a parar igual que en el paso 2 y lo mata con `SIGKILL` (9) al
+   grupo; el estado final debe tener señal 9.
+
+Marcadores contractuales: `job: ok` y `job: status=0` (este último lo imprime
+el builtin de la shell). El smoke `../qemu/job-smoke.py` los exige junto con el
+prompt `kernel> ` siguiente y no necesita busybox. No usa PTY.
+
+### `ptyjob`: job control de `bash -i`
+
+`ptyjob` es el fixture de F2.1 para el job control real sobre un PTY. Repite la
+apertura de `/dev/ptmx`, `TIOCSPTLCK`, `TIOCGPTN`, `/dev/pts/<N>`,
+`setsid`/`TIOCSCTTY`/`dup2` de `pty`, pero lanza `bash -i` con
+`PS1=job$ ` y desde el maestro valida:
+
+1. Prompt `job$ ` y eco de un `echo` con comillas simples para no confundir el
+   comando con su salida.
+2. `trap 'echo ...' WINCH` y `TIOCSWINSZ` (40x120): debe aparecer la salida del
+   trap.
+3. `bash -c 'while :; do :; done'` en primer plano, byte `0x1a` (Ctrl-Z),
+   `Stopped`; `jobs | grep Stopped`, `bg`, `jobs | grep Running`, `fg` y un
+   segundo Ctrl-Z.
+4. `bg`, `kill -9 %1; wait %1` y `exit`.
+
+Marcadores contractuales: `ptyjob: ok` y `ptyjob: status=0`. El smoke
+`../qemu/ptyjob-smoke.py` los exige y hace preflight de `bin/ptyjob` y la
+closure de bash. No envía Ctrl-C: ese camino lo cubre `signal-smoke.py`.
+Limitación: el fixture vive en el mismo `PTY` y usa `TERM=dumb`, así que no
+prueba colores ni readline completo.
 
 ### `pthread`: hilos glibc del Bloque 7
 
@@ -835,8 +940,7 @@ shell). El smoke `../qemu/pthread-smoke.py` los exige junto con el prompt
 guest reporta `pthread: fail <step>`. Para pasar, el kernel necesita
 `CLONE_THREAD`/`CLONE_VM`, un futex compartido por address space,
 `exit_group`, `set_tid_address`/`CLONE_CHILD_CLEARTID` y stacks de hilo en la
-región alta; hasta que aterrice el Bloque 7 el fixture falla o se bloquea y el
-paso no debe usarse como gate. Si `build.sh` no encontró `gcc`/`cc` o
+región alta. Si `build.sh` no encontró `gcc`/`cc` o
 `cache/rootfs`, imprime `pthread: fixture omitido (sin gcc)` (o
 `sin cache/rootfs`), no hay `usr/bin/pthread` en el cpio y la matriz omite el
 paso con un aviso.
@@ -849,9 +953,10 @@ busybox 1.35.0, ~1.13 MB), lo copia a `build/initramfs-root/bin/busybox` con
 modo 0755, crea los symlinks relativos de applets (`bin/ls -> busybox`,
 `bin/cat -> busybox`, ..., `ln -sfn busybox bin/<applet>`) y verifica que el
 cpio contiene `bin/busybox` y que `bsdcpio -itv` muestra cada applet como
-`bin/<applet> -> busybox`. Si el fichero no existe, avisa y genera el initramfs
-sin busybox ni symlinks; no es un error. El binario **no entra en git**:
-`build/` está ignorado.
+`bin/<applet> -> busybox`. La lista `APPLETS` tiene 36 applets, incluidos los
+de metadatos `chmod`, `chown`, `readlink`, `stat` y `touch`. Si el fichero no
+existe, avisa y genera el initramfs sin busybox ni symlinks; no es un error.
+El binario **no entra en git**: `build/` está ignorado.
 
 El builtin `bb [args]` reutiliza el ciclo de `run`:
 
@@ -907,6 +1012,22 @@ absoluta como `/bin/ls /` ejecuta el applet y busybox imprime
 camino corto `ls /` dentro de `bb sh`, los pipes y las redirecciones; si una
 ruta o syscall falta, el fallo se ve en el log serie y en el smoke, no se
 oculta.
+
+Los applets de metadatos `chmod`, `chown`, `readlink`, `stat` y `touch` son
+los que usa `../qemu/fsmeta-smoke.py` para F3.1-a; el smoke también ejecuta
+`rm`, `mkdir`, `dd`, `ln` y `mv` con `bb <applet>` (no necesita `bb sh`). El
+kernel mantiene su propia lista de entradas ejecutables en `/bin` (fuera de
+este repo), que incluye estos applets, para que `ash` las vea con `stat`; al
+añadir un applet hay que sincronizar `APPLETS` en `build.sh` y esa lista del
+kernel. F3.1-a cubre symlink, hard link, rename, chmod, chown, utimensat y
+mkdir/rmdir sobre tmpfs;
+F3.1-b añade `*at` con `dirfd` real (`fsat`), xattrs y `flock`
+(`xattrflock`) y el copy-up de metadatos sobre overlay (`overlay`); F3.1-c
+añade `mknod`/`mknodat` y FIFOs (`mknod`) y amplía el overlay con hard link,
+rename de ficheros y xattrs. Todos ellos usan fixtures propios y no pasan por
+busybox. Siguen fuera `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket,
+rename de directorios sobre overlay, un `dirfd` con la ruta ya borrada o
+renombrada y `fcntl` locks.
 
 `interactive-smoke.py` de `../qemu/` ejecuta con `BUSYBOX=1`, después de `run`
 y antes de `exit`, la secuencia `bb`, `bb echo hello`, `bb cat /hello.txt`,
@@ -978,9 +1099,10 @@ es `../qemu/ash-smoke.py`; con el kernel actual:
 El smoke falla si ash imprime `can't access tty; job control turned off`: con
 termios reales, `TIOCGPGRP`/`TIOCSPGRP` y grupos de proceso, ash pasa a ser el
 grupo de primer plano y activa job control. Limitaciones: la entrega de
-`SIGCHLD` es mínima, `SIGTSTP` no suspende ni reanuda (`stop`/`cont` ausentes) y
-procfs es estática. El smoke `signal-smoke.py` amplía la cobertura con `Ctrl-C`
-(byte 0x03) sobre ash.
+`SIGCHLD` es mínima y este smoke no ejerce `SIGTSTP`/`SIGCONT`; `job-smoke.py`
+y `ptyjob-smoke.py` cubren la suspensión. procfs usa el backend del kernel y,
+sin él, el fallback estático. El smoke `signal-smoke.py` amplía la cobertura
+con `Ctrl-C` (byte 0x03) sobre ash.
 
 ### Sistema de archivos de prueba
 
@@ -1069,7 +1191,10 @@ y código de salida `0`.
    (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia
    de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de
    `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
-   (copia de `filemap.elf`) y `bin/pty` (copia de `pty.elf`), más `bin/busybox`
+   (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`),
+   `bin/xattrflock` (copia de `xattrflock.elf`), `bin/job` (copia de
+   `job.elf`), `bin/pty` (copia de `pty.elf`) y `bin/ptyjob` (copia de
+   `ptyjob.elf`), más `bin/busybox`
    y los symlinks
    `bin/<applet> -> busybox` cuando el fixture opcional está presente; cuando
    existe `cache/rootfs`, añade `usr/bin/hello-dyn`, los `ld-linux` de `lib64/`
@@ -1096,8 +1221,10 @@ y código de salida `0`.
    inicial SysV (ver arriba): `argc`, `argv[]`, NULL, `envp[]`, NULL y `auxv`
    con al menos `AT_NULL, 0`. Es obligatoria para `shell.rs` (`call`/`ret` y
    variables locales), para que `echo.rs` lea sus argumentos y para que
-   `spin.rs`, `fpu.rs`, `sig.rs`, `polltest.rs`, `highmem.rs` y `filemap.rs`
-   alineen y usen su propia pila.
+   `spin.rs`, `fpu.rs`, `sig.rs`, `polltest.rs`, `highmem.rs`, `filemap.rs`,
+   `fsat.rs`, `xattrflock.rs`, `mknod.rs`, `job.rs` y `ptyjob.rs` alineen y
+   usen su propia
+   pila.
 5. Entrar en ring 3 en `e_entry` (`0x400000`).
 6. Para `shell.elf` (init), habilitar la entrada `syscall`/`iretq` con ABI
    Linux x86_64 y despachar por `rax`: `0` read, `1` write, `3` close,
@@ -1106,6 +1233,9 @@ y código de salida `0`.
    `257` openat, con retorno en `rax` (`-errno` si falla). `fork` debe copiar el espacio de direcciones (o usar COW) y hacer
    que el hijo retorne al mismo RIP con `rax = 0`; `wait4` debe aceptar el
    puntero de status y devolver `0` con `WNOHANG` mientras el hijo siga vivo.
+   Para job control, `wait4` debe reportar `WUNTRACED`/`WCONTINUED`,
+   `kill` debe aceptar pid negativo (grupo) y `setpgid` (109) debe crear el
+   grupo.
    Montar además un `tmpfs` en `/` con `/hello.txt` (contenido
    `hello from tmpfs\n`), `/motd` y los directorios `/dev`, `/etc` y `/tmp`.
    `/bin/polltest` usa `7` poll, `232` epoll_wait, `233` epoll_ctl, `291`
@@ -1128,18 +1258,38 @@ y código de salida `0`.
    `MAP_SHARED|PROT_WRITE` deben devolver `EINVAL`, y `/usr/bin/hello-dyn`
    debe resolverse en el `CpioFs` montado en `/usr` con `PROT_READ|PROT_EXEC`
    (si aún no está montado, `openat` devuelve `ENOENT` y el fixture imprime
-   `filemap: cpio skip`).
+   `filemap: cpio skip`). Con `CpioFs`, `PageCacheRefs:` de `/proc/meminfo`
+   debe subir con el pin, compartirse en `fork` y bajar con `munmap`.
+   `/bin/job` usa `setpgid` (109), `kill` (62) con
+   `SIGSTOP`/`SIGCONT`/`SIGKILL` y `wait4` con `WUNTRACED`/`WCONTINUED`;
+   `/bin/ptyjob` añade `TIOCSWINSZ` y el job control de `bash -i` sobre el PTY.
    `/bin/pty` usa además `16` ioctl, `112` setsid, `33` dup2, `7` poll y `62`
    kill: `/dev/ptmx` debe devolver un maestro, `TIOCSPTLCK`/`TIOCGPTN`/
    `TIOCSCTTY` deben funcionar sobre él y el esclavo `/dev/pts/<N>` debe
-   abrirse; el eco de línea y la salida de `bash -i` deben llegar al maestro
-   para que `poll` despierte.
+    abrirse; el eco de línea y la salida de `bash -i` deben llegar al maestro
+    para que `poll` despierte.
+    `/bin/fsat` usa `257` openat, `258` mkdirat, `260` fchownat, `262`
+    newfstatat, `263` unlinkat, `264` renameat, `265` linkat, `266` symlinkat,
+    `267` readlinkat, `268` fchmodat y `280` utimensat con un `dirfd` real;
+    un fd cerrado debe dar `EBADF`, un archivo como `dirfd` debe dar `ENOTDIR`
+    y una ruta absoluta debe ignorar el `dirfd`. `/bin/xattrflock` usa `22`
+    pipe, `32` dup, `57` fork, `61` wait4, `73` flock, `188`/`191`/`194`/`197`
+    set/get/list/removexattr, sus variantes por fd `190`/`193`/`196`/`199`,
+    `257` openat, `258` mkdirat y `263` unlinkat; `flock` debe compartir el
+    lock por open-file-description (dup), devolver `EAGAIN` con `LOCK_NB` y
+    despertar al hijo bloqueado en `LOCK_EX` cuando el padre libera el suyo.
+    `/bin/mknod` usa `133` mknod, `259` mknodat, `257` openat, `258` mkdirat,
+    `262` newfstatat y `263` unlinkat; debe crear FIFO y regulares, exponer los
+    bits `S_IFIFO`/`S_IFREG` en `st_mode`, aceptar `O_NONBLOCK` en la FIFO y
+    devolver EOF (0) al leer tras cerrar el último escritor.
 7. Implementar `execve` (`59`): leer la ruta NUL de `rdi` y el argv de `rsi`
    (envp en `rdx`, puede ser NULL), resolver los symlinks del initramfs
    (máximo 8 saltos, targets absolutos o relativos al directorio del link, con
    `..` acotado en `/`), cargar el ELF indicado (aquí `/bin/echo`,
    `/bin/spin`, `/bin/fpu`, `/bin/sig`, `/bin/polltest`, `/bin/highmem`,
-   `/bin/filemap`, `/bin/pty` o `/bin/busybox`), construir
+    `/bin/filemap`, `/bin/fsat`, `/bin/xattrflock`, `/bin/mknod`, `/bin/job`,
+    `/bin/pty`, `/bin/ptyjob` o `/bin/busybox`),
+   construir
    un stack inicial nuevo con `argc`/`argv`/`envp` y `auxv`, y saltar a su
    `e_entry` (`0x400000`). Si la carga falla, devolver `-errno` sin modificar
    el proceso actual; si tiene éxito, no retorna. Para `envp = NULL`, el stack
@@ -1175,7 +1325,15 @@ y código de salida `0`.
    `/bin/pty`: abre el PTY, ejecuta `bash -i` sobre el esclavo, valida el eco y
    la salida `pty-ok`, imprime `pty: ok` y sale con 0; el padre reporta
    `pty: status=0`. Si falta `/dev/ptmx`, `/dev/pts/<N>` o un ioctl, el fixture
-   imprime `pty: fail <step> <errno>`. `bb [args]` hace lo mismo con
+   imprime `pty: fail <step> <errno>`. `fsat` hace lo mismo con `/bin/fsat`:
+   valida las syscalls `*at` con un `dirfd` real y las salidas `EBADF`/
+   `ENOTDIR`, e imprime `fsat: ok`; el padre reporta `fsat: status=0`.
+   `xattrflock` hace lo mismo con `/bin/xattrflock`: valida xattrs y `flock`,
+   incluido el bloqueo real con `fork`+`pipe`, e imprime `xattrflock: ok`; el
+   padre reporta `xattrflock: status=0`. `mknod` hace lo mismo con `/bin/mknod`:
+   crea y comprueba FIFO y regulares, hace I/O no bloqueante, verifica el EOF y
+   limpia, e imprime `mknod: ok`; el padre reporta `mknod: status=0`.
+   `bb [args]` hace lo mismo con
    `/bin/busybox` y propaga los
    argumentos; con el fixture presente, `bb` sin argumentos imprime el banner
    `BusyBox v1.35.0` y sale con 0. `bsh` ejecuta la misma ruta con el argv fijo
@@ -1197,12 +1355,16 @@ válida y `write`/`exit`, sin `argc`/`argv`. `fpu.rs` necesita además SSE2
 disponible en ring 3 (`CR4.OSFXSR`) y que el kernel guarde/restaure el estado
 XMM por tarea. `filemap.rs` necesita `openat`, `close`, `mmap` file-backed con
 `fd`/`offset`, `munmap` y `write`, y que el initramfs se pueda montar como
-`CpioFs` en `/usr` para el tramo `cpio`.
+`CpioFs` en `/usr` para el tramo `cpio`. `fsat.rs` necesita las syscalls `*at`
+con resolución relativa a un `dirfd` real, incluidos `EBADF` y `ENOTDIR`;
+`xattrflock.rs` necesita xattrs (`setxattr`/`getxattr`/`listxattr`/
+`removexattr` y variantes por fd), `flock` con propietario por
+open-file-description y el despertar de un `LOCK_EX` bloqueante.
 
 ## Verificación manual
 
 ```bash
-file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/pthread.elf
+file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/pty.elf build/pthread.elf
 readelf -h build/hello.elf
 readelf -h build/echo.elf
 readelf -h build/spin.elf
@@ -1211,6 +1373,9 @@ readelf -h build/sig.elf
 readelf -h build/polltest.elf
 readelf -h build/highmem.elf
 readelf -h build/filemap.elf
+readelf -h build/fsat.elf
+readelf -h build/xattrflock.elf
+readelf -h build/mknod.elf
 readelf -h build/pty.elf
 readelf -l build/hello.elf
 readelf -l build/echo.elf
@@ -1220,6 +1385,9 @@ readelf -l build/sig.elf
 readelf -l build/polltest.elf
 readelf -l build/highmem.elf
 readelf -l build/filemap.elf
+readelf -l build/fsat.elf
+readelf -l build/xattrflock.elf
+readelf -l build/mknod.elf
 readelf -l build/pty.elf
 readelf -h build/pthread.elf
 readelf -l build/pthread.elf     # interpreter /lib64/ld-linux-x86-64.so.2
@@ -1227,7 +1395,7 @@ readelf -d build/pthread.elf     # NEEDED libc.so.6
 objdump -d build/spin.elf
 objdump -d build/fpu.elf
 objdump -d build/sig.elf
-bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty, bin/busybox, usr/bin/{pthread,hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
+bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/fsat, bin/xattrflock, bin/mknod, bin/pty, bin/busybox, usr/bin/{pthread,hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
 bsdcpio -itv < build/initramfs.cpio    # y bin/ls -> busybox, bin/sh -> busybox, ...
 ```
 
@@ -1235,7 +1403,8 @@ Comprobaciones útiles:
 
 - `readelf -h` → `Entry point address: 0x400000` en `hello.elf`,
   `shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`,
-  `polltest.elf`, `highmem.elf`, `filemap.elf` y `pty.elf`.
+  `polltest.elf`, `highmem.elf`, `filemap.elf`, `fsat.elf`,
+  `xattrflock.elf`, `mknod.elf` y `pty.elf`.
 - `readelf -l build/hello.elf` → dos `LOAD`: R E en `0x400000`, RW en
   `0x402000` con `MemSiz > FileSiz`.
 - `readelf -SW build/hello.elf` → `.bss` es `NOBITS`.
@@ -1286,11 +1455,23 @@ Comprobaciones útiles:
 - `objdump -d build/pty.elf` → `_start` naked en `0x400000` y wrappers
   `syscall`; los puntos de llamada cargan `0x10` (ioctl), `0x70` (setsid),
   `0x21` (dup2), `0x7` (poll), `0x3e` (kill) y `0x101` (openat).
+- `objdump -d build/fsat.elf` → wrappers `syscall`; los puntos de llamada
+  cargan `0x101` (openat), `0x102` (mkdirat), `0x104` (fchownat), `0x106`
+  (newfstatat), `0x107` (unlinkat), `0x108` (renameat), `0x109` (linkat),
+  `0x10a` (symlinkat), `0x10b` (readlinkat), `0x10c` (fchmodat) y `0x118`
+  (utimensat). `objdump -d build/xattrflock.elf` muestra `0x49` (flock),
+  `0xbc`/`0xbf`/`0xc2`/`0xc5` (set/get/list/removexattr por ruta) y
+  `0xbe`/`0xc1`/`0xc4`/`0xc7` (variantes por fd), además de `0x101`.
+  `objdump -d build/mknod.elf` muestra `0x85` (mknod), `0x103` (mknodat),
+  `0x101` (openat), `0x102` (mkdirat), `0x106` (newfstatat) y `0x107`
+  (unlinkat).
 - `readelf -h build/pthread.elf` → `Type: DYN` (PIE) o `EXEC`, x86-64;
   `readelf -l` muestra `Requesting program interpreter:
   /lib64/ld-linux-x86-64.so.2` y `readelf -d` muestra `NEEDED libc.so.6`.
 - `bsdcpio -it < build/initramfs.cpio` → además de los fixtures estáticos,
-  `bin/filemap` y `bin/pty`; cuando existe `cache/rootfs`, `usr/bin/hello-dyn`,
+  `bin/filemap`, `bin/fsat`, `bin/xattrflock`, `bin/mknod` y `bin/pty`; cuando
+  existe
+  `cache/rootfs`, `usr/bin/hello-dyn`,
   `usr/lib/libc.so.6`, `lib64/ld-linux-x86-64.so.2` y
   `lib/ld-linux-x86-64.so.2` (más `usr/lib/libm.so.6` y
   `usr/lib/ld-linux-x86-64.so.2` si están), la closure de bash/coreutils
@@ -1312,9 +1493,10 @@ ejercitar carga de ELF, segmentos RW/R-X, `.bss`, pila de usuario, el stack
 inicial SysV, `execve`, la conservación del estado SSE por tarea, las señales
 POSIX básicas (`rt_sigaction`/`rt_sigreturn`/`kill`, handler y `SIG_IGN`), la
 región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`),
-el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, el PTY
-maestro/esclavo con `bash -i` (`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/
-`TIOCSCTTY`, `/dev/pts/<N>`), pthreads glibc (`pthread_create`/`join`, mutex y
-condición) y las entradas
-`syscall` (init/echo/spin/fpu/sig/polltest/highmem/filemap/pty/pthread) e
-`int 0x80` (hello) del kernel.
+el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, las syscalls `*at`
+con `dirfd` real, xattrs y `flock`, `mknod`/`mknodat` con FIFOs y nodos
+regulares, el PTY maestro/esclavo con `bash -i`
+(`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`), pthreads
+glibc (`pthread_create`/`join`, mutex y condición) y las entradas `syscall`
+(init/echo/spin/fpu/sig/polltest/highmem/filemap/fsat/xattrflock/mknod/pty/pthread)
+e `int 0x80` (hello) del kernel.

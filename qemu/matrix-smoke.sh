@@ -29,6 +29,16 @@
 #                is missing it is skipped)
 #   FILEMAP     (default 1; 0 skips the file-backed mmap/CpioFs smoke; when
 #                python3 is missing it is skipped)
+#   JOB         (default 1; 0 skips the SIGSTOP/SIGCONT/wait4 job-control
+#                smoke; when python3 is missing it is skipped)
+#   FSMETA      (default 1; 0 skips the tmpfs metadata/links smoke; when
+#                python3 is missing it is skipped)
+#   FSAT        (default 1; 0 skips the real-dirfd *at smoke; when python3
+#                is missing it is skipped)
+#   XATTRFLOCK  (default 1; 0 skips the xattr + flock smoke; when python3 is
+#                missing it is skipped)
+#   MKNOD       (default 1; 0 skips the mknod/FIFO smoke; when python3 is
+#                missing it is skipped)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
 #                python3 is missing it is skipped; it fails on a kernel whose
 #                loader does not handle PT_INTERP yet)
@@ -41,6 +51,8 @@
 #                python3 is missing it is skipped; it fails when the image
 #                lacks the pty fixture or the bash closure, or when the kernel
 #                does not expose /dev/ptmx, /dev/pts/N and the PTY ioctls)
+#   PTYJOB      (default 1; 0 skips the bash job-control smoke over a PTY;
+#                when python3 is missing it is skipped)
 #   PTHREAD     (default 1; 0 skips the pthread create/join/mutex/cond smoke;
 #                when python3 is missing it is skipped; when the fixture could
 #                not be compiled (no gcc/cc or no cache/rootfs) it is skipped
@@ -58,8 +70,10 @@
 #                ext4-smoke.py, partition-smoke.py, overlay-smoke.py,
 #                interactive-smoke.py, ash-smoke.py, signal-smoke.py,
 #                poll-smoke.py, preempt-smoke.py, fpu-smoke.py, high-smoke.py,
-#                filemap-smoke.py, dyn-smoke.py, bash-smoke.py and
-#                pty-smoke.py)
+#                filemap-smoke.py, fsmeta-smoke.py, fsat-smoke.py,
+#                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
+#                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py and
+#                pthread-smoke.py)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -84,8 +98,14 @@ PREEMPT="${PREEMPT:-1}"
 FPU="${FPU:-1}"
 HIGH="${HIGH:-1}"
 FILEMAP="${FILEMAP:-1}"
+JOB="${JOB:-1}"
+FSMETA="${FSMETA:-1}"
+FSAT="${FSAT:-1}"
+XATTRFLOCK="${XATTRFLOCK:-1}"
+MKNOD="${MKNOD:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
+PTYJOB="${PTYJOB:-1}"
 PTHREAD="${PTHREAD:-1}"
 # `BASH` is a special bash variable that holds the shell path, so a plain
 # assignment would always see /usr/bin/bash. Recover the value the user
@@ -427,6 +447,106 @@ else
   fi
 fi
 
+if [[ "$FSMETA" == "0" ]]; then
+  echo "matrix-smoke: fsmeta smoke skipped (FSMETA=0)"
+else
+  fsmeta_smoke="$script_dir/fsmeta-smoke.py"
+  if [[ ! -f "$fsmeta_smoke" ]]; then
+    echo "matrix-smoke: missing fsmeta-smoke.py at $fsmeta_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: fsmeta smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: fsmeta smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$fsmeta_smoke" "$image"; then
+      echo "matrix-smoke: fsmeta smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: fsmeta smoke OK"
+  fi
+fi
+
+if [[ "$FSAT" == "0" ]]; then
+  echo "matrix-smoke: fsat smoke skipped (FSAT=0)"
+else
+  fsat_smoke="$script_dir/fsat-smoke.py"
+  if [[ ! -f "$fsat_smoke" ]]; then
+    echo "matrix-smoke: missing fsat-smoke.py at $fsat_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: fsat smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: fsat smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$fsat_smoke" "$image"; then
+      echo "matrix-smoke: fsat smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: fsat smoke OK"
+  fi
+fi
+
+if [[ "$XATTRFLOCK" == "0" ]]; then
+  echo "matrix-smoke: xattrflock smoke skipped (XATTRFLOCK=0)"
+else
+  xattrflock_smoke="$script_dir/xattrflock-smoke.py"
+  if [[ ! -f "$xattrflock_smoke" ]]; then
+    echo "matrix-smoke: missing xattrflock-smoke.py at $xattrflock_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: xattrflock smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: xattrflock smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$xattrflock_smoke" "$image"; then
+      echo "matrix-smoke: xattrflock smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: xattrflock smoke OK"
+  fi
+fi
+
+if [[ "$MKNOD" == "0" ]]; then
+  echo "matrix-smoke: mknod smoke skipped (MKNOD=0)"
+else
+  mknod_smoke="$script_dir/mknod-smoke.py"
+  if [[ ! -f "$mknod_smoke" ]]; then
+    echo "matrix-smoke: missing mknod-smoke.py at $mknod_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: mknod smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: mknod smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$mknod_smoke" "$image"; then
+      echo "matrix-smoke: mknod smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: mknod smoke OK"
+  fi
+fi
+
+if [[ "$JOB" == "0" ]]; then
+  echo "matrix-smoke: job smoke skipped (JOB=0)"
+else
+  job_smoke="$script_dir/job-smoke.py"
+  if [[ ! -f "$job_smoke" ]]; then
+    echo "matrix-smoke: missing job-smoke.py at $job_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: job smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: job smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$job_smoke" "$image"; then
+      echo "matrix-smoke: job smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: job smoke OK"
+  fi
+fi
+
 if [[ "$DYN" == "0" ]]; then
   echo "matrix-smoke: dyn smoke skipped (DYN=0)"
 else
@@ -484,6 +604,26 @@ else
       exit 1
     fi
     echo "matrix-smoke: pty smoke OK"
+  fi
+fi
+
+if [[ "$PTYJOB" == "0" ]]; then
+  echo "matrix-smoke: ptyjob smoke skipped (PTYJOB=0)"
+else
+  ptyjob_smoke="$script_dir/ptyjob-smoke.py"
+  if [[ ! -f "$ptyjob_smoke" ]]; then
+    echo "matrix-smoke: missing ptyjob-smoke.py at $ptyjob_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: ptyjob smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: ptyjob smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$ptyjob_smoke" "$image"; then
+      echo "matrix-smoke: ptyjob smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: ptyjob smoke OK"
   fi
 fi
 

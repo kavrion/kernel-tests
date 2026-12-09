@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, dyn, bash, pty, pthread, bb, bsh, ls, cat, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, pthread, bb, bsh, ls, cat, clear, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -75,9 +75,14 @@ fn run(line: &[u8]) {
         b"poll" => poll_builtin(),
         b"highmem" => highmem_builtin(),
         b"filemap" => filemap_builtin(),
+        b"job" => job_builtin(),
         b"dyn" => dyn_builtin(),
         b"bash" => bash_builtin(),
         b"pty" => pty_builtin(),
+        b"ptyjob" => ptyjob_builtin(),
+        b"fsat" => fsat_builtin(),
+        b"xattrflock" => xattrflock_builtin(),
+        b"mknod" => mknod_builtin(),
         b"pthread" => pthread_builtin(),
         b"bb" => busybox_builtin(rest),
         b"bsh" => bsh_builtin(),
@@ -403,6 +408,45 @@ fn highmem_builtin() {
     }
 }
 
+/// Replaces the child with `/bin/job`, the stop/continue acceptance fixture.
+fn job_builtin() {
+    let path = b"/bin/job\0";
+    let arg0 = b"job\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"job: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"job: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"job: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"job: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        sys_sched_yield();
+    }
+}
+
 /// Replaces the child with `/bin/filemap` through execve.
 ///
 /// The fixture validates file-backed `mmap` on tmpfs (`/hello.txt`) and on the
@@ -605,6 +649,92 @@ fn pty_builtin() {
         }
         // wait4 does not block in this kernel yet: poll with WNOHANG and
         // yield the CPU between attempts.
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/ptyjob`, the bash job-control fixture.
+fn ptyjob_builtin() {
+    let path = b"/bin/ptyjob\0";
+    let arg0 = b"ptyjob\0";
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"ptyjob: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(b"ptyjob: exec ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"ptyjob: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"ptyjob: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        sys_sched_yield();
+    }
+}
+
+/// Replaces the child with `/bin/fsat`, the real-dirfd fixture.
+fn fsat_builtin() {
+    run_fixture_builtin(b"fsat", b"/bin/fsat\0")
+}
+
+/// Replaces the child with `/bin/xattrflock`, the xattr/flock fixture.
+fn xattrflock_builtin() {
+    run_fixture_builtin(b"xattrflock", b"/bin/xattrflock\0")
+}
+
+/// Replaces the child with `/bin/mknod`, the mknod/FIFO fixture.
+fn mknod_builtin() {
+    run_fixture_builtin(b"mknod", b"/bin/mknod\0")
+}
+
+/// Generic fork/exec/reap helper for a fixture at `path`.
+fn run_fixture_builtin(name: &[u8], path: &[u8]) {
+    let arg0 = name;
+    let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(name, pid);
+        return;
+    }
+    if pid == 0 {
+        let result = syscall3(59, path.as_ptr() as u64, argv.as_ptr() as u64, 0) as i64;
+        print_error(name, result);
+        sys_exit(1);
+    }
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(name, reaped);
+            return;
+        }
+        if reaped == pid {
+            write(name);
+            write(b": status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            write(b"\n");
+            return;
+        }
         sys_sched_yield();
     }
 }

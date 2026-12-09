@@ -1,0 +1,169 @@
+# 04 — matriz, variables y criterios verdes
+
+[← Índice](../tecnica.md) · [Anterior: smokes](03-smokes.md) · [Siguiente: ABI, gráficos y estrés →](05-abi-graficos-estres.md)
+
+## 1. Orden de `matrix-smoke.sh`
+
+La matriz se ejecuta con:
+
+```bash
+bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+Pasos, en orden:
+
+| # | Paso | Script | Variable | Comportamiento |
+|---|---|---|---|---|
+| 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`. |
+| 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar. |
+| 3 | virtio | `virtio-smoke.py` | `VIRTIO` | `VIRTIO=0` lo omite; si falta `python3`, se omite con aviso. |
+| 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
+| 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. |
+| 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
+| 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
+| 8 | ash | `ash-smoke.py` | `ASH` | `ASH=0` lo omite; si falta el fixture busybox se omite con mensaje. |
+| 9 | signal | `signal-smoke.py` | `SIGNAL` | `SIGNAL=0` lo omite; necesita busybox; si falta `python3`, se omite con aviso. |
+| 10 | poll | `poll-smoke.py` | `POLL` | `POLL=0` lo omite; si falta `python3`, se omite con aviso. |
+| 11 | preempt | `preempt-smoke.py` | `PREEMPT` | `PREEMPT=0` lo omite; si falta `python3`, se omite con aviso. |
+| 12 | fpu | `fpu-smoke.py` | `FPU` | `FPU=0` lo omite; si falta `python3`, se omite con aviso. |
+| 13 | high | `high-smoke.py` | `HIGH` | `HIGH=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script porque la imagen ya incluye `/bin/highmem`. |
+| 14 | filemap | `filemap-smoke.py` | `FILEMAP` | `FILEMAP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; `filemap: cpio skip` se registra y no falla. |
+| 15 | fsmeta | `fsmeta-smoke.py` | `FSMETA` | `FSMETA=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o los applets de metadatos (no hace preflight de busybox); después del filemap. |
+| 16 | fsat | `fsat-smoke.py` | `FSAT` | `FSAT=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsmeta. |
+| 17 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | `XATTRFLOCK=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsat. |
+| 18 | mknod | `mknod-smoke.py` | `MKNOD` | `MKNOD=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o si el guest reporta `mknod: fail`; después del xattrflock. |
+| 19 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del mknod. |
+| 20 | dyn | `dyn-smoke.py` | `DYN` | `DYN=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o el loader de `PT_INTERP`. |
+| 21 | bash | `bash-smoke.py` | `BASH` | `BASH=0` lo omite (variable especial); si falta `python3`, se omite con aviso; falla si falta el script o la closure de bash/coreutils. |
+| 22 | pty | `pty-smoke.py` | `PTY` | `PTY=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/pty`, la closure de bash o los ioctls del Bloque 6. |
+| 23 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | `PTYJOB=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/ptyjob`, la closure de bash o el job control. |
+| 24 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
+| 25 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
+
+Los smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
+preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, job, dyn, bash,
+pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`; partition usa un
+`TIMEOUT` por arranque MBR/GPT. `fsmeta` va después de `filemap`; no se omite
+si falta el fixture busybox. `fsat`, `xattrflock` y `mknod` van entre `fsmeta`
+y `job` y usan fixtures propios que se empaquetan siempre.
+
+## 2. KVM y TCG
+
+- `boot-smoke.sh` usa `ACCEL=tcg` por defecto y acepta `ACCEL=kvm`.
+- `matrix-smoke.sh` ejecuta el boot con TCG siempre; después repite con KVM si
+  `/dev/kvm` existe y es legible/escribible.
+- Si `/dev/kvm` no existe, el paso KVM se omite con un mensaje y no es un
+  fallo. Si el dispositivo existe pero no es accesible, la matriz falla con un
+  error claro: corrige permisos o usa `KVM=0`.
+- `KVM=0` evita el boot KVM aunque exista el dispositivo; no afecta al paso
+  TCG, que no se omite.
+- Un fallo que solo aparece con KVM debe compararse con `KVM=0` y
+  `ACCEL=tcg` antes de tocar código.
+
+## 3. Variables
+
+Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
+60 por defecto), `ACCEL` (`tcg` por defecto) y `SERIAL_LOG` (opcional; guarda
+la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
+un valor por defecto propio.
+
+La matriz añade las variables de omisión `KVM`, `VIRTIO`, `EXT4`, `PARTITION`,
+`OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
+`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `JOB`, `DYN`, `BASH`,
+`PTY`, `PTYJOB`, `PTHREAD` y `SCREENSHOT` (`1` por defecto; `0` omite el paso),
+más `CARGO` para el screenshot.
+
+`BASH` es una variable especial de bash: el shell la sobrescribe con la ruta
+del ejecutable, así que `matrix-smoke.sh` recupera el valor exportado desde
+`/proc/$$/environ`. Para omitir el paso hay que pasarla en el entorno del
+comando:
+
+```bash
+BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+`interactive-smoke.py` añade `BUSYBOX` (`0` por defecto; `1` ejecuta la
+secuencia busybox si existe el fixture). Los smokes individuales aceptan las
+variables comunes más `SERIAL_LOG`; el detalle de requisitos está en
+[03-smokes.md](03-smokes.md).
+
+## 4. Timeouts
+
+- `TIMEOUT` es el límite por sesión (arranque más comandos) y es duro: si se
+  agota, el paso falla aunque el guest siga vivo.
+- `partition-smoke.py` usa un `TIMEOUT` por arranque, uno para MBR y otro para
+  GPT.
+- `fsmeta-smoke.py` usa 90 s por defecto si no se define `TIMEOUT`; la matriz
+  siempre le pasa su `TIMEOUT`, 60 s por defecto.
+- El screenshot se controla con `SCREENSHOT` y se ejecuta aparte de los smokes
+  de consola.
+- Sube `TIMEOUT` solo para diagnosticar un cuelgue; no lo dejes alto de forma
+  permanente ni lo uses para ocultar un fallo.
+- Tiempos orientativos en una máquina de desarrollo (no son contrato): boot
+  TCG 10-25 s, boot KVM 3-10 s, smokes de consola 10-40 s, smokes de
+  scheduling/memoria 10-35 s, almacenamiento 15-60 s, screenshot 10-20 s y
+  matriz completa en TCG varios minutos.
+
+## 5. Logs
+
+- Los logs de la matriz se guardan en `target/kernel-tests/`.
+- El boot deja `target/kernel-tests/boot-smoke-tcg.log` y
+  `target/kernel-tests/boot-smoke-kvm.log`, con copias temporales de OVMF
+  (`ovmf-vars-*.fd`) en el mismo directorio.
+- Los demás smokes anuncian su progreso por stdout y, al fallar, imprimen las
+  últimas 40 líneas de la consola serie y el `stderr` de QEMU. La excepción es
+  `fsmeta-smoke.py`: solo imprime el check que falta, así que usa
+  `SERIAL_LOG` para conservar la consola.
+- En los smokes individuales, `SERIAL_LOG=<ruta>` guarda la consola cruda; la
+  matriz usa sus propios logs.
+- El screenshot deja `/tmp/kernel-screenshot.ppm` y
+  `/tmp/kernel-screenshot-serial.log`.
+
+## 6. Criterios verdes
+
+Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
+
+- `boot-smoke: OK`
+- `interactive-smoke: OK`, `ash-smoke: OK`, `signal-smoke: OK`,
+  `poll-smoke: OK`, `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`,
+  `filemap-smoke: OK`, `fsmeta-smoke: OK`, `fsat-smoke: OK`,
+  `xattrflock-smoke: OK`, `mknod-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`,
+  `bash-smoke: OK`, `pty-smoke: OK`, `ptyjob-smoke: OK`,
+  `pthread-smoke: OK`
+- `virtio-smoke: OK`, `ext4-smoke: OK`, `partition-smoke: OK`,
+  `overlay-smoke: OK`
+- `screenshot: OK`
+- `matrix-smoke: OK` para la matriz completa.
+
+Los marcadores concretos de cada prueba están en su script y en
+[03-smokes.md](03-smokes.md). Un fallo sale con código distinto de 0 y no debe
+considerarse verde aunque el log contenga líneas parciales. La mayoría de
+smokes imprime las últimas 40 líneas de consola; `fsmeta-smoke.py` solo imprime
+el check que falta, así que conserva `SERIAL_LOG`.
+
+Los pasos que se omiten por falta de fixture o herramienta imprimen
+`skipped (...)` y salen con 0. Un skip no es un fallo, pero tampoco es
+cobertura completa: si el paso era obligatorio para la fase, instala el fixture
+o la herramienta y repite. `fsmeta` no se omite si falta busybox: falla con
+`fsmeta-smoke: FAILED`. Si falta `python3`, la matriz omite los pasos con un
+aviso; la excepción es `INTERACTIVE=1` explícito, que falla porque el usuario
+pidió ese paso. El criterio de merge añade `fmt`, `clippy`, los tests de host,
+el build UEFI offline y el screenshot; el detalle está en
+[06-ci-y-release.md](06-ci-y-release.md).
+
+## 7. Matriz completa (nightly)
+
+La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
+2 vCPU y 2 GiB.
+
+| Dimensión | Valores |
+|---|---|
+| Aceleración | TCG, KVM |
+| CPUs | 1, 4 (8 nightly) |
+| RAM | 512 MiB, 4 GiB, 16 GiB |
+| Disco | virtio-blk, NVMe |
+| Entrada | virtio-input, xHCI |
+| Red | virtio-net, e1000e |
+| GPU | virtio-gpu, headless |
+| Build | debug, release |
+| Boot | kernel+initramfs, UKI |

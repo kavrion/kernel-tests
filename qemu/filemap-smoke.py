@@ -5,8 +5,10 @@ Boots the staged ESP with QEMU/OVMF, waits for the userland shell prompt and
 runs the `filemap` builtin. The builtin forks `/bin/filemap`, which validates
 file-backed `mmap` on tmpfs (`/hello.txt`), the `EINVAL` cases for an unaligned
 file offset and a writable `MAP_SHARED` mapping, and the initramfs `CpioFs`
-mounted on `/usr` (`/usr/bin/hello-dyn`). The fixture prints `filemap: ok`;
-the parent reaps it and prints `filemap: status=0`.
+mounted on `/usr` (`/usr/bin/hello-dyn`). When the CpioFs mapping exists it
+also validates shared page-cache pins across `fork` using `/proc/meminfo` and
+prints `filemap: share ok`. The fixture prints `filemap: ok`; the parent reaps
+it and prints `filemap: status=0`.
 
 When the kernel has no `CpioFs` mount yet, `/usr/bin/hello-dyn` reports ENOENT
 and the fixture prints `filemap: cpio skip` and keeps going. This is accepted
@@ -48,6 +50,7 @@ DEFAULT_ACCEL = "tcg"
 
 KERNEL_PROMPT = b"kernel> "
 CPIO_SKIP = b"filemap: cpio skip\n"
+SHARE_OK = b"filemap: share ok\n"
 
 # The fixture prints the success marker after all checks pass; the shell then
 # reaps it and reports the decoded status. The newline keeps a signaled child
@@ -205,6 +208,11 @@ def run_smoke(
             )
         if session.text.find(b"filemap: cpio ok\n", 0) >= 0:
             print("filemap-smoke: cpio ok", flush=True)
+            if session.text.find(SHARE_OK, 0) < 0:
+                raise driver.Failure(
+                    "CpioFs mapping did not report 'filemap: share ok'"
+                )
+            print("filemap-smoke: share ok", flush=True)
     finally:
         if session is not None:
             session.close()

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem/filemap/pty
-# y pthread (C), y genera build/initramfs.cpio.
+# build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem/filemap/job/
+# pty/ptyjob y pthread (C), y genera build/initramfs.cpio.
 #
 # Uso:
 #   bash build.sh          # o ./build.sh
@@ -15,13 +15,15 @@
 #   build/polltest.elf     ELF estático x86_64 con entry en 0x400000
 #   build/highmem.elf      ELF estático x86_64 con entry en 0x400000
 #   build/filemap.elf      ELF estático x86_64 con entry en 0x400000
+#   build/job.elf          ELF estático x86_64 con entry en 0x400000
 #   build/pty.elf          ELF estático x86_64 con entry en 0x400000
+#   build/ptyjob.elf       ELF estático x86_64 con entry en 0x400000
 #   build/pthread.elf      ELF dinámico glibc (gcc -O2 -pthread), si hay
 #                          gcc/cc y cache/rootfs; interpreter
 #                          /lib64/ld-linux-x86-64.so.2
 #   build/initramfs.cpio   archivo newc con init, bin/echo, bin/spin, bin/fpu,
-#                          bin/sig, bin/polltest, bin/highmem, bin/filemap,
-#                          bin/pty y usr/bin/pthread
+#                          bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/job,
+#                          bin/pty, bin/ptyjob y usr/bin/pthread
 #                          (y bin/busybox más los symlinks bin/<applet> ->
 #                          busybox si existe build/busybox; y la closure
 #                          dinámica mínima de cache/rootfs, si existe)
@@ -79,12 +81,12 @@ fi
 
 # --- Compilación -------------------------------------------------------------
 mkdir -p build
-rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf build/pthread.elf build/initramfs.cpio
+rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/pthread.elf build/initramfs.cpio
 
 echo
 echo "== rustc =="
 set -x
-for program in hello shell echo spin fpu sig polltest highmem filemap pty; do
+for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod; do
     "$RUSTC" \
         --edition 2024 \
         --target x86_64-unknown-none \
@@ -121,8 +123,18 @@ cp build/highmem.elf build/initramfs-root/bin/highmem
 chmod 0755 build/initramfs-root/bin/highmem
 cp build/filemap.elf build/initramfs-root/bin/filemap
 chmod 0755 build/initramfs-root/bin/filemap
+cp build/job.elf build/initramfs-root/bin/job
+chmod 0755 build/initramfs-root/bin/job
 cp build/pty.elf build/initramfs-root/bin/pty
 chmod 0755 build/initramfs-root/bin/pty
+cp build/ptyjob.elf build/initramfs-root/bin/ptyjob
+chmod 0755 build/initramfs-root/bin/ptyjob
+cp build/fsat.elf build/initramfs-root/bin/fsat
+chmod 0755 build/initramfs-root/bin/fsat
+cp build/xattrflock.elf build/initramfs-root/bin/xattrflock
+chmod 0755 build/initramfs-root/bin/xattrflock
+cp build/mknod.elf build/initramfs-root/bin/mknod
+chmod 0755 build/initramfs-root/bin/mknod
 
 # Optional dynamic closure: when cache/rootfs exists in the workspace, copy
 # only the files hello-dyn needs so the kernel can mount the initramfs as
@@ -250,7 +262,8 @@ fi
 # through the default PATH.
 busybox_included=0
 APPLETS=(ls cat sh pwd true false mkdir rmdir rm mv cp ln sleep mount umount
-    ps kill grep sed wc head tail sort uniq env id df du find tar gzip)
+    ps kill grep sed wc head tail sort uniq env id df du find tar gzip
+    chmod chown readlink stat touch)
 if [[ -f build/busybox ]]; then
     cp build/busybox build/initramfs-root/bin/busybox
     chmod 0755 build/initramfs-root/bin/busybox
@@ -289,7 +302,7 @@ echo
 echo "== verificación =="
 
 CPIO_FILE="build/initramfs.cpio"
-ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/pty.elf)
+ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf)
 
 if command -v file >/dev/null 2>&1; then
     file "${ELF_FILES[@]}"
@@ -368,7 +381,7 @@ if [[ "$pthread_included" == "1" ]]; then
 fi
 
 # Sanidad: el initramfs contiene init, bin, bin/echo, bin/spin, bin/fpu,
-# bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/pty y, si se compiló,
+# bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/job, bin/pty, bin/ptyjob, bin/fsat, bin/xattrflock, bin/mknod y, si se compiló,
 # usr/bin/pthread (y bin/busybox más los symlinks de applets si se copió; y
 # usr/bin/hello-dyn + usr/lib/libc.so.6 cuando cache/rootfs está presente, más
 # usr/bin/bash y usr/lib/libreadline.so.8 si la cache los trae).
@@ -391,7 +404,7 @@ echo
 echo "contenido del initramfs:"
 printf '%s\n' "$CPIO_ENTRIES"
 
-required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/pty)
+required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod)
 if [[ "$busybox_included" == "1" ]]; then
     required_entries+=(bin/busybox)
 fi
@@ -462,4 +475,4 @@ fi
 printf '%-20s %s bytes\n' "$CPIO_FILE" "$(stat -c %s "$CPIO_FILE")"
 
 echo
-echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/pty.elf, build/pthread.elf (si gcc y cache/rootfs) y build/initramfs.cpio generados"
+echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/job.elf, build/pty.elf, build/ptyjob.elf, build/fsat.elf, build/xattrflock.elf, build/mknod.elf, build/pthread.elf (si gcc y cache/rootfs) y build/initramfs.cpio generados"

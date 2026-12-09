@@ -1,0 +1,106 @@
+# 02 — QEMU, OVMF y sesiones de consola
+
+[← Índice](../tecnica.md) · [Anterior: pirámide y objetivos](01-piramide-y-objetivos.md) · [Siguiente: smokes →](03-smokes.md)
+
+Este archivo reúne lo común a todos los smokes: el arranque QEMU/OVMF, el
+driver de consola serie, las variables compartidas, el preflight de la imagen y
+las técnicas de depuración. El catálogo de pruebas está en
+[03-smokes.md](03-smokes.md) y la orquestación de la matriz en
+[04-matriz-y-variables.md](04-matriz-y-variables.md).
+
+## 1. Comando base
+
+Comando base del smoke test:
+
+```bash
+qemu-system-x86_64 -machine q35 -m 2G -smp 2 \
+  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,format=raw,file="$OVMF_VARS" \
+  -drive format=raw,file="$IMAGE" \
+  -serial stdio -display none -no-reboot
+```
+
+Se espera `kernel: boot ok` en serie antes del timeout.
+
+`boot-smoke.sh` usa `ACCEL=tcg` por defecto y acepta `ACCEL=kvm`. Acepta una ESP
+o una imagen de disco. `matrix-smoke.sh` lo ejecuta con TCG y, si `/dev/kvm`
+existe y es accesible, también con KVM; el orden y las variables de la matriz
+están en [04-matriz-y-variables.md](04-matriz-y-variables.md).
+
+## 2. Arranque, firmware y ESP
+
+- Máquina `q35`, firmware OVMF, sin legacy BIOS; la base de F0/L0 usa 2 GiB y
+  2 vCPU, y la matriz ampliada cambia CPU/RAM en nightly.
+- Por defecto se usan `/usr/share/edk2/x64/OVMF_CODE.4m.fd` y
+  `OVMF_VARS.4m.fd`. En Arch los instala `edk2-ovmf`; en Debian/Ubuntu exporta
+  `OVMF_CODE` y `OVMF_VARS` si están en otra ruta.
+- La ESP debe contener `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`;
+  `cargo xtask image` la genera en `esp/` en la raíz del workspace.
+- El boot smoke comprueba framebuffer, memoria, paging, ACPI/APIC, timer,
+  entrada a ring 3, procesos y el prompt `kernel> `. `boot-smoke.sh` exige
+  `kernel: boot ok` y los patrones de arranque antes del timeout.
+- `boot-smoke.sh` usa `OVMF_VARS_TMP` para una copia temporal de las variables
+  y `SERIAL_LOG` (por defecto `/tmp/kernel-boot-smoke.log`).
+
+## 3. Driver de sesión y filtro ANSI
+
+Los smokes de consola comparten el driver `QemuSession`/`AnsiFilter` definido en
+`qemu/interactive-smoke.py`. Los demás scripts lo importan con `importlib`; no
+hay un segundo driver ni dependencia de `pexpect`. El driver usa solo la
+biblioteca estándar de Python 3.
+
+- `QemuSession` arranca QEMU con `-serial stdio` y expone la consola serie.
+- `AnsiFilter` limpia las secuencias ANSI antes de buscar marcadores.
+- Cada comando se envía a la consola y se espera el prompt correspondiente
+  (`kernel> ` en la shell del kernel, `/ # `, `/proc # ` o `# ` en ash)
+  antes de enviar el siguiente.
+- Los smokes que necesitan un byte de control (por ejemplo `Ctrl-C`, `0x03`,
+  `VINTR`) lo escriben directamente en el stdin de QEMU, sin el `\r` que añade
+  el driver.
+- En fallo, el script imprime las últimas 40 líneas de la consola, termina
+  QEMU y borra el tmpfile de variables OVMF. En éxito anuncia su marcador
+  `<smoke>: OK`.
+
+## 4. Variables comunes
+
+Los smokes de consola comparten `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`,
+`ACCEL` y `SERIAL_LOG`. Los valores por defecto, las variables de omisión de la
+matriz y el caso especial de `BASH` están en
+[04-matriz-y-variables.md](04-matriz-y-variables.md).
+
+`boot-smoke.sh` añade `OVMF_VARS_TMP`. Cada smoke puede añadir variables propias
+(`BUSYBOX` en `interactive-smoke.py`, por ejemplo); el catálogo de
+[03-smokes.md](03-smokes.md) las detalla.
+
+## 5. Utilidades y preflight
+
+- `virtio-smoke.py` crea su disco de 1 MiB con `mkstemp` y lo borra al
+  terminar.
+- `ext4-smoke.py` y `partition-smoke.py` limpian siempre imagen, árbol temporal
+  y variables OVMF, también en fallo; `overlay-smoke.py` limpia el tmpfile de
+  variables OVMF.
+- `ext4-smoke.py` y `partition-smoke.py` usan `mkfs.ext4`; el segundo usa
+  `mkfs.ext4 -E offset` para formatear dentro de la partición sin loop ni root.
+- `partition-smoke.py` usa `sfdisk` (util-linux) para MBR y `sgdisk` (gdisk)
+  para GPT.
+- Los smokes de carga dinámica y PTY inspeccionan el `initramfs.cpio` (formato
+  `newc`) antes de arrancar y fallan con un mensaje claro si falta la closure
+  esperada: `dyn`, `bash`, `pty`, `ptyjob` y `pthread`. `filemap` acepta
+  `filemap: cpio skip` cuando el kernel todavía no monta el `CpioFs` en `/usr`.
+- Los smokes no descargan fixtures: `busybox` y `pthread.elf` son opcionales y
+  los genera o deja el usuario; `userland/build.sh` empaqueta la closure de
+  `cache/rootfs`. El detalle está en [03-smokes.md](03-smokes.md).
+
+## 6. Depuración de la consola
+
+- `SERIAL_LOG=<ruta>` guarda la consola serie cruda de un smoke individual. La
+  matriz escribe sus propios logs en `target/kernel-tests/`.
+- Ante un fallo, revisa las últimas 40 líneas de consola que imprime el script,
+  el `stderr` de QEMU y el log de boot.
+- Si el fallo solo aparece con KVM, compara con `KVM=0` y `ACCEL=tcg`.
+- Si sospechas una carrera, repite con `TIMEOUT` más alto antes de tocar
+  código; no dejes el timeout alto de forma permanente.
+- Verifica primero `esp/EFI/BOOT/BOOTX64.EFI`, las rutas de OVMF y el log de
+  boot. Los smokes de consola no necesitan `$DISPLAY`.
+- Los logs de la matriz quedan en `target/kernel-tests/`; las copias temporales
+  de OVMF viven en el mismo directorio.

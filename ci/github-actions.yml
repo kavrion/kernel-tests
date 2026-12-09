@@ -123,7 +123,8 @@ jobs:
       - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
         # matrix-smoke.sh also runs virtio, interactive, ash (with
         # redirections), signal, poll/epoll, preempt, fpu, high, filemap,
-        # dyn, bash, pty and pthread (skipped when the C fixture is absent).
+        # fsmeta, fsat, xattrflock, mknod, job, dyn, bash, pty, ptyjob and
+        # pthread (skipped when the C fixture is absent).
         run: bash repos/kernel-tests/qemu/matrix-smoke.sh
       - name: Upload boot logs
         if: always()

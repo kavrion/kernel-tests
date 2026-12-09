@@ -1,0 +1,64 @@
+# 01 — pirámide y objetivos
+
+[← Índice](../tecnica.md) · [Siguiente: QEMU y sesiones →](02-qemu-y-sesiones.md)
+
+**Versión:** 0.21
+
+## 1. Estado y cobertura
+
+**Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales
+básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por
+timer, estado FPU/SSE2 por tarea, región alta de usuario
+(`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed
+sobre tmpfs y `CpioFs` del initramfs (`filemap`), F2.1 cerrado (`filemap` con
+pins compartidos y `/proc/meminfo`, `job` con
+`SIGSTOP`/`SIGCONT`/`WUNTRACED`/`WCONTINUED`, `ptyjob` con job control de
+`bash -i`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y
+bash/coreutils), tests e2e integrados del Bloque 3 (`dyn`, `hello-dyn` con
+`PT_INTERP`/`ET_DYN` y `ld.so`), el Bloque 4 (`bash`, coreutils dinámicos), el
+Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`) y el Bloque 7
+(`pthread`, create/join, mutex y condición con glibc dinámica), smoke virtio
+legacy blk+rng, smoke ext4 read-only sobre virtio-blk, smoke MBR/GPT de la
+primera partición, demo overlay `/overlay` con copy-up/whiteout, copy-up de
+metadatos, hard link, rename de ficheros y xattrs, y smokes de metadatos
+F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real, `xattrflock` con
+xattrs y `flock`) y F3.1-c (`mknod` con FIFO y nodos regulares, y overlay
+ampliado con hard link, rename y xattrs), todos sobre la pila host + QEMU/OVMF
++ shell interactiva.
+
+## 2. Propósito
+
+Verificar el sistema completo, no solo unidades: que la imagen arranque, que el
+ABI funcione con binarios Arch reales y que el escritorio no se rompa.
+
+## 3. Pirámide de pruebas
+
+1. Host unit tests (en cada crate).
+2. Kernel self-tests (en guest).
+3. Boot smoke QEMU/OVMF.
+4. Conformidad ABI (LTP subset, glibc, `strace` diff).
+5. Integración (pacman, systemd, compositor).
+6. Fuzz/estrés (syzkaller, power-cut).
+7. Hardware lab.
+8. Rendimiento.
+
+## 4. Criterios generales
+
+- Un resultado verde es un marcador final (`<smoke>: OK`) y salida 0; un log con
+  líneas parciales no cuenta.
+- Un `skipped (...)` no es un fallo, pero tampoco es cobertura completa: si el
+  paso era obligatorio para la fase, falta el fixture o la herramienta.
+- `TIMEOUT` es un límite duro por sesión; si se agota, el paso falla aunque el
+  guest siga vivo. Súbelo solo para diagnosticar, no para ocultar un cuelgue.
+- Tests herméticos: sin red salvo el job explícito de pacman.
+- Todo fallo deja log y, si aplica, screenshot; un test que no se puede
+  reproducir no cuenta.
+- La matriz completa corre en nightly; el smoke test, en cada PR.
+
+## 5. Documentación relacionada
+
+- [`README.md`](../../README.md): uso y estado.
+- [`estructura.md`](../estructura.md): árbol y límites del repo.
+- [`qemu/README.md`](../../qemu/README.md): requisitos y smokes.
+- [`userland/README.md`](../../userland/README.md): fixtures y ABI.
+- [`ci/README.md`](../../ci/README.md): matriz y CI.

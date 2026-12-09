@@ -1,0 +1,76 @@
+# 07 — próximos pasos
+
+[← Índice](../tecnica.md) · [Anterior: CI y release](06-ci-y-release.md)
+
+Lista acumulada de próximos pasos. Los elementos marcados «hecho» ya están
+integrados y se conservan como registro de la fase.
+
+1. `boot-smoke.sh` real con la imagen de F0/L0 (hecho).
+2. `qemu/matrix-smoke.sh` con TCG/KVM y screenshot (hecho).
+3. Smoke interactivo por serie con `qemu/interactive-smoke.py` (hecho).
+4. Aceptación F1 con ash interactivo en `qemu/ash-smoke.py` (hecho); el bloque
+   ABI de F2 añade `ls -l`/`statx`, `getdents`, termios/pgrp y job control
+   básico.
+5. Smoke e2e del self-test virtio-blk legacy con disco temporal y del
+   virtio-rng legacy en `qemu/virtio-smoke.py` (hecho).
+6. Smoke e2e del estado FPU/SSE2 por tarea en `qemu/fpu-smoke.py` (hecho).
+7. Smoke e2e de señales básicas y Ctrl-C en `qemu/signal-smoke.py` (hecho).
+8. Smoke e2e de `poll`/`ppoll` bloqueantes y `epoll` básico en
+   `qemu/poll-smoke.py` (hecho).
+9. Smoke e2e de ext4 read-only sobre virtio-blk en `qemu/ext4-smoke.py`
+   (hecho, F3).
+10. Smoke e2e de particiones MBR/GPT en `qemu/partition-smoke.py`, con dos
+    imágenes de 32 MiB, ext4 en la partición con `mkfs.ext4 -E offset` y
+    montaje de la primera partición en `/mnt`; activo en la matriz con
+    `PARTITION=1` y gate con `kernel-fs::partition::read_partitions` integrado.
+11. Smoke e2e de la demo overlay `/overlay` (lower, copy-up y whiteout) en
+    `qemu/overlay-smoke.py` (hecho, F3); F3.1-b añade al mismo smoke el
+    copy-up de metadatos (symlink, chmod, chown y utimensat) y F3.1-c lo
+    amplía con hard link (`nlink` 2→1), rename de ficheros y set/remove de
+    xattrs (`user.k`) sobre el archivo copiado.
+12. Smoke e2e de metadatos locales F3.1-a con busybox en
+    `qemu/fsmeta-smoke.py` (hecho): symlink, hard link, rename, chmod, chown,
+    utimensat y mkdir/rmdir sobre tmpfs.
+13. Fixtures y smokes de F3.1-b (hechos): `userland/fsat.rs` +
+    `qemu/fsat-smoke.py` (`FSAT=1`) para `*at` con `dirfd` real y
+    `userland/xattrflock.rs` + `qemu/xattrflock-smoke.py` (`XATTRFLOCK=1`)
+    para xattrs y `flock`; ambos usan el helper `run_fixture_builtin` de la
+    shell y se empaquetan siempre en el initramfs.
+14. Fixture y smoke de F3.1-c (hechos): `userland/mknod.rs` +
+    `qemu/mknod-smoke.py` (`MKNOD=1`) para `mknod`/`mknodat`, FIFO y nodos
+    regulares, integrados en la matriz después de `xattrflock` y antes de
+    `job`; `userland/build.sh` empaqueta siempre `bin/mknod`.
+15. Fixture y smoke de la región alta de usuario (64 GiB VA, `mmap` anónimo,
+    `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en `userland/highmem.rs` y
+    `qemu/high-smoke.py` (integrado con `HIGH=1` y verde con el soporte de
+    `kernel-core::user_space` y las VMAs de `kernel`).
+16. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
+    `userland/filemap.rs` y `qemu/filemap-smoke.py` (integrado con
+    `FILEMAP=1`; acepta `filemap: cpio skip` hasta que el kernel monte el
+    initramfs en `/usr`), con la closure dinámica mínima de `cache/rootfs`
+    empaquetada por `userland/build.sh`.
+17. Test e2e del Bloque 3 integrado: builtin `dyn` en `userland/shell.rs`,
+    `qemu/dyn-smoke.py` (`DYN=1`) y preflight del `initramfs.cpio` para exigir
+    `hello-dyn` y `ld-linux`.
+18. Test e2e del Bloque 4 integrado: builtin `bash` en `userland/shell.rs`,
+    `qemu/bash-smoke.py` (`BASH=1`), closure de bash/coreutils en
+    `userland/build.sh` y preflight del `initramfs.cpio` para exigir `bash`,
+    `libreadline.so.8` y los coreutils del comando.
+19. Test e2e del Bloque 6 integrado: fixture `userland/pty.rs`, builtin `pty`
+    en `userland/shell.rs`, `qemu/pty-smoke.py` (`PTY=1`) y preflight del
+    `initramfs.cpio` para exigir `bin/pty`, `bash` y su closure.
+20. Test e2e del Bloque 7 integrado: fixture C `userland/pthread.c`
+    (create/join, mutex y condición), builtin `pthread` en `userland/shell.rs`,
+    `qemu/pthread-smoke.py` (`PTHREAD=1`) y preflight del `initramfs.cpio` para
+    exigir `usr/bin/pthread`, libc y el intérprete.
+21. Test e2e de F2.1: `userland/job.rs` + `qemu/job-smoke.py` (`JOB=1`) y
+    `userland/ptyjob.rs` + `qemu/ptyjob-smoke.py` (`PTYJOB=1`), con
+    `filemap` validando pins compartidos en `/proc/meminfo`.
+22. Script L2 (pacman) con mirror local.
+23. LTP subset y syzkaller en nightly.
+24. Harness de input/screenshot.
+25. Job de hardware.
+
+Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
+carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
+ruta ya no existe (borrada o renombrada) y `fcntl` locks. Siguiente: F3.2.
