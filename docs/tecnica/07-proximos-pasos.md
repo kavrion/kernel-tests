@@ -40,37 +40,49 @@ integrados y se conservan como registro de la fase.
     `qemu/mknod-smoke.py` (`MKNOD=1`) para `mknod`/`mknodat`, FIFO y nodos
     regulares, integrados en la matriz después de `xattrflock` y antes de
     `job`; `userland/build.sh` empaqueta siempre `bin/mknod`.
-15. Fixture y smoke de la región alta de usuario (64 GiB VA, `mmap` anónimo,
+15. Fixtures y smokes de F3.2 (hechos): `userland/net.rs` + `qemu/net-smoke.py`
+    (`NET=1`) para UDP (`socket`, `bind` efímero, `getsockname`, `sendto`,
+    `recvfrom` bloqueante y ping/pong contra `10.0.2.2:45678`) y
+    `userland/tcp.rs` + `qemu/tcp-smoke.py` (`TCP=1`) para TCP cliente
+    (`connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` y
+    ping/pong); ambos usan virtio-net legacy y la red user-mode de QEMU y se
+    ejecutan entre `mknod` y `job`.
+16. Fixture y smoke de la región alta de usuario (64 GiB VA, `mmap` anónimo,
     `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en `userland/highmem.rs` y
     `qemu/high-smoke.py` (integrado con `HIGH=1` y verde con el soporte de
     `kernel-core::user_space` y las VMAs de `kernel`).
-16. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
+17. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
     `userland/filemap.rs` y `qemu/filemap-smoke.py` (integrado con
     `FILEMAP=1`; acepta `filemap: cpio skip` hasta que el kernel monte el
     initramfs en `/usr`), con la closure dinámica mínima de `cache/rootfs`
     empaquetada por `userland/build.sh`.
-17. Test e2e del Bloque 3 integrado: builtin `dyn` en `userland/shell.rs`,
+18. Test e2e del Bloque 3 integrado: builtin `dyn` en `userland/shell.rs`,
     `qemu/dyn-smoke.py` (`DYN=1`) y preflight del `initramfs.cpio` para exigir
     `hello-dyn` y `ld-linux`.
-18. Test e2e del Bloque 4 integrado: builtin `bash` en `userland/shell.rs`,
+19. Test e2e del Bloque 4 integrado: builtin `bash` en `userland/shell.rs`,
     `qemu/bash-smoke.py` (`BASH=1`), closure de bash/coreutils en
     `userland/build.sh` y preflight del `initramfs.cpio` para exigir `bash`,
     `libreadline.so.8` y los coreutils del comando.
-19. Test e2e del Bloque 6 integrado: fixture `userland/pty.rs`, builtin `pty`
+20. Test e2e del Bloque 6 integrado: fixture `userland/pty.rs`, builtin `pty`
     en `userland/shell.rs`, `qemu/pty-smoke.py` (`PTY=1`) y preflight del
     `initramfs.cpio` para exigir `bin/pty`, `bash` y su closure.
-20. Test e2e del Bloque 7 integrado: fixture C `userland/pthread.c`
+21. Test e2e del Bloque 7 integrado: fixture C `userland/pthread.c`
     (create/join, mutex y condición), builtin `pthread` en `userland/shell.rs`,
     `qemu/pthread-smoke.py` (`PTHREAD=1`) y preflight del `initramfs.cpio` para
     exigir `usr/bin/pthread`, libc y el intérprete.
-21. Test e2e de F2.1: `userland/job.rs` + `qemu/job-smoke.py` (`JOB=1`) y
+22. Test e2e de F2.1: `userland/job.rs` + `qemu/job-smoke.py` (`JOB=1`) y
     `userland/ptyjob.rs` + `qemu/ptyjob-smoke.py` (`PTYJOB=1`), con
     `filemap` validando pins compartidos en `/proc/meminfo`.
-22. Script L2 (pacman) con mirror local.
-23. LTP subset y syzkaller en nightly.
-24. Harness de input/screenshot.
-25. Job de hardware.
+23. Script L2 (pacman) con mirror local.
+24. LTP subset y syzkaller en nightly.
+25. Harness de input/screenshot.
+26. Job de hardware.
 
-Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
+F3.2 cierra la red virtual: UDP y TCP cliente sobre virtio-net legacy con la
+configuración estática de QEMU user-mode. Quedan fuera `O_NONBLOCK`/
+`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión TCP
+y la red externa. Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
-ruta ya no existe (borrada o renombrada) y `fcntl` locks. Siguiente: F3.2.
+ruta ya no existe (borrada o renombrada) y `fcntl` locks. Siguiente: F3.3; F3
+sigue abierto en 9p/virtio-fs, ext4 RW, nodos de bloque en VFS y las
+herramientas de paquetes.

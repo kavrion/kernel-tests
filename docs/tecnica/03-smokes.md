@@ -29,6 +29,8 @@ script; este catálogo resume el contrato y los marcadores.
 | fsat | `fsat-smoke.py` | `FSAT` | `*at` con `dirfd` real: `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; `EBADF`/`ENOTDIR` y ruta absoluta con fd inválido. | Nada; `bin/fsat` se empaqueta siempre. |
 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | xattrs por fd y por ruta, `XATTR_CREATE`/`REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; `bin/xattrflock` se empaqueta siempre. |
 | mknod | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre FIFO, EOF y limpieza. | Nada; `bin/mknod` se empaqueta siempre. |
+| net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`. | Servidor UDP en `0.0.0.0:45678` y puerto libre. |
+| tcp | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre. | Servidor TCP en `0.0.0.0:45679` y puerto libre. |
 | job | `job-smoke.py` | `JOB` | `SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED` y `SIGKILL` por grupo. | Nada. |
 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | Job control de `bash -i` sobre PTY. | `bin/ptyjob` y closure de bash. |
 | dyn | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv y `ld.so`. | Closure dinámica de `cache/rootfs`. |
@@ -513,7 +515,49 @@ el mensaje y las últimas 40 líneas de la consola. Se ejecuta en la matriz con
 FIFO, nodos de carácter/bloque/socket, `dev_t`, apertura bloqueante ni permisos
 efectivos.
 
-## 18. Job (`job-smoke.py`)
+## 18. Red (`net-smoke.py` y `tcp-smoke.py`)
+
+**Qué valida.** La superficie de red de F3.2 sobre virtio-net legacy y la red
+user-mode de QEMU. Ambos smokes arrancan la ESP con `-netdev user,id=net0` y
+`-device virtio-net-pci,netdev=net0,disable-legacy=off,disable-modern=on`,
+esperan `kernel> ` y usan los builtins `net` y `tcp` de la shell, que hacen
+`fork` + `execve` de `/bin/net` y `/bin/tcp`.
+
+- `net-smoke.py` levanta un servidor UDP de eco en `0.0.0.0:45678`, envía `net`
+  y exige `net: ok`, `net: status=0` y el prompt siguiente. El fixture
+  `userland/net.rs` crea un socket UDP, hace `bind(0.0.0.0:0)`, valida el puerto
+  efímero y la familia con `getsockname`, envía `ping` a `10.0.2.2:45678` con
+  `sendto` y bloquea en `recvfrom` hasta recibir `pong`; comprueba que el origen
+  es `10.0.2.2:45678`. El smoke exige además que el servidor haya recibido al
+  menos un datagrama.
+- `tcp-smoke.py` levanta un servidor TCP de eco en `0.0.0.0:45679`, envía `tcp`
+  y exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. El fixture
+  `userland/tcp.rs` crea un socket TCP, conecta a `10.0.2.2:45679` con un bucle
+  acotado que reintenta `EAGAIN` y cede con `sched_yield`, escribe `ping` con
+  `write` (reintentando `EAGAIN`), lee `pong` con `read` bloqueante y cierra. El
+  smoke exige que el servidor haya recibido el `ping`.
+
+**Requisitos.** `python3`, QEMU/OVMF, una ESP con la shell y los fixtures
+`bin/net`/`bin/tcp` (los empaqueta siempre `build.sh`), virtio-net legacy y el
+puerto libre correspondiente. No necesitan busybox ni `cache/rootfs`. Si el
+puerto está ocupado, el smoke falla antes de arrancar QEMU con un mensaje claro.
+
+**Driver y variables.** Reutilizan `QemuSession`/`AnsiFilter` con `importlib`,
+usan solo la biblioteca estándar y aceptan `OVMF_CODE`, `OVMF_VARS`, `QEMU`,
+`TIMEOUT` (90 s por defecto en el script; la matriz le pasa su `TIMEOUT`, 60 s
+por defecto), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprimen las últimas
+40 líneas de la consola, terminan QEMU, cierran el servidor y borran el tmpfile
+de variables OVMF; el éxito se anuncia como `net-smoke: OK` o `tcp-smoke: OK`.
+Se ejecutan en la matriz con `NET=1` y `TCP=1` (por defecto), después de
+`mknod` y antes de `job`.
+
+**Limitaciones.** La red user-mode es estática (`10.0.2.15/24`, puerta de
+enlace `10.0.2.2` y DNS `10.0.2.3`); no hay DHCP, ICMP, `O_NONBLOCK`/
+`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, retransmisión TCP,
+temporizadores ni ventana dinámica. Los smokes solo cubren UDP y TCP cliente,
+no servidores, y requieren los puertos libres en el host.
+
+## 19. Job (`job-smoke.py`)
 
 **Qué valida.** La semántica de F2.1 sin PTY; se ejecuta por defecto con
 `JOB=1`, tras el mknod. Espera `kernel> `, envía `job` y exige `job: ok`,
@@ -530,7 +574,7 @@ señal).
 **Requisitos y salida.** No necesita busybox; acepta las variables comunes y
 `SERIAL_LOG` y anuncia `job-smoke: OK`.
 
-## 19. PTY job (`ptyjob-smoke.py`)
+## 20. PTY job (`ptyjob-smoke.py`)
 
 **Qué valida.** El caso real de `bash -i` y se ejecuta por defecto con
 `PTYJOB=1`, después del pty. Espera `kernel> `, envía `ptyjob` y exige
@@ -551,7 +595,7 @@ o ncursesw. Reporta `ptyjob: fail <step>` con mensajes específicos para
 `signal-smoke.py`. Acepta las variables comunes y `SERIAL_LOG`; en éxito anuncia
 `ptyjob-smoke: OK`.
 
-## 20. Dyn (`dyn-smoke.py`)
+## 21. Dyn (`dyn-smoke.py`)
 
 **Qué valida.** El test e2e del Bloque 3 de F2 (`PT_INTERP`, `ET_DYN`, auxv y
 `ld.so`); se ejecuta por defecto con `DYN=1`. Espera `kernel> `, envía `dyn` y
@@ -578,7 +622,7 @@ termina QEMU y borra el tmpfile de variables OVMF; el éxito se anuncia como
 `dyn-smoke: OK`. No debe ejecutarse contra un kernel sin el loader dinámico
 integrado: falla con `ENOEXEC`, `ENOENT` o marcadores ausentes.
 
-## 21. Bash (`bash-smoke.py`)
+## 22. Bash (`bash-smoke.py`)
 
 **Qué valida.** El test e2e del Bloque 4 de F2 y se ejecuta por defecto con
 `BASH=1`, después del dyn. Espera `kernel> `, envía `bash` y exige `bash-ok`,
@@ -612,7 +656,7 @@ loader dinámico o la closure no están integrados.
 valor exportado desde `/proc/$$/environ`; para omitir el paso se pasa en el
 entorno del comando (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`).
 
-## 22. PTY (`pty-smoke.py`)
+## 23. PTY (`pty-smoke.py`)
 
 **Qué valida.** El test e2e del Bloque 6 de F2 y se ejecuta por defecto con
 `PTY=1`, después del bash. Espera `kernel> `, envía `pty` y exige `pty-ok`,
@@ -652,7 +696,7 @@ marcadores `pty: fail` anteriores.
 `bash -i` (`SIGWINCH`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill`) se prueba en
 `ptyjob-smoke.py`.
 
-## 23. Pthread (`pthread-smoke.py`)
+## 24. Pthread (`pthread-smoke.py`)
 
 **Qué valida.** El test e2e del Bloque 7 de F2 y se ejecuta por defecto con
 `PTHREAD=1`, después del ptyjob. Espera `kernel> `, envía `pthread` y exige
@@ -683,7 +727,7 @@ termina QEMU y borra el tmpfile de variables OVMF; el éxito se anuncia como
 `cache/rootfs`), la matriz omite el paso con un aviso. No debe ejecutarse contra
 un kernel sin hilos reales: falla con `pthread: fail` o marcadores ausentes.
 
-## 24. Partition (`partition-smoke.py`)
+## 25. Partition (`partition-smoke.py`)
 
 **Qué valida.** Prepara el bloque extra de F3 (tabla MBR/GPT y montaje de la
 primera partición). Crea dos imágenes temporales de 32 MiB: una MBR con
@@ -710,7 +754,7 @@ siempre imágenes, árbol y variables OVMF. Si falta `sfdisk`, `sgdisk` o
 con ese soporte es un gate. Limitación: solo cubre una partición primaria en
 MBR (sin extendidas/lógicas) y la primera entrada GPT, en lectura.
 
-## 25. Screenshot (`cargo xtask screenshot`)
+## 26. Screenshot (`cargo xtask screenshot`)
 
 **Qué valida.** Arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W
 con tolerancia 8. Es el gate gráfico de F0/L0.
@@ -724,7 +768,7 @@ anuncia como `screenshot: OK`.
 la comparación con referencias estables están en
 [05-abi-graficos-estres.md](05-abi-graficos-estres.md).
 
-## 26. Empaquetado de fixtures (`userland/build.sh`)
+## 27. Empaquetado de fixtures (`userland/build.sh`)
 
 `userland/build.sh` empaqueta la closure dinámica mínima desde `cache/rootfs`
 del workspace cuando existe: `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
@@ -742,8 +786,9 @@ con `-O2 -pthread` en `build/pthread.elf`, lo copia a `usr/bin/pthread`, exige
 que su interpreter sea `/lib64/ld-linux-x86-64.so.2` y que tenga
 `NEEDED libc.so.6`, y lo exige en el cpio; sin compilador avisa
 `pthread: fixture omitido (sin gcc)` y sigue. La verificación exige
-`bin/filemap`, `bin/fsat`, `bin/job`, `bin/mknod`, `bin/pty`, `bin/ptyjob` y
-`bin/xattrflock` siempre, añade `usr/bin/hello-dyn` y `usr/lib/libc.so.6`
+`bin/filemap`, `bin/fsat`, `bin/job`, `bin/mknod`, `bin/net`, `bin/tcp`,
+`bin/pty`, `bin/ptyjob` y `bin/xattrflock` siempre, añade `usr/bin/hello-dyn` y
+`usr/lib/libc.so.6`
 cuando la cache está presente, `usr/bin/pthread` cuando se compiló y, si la
 cache trae bash, exige además `usr/bin/bash` y `usr/lib/libreadline.so.8` en el
 cpio. El tamaño exacto cambia con el toolchain y los fixtures opcionales; el

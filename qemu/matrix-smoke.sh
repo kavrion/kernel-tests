@@ -39,6 +39,10 @@
 #                missing it is skipped)
 #   MKNOD       (default 1; 0 skips the mknod/FIFO smoke; when python3 is
 #                missing it is skipped)
+#   NET         (default 1; 0 skips the UDP/virtio-net smoke; when python3 is
+#                missing it is skipped)
+#   TCP         (default 1; 0 skips the TCP client/virtio-net smoke; when
+#                python3 is missing it is skipped)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
 #                python3 is missing it is skipped; it fails on a kernel whose
 #                loader does not handle PT_INTERP yet)
@@ -103,6 +107,8 @@ FSMETA="${FSMETA:-1}"
 FSAT="${FSAT:-1}"
 XATTRFLOCK="${XATTRFLOCK:-1}"
 MKNOD="${MKNOD:-1}"
+NET="${NET:-1}"
+TCP="${TCP:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
 PTYJOB="${PTYJOB:-1}"
@@ -524,6 +530,46 @@ else
       exit 1
     fi
     echo "matrix-smoke: mknod smoke OK"
+  fi
+fi
+
+if [[ "$NET" == "0" ]]; then
+  echo "matrix-smoke: net smoke skipped (NET=0)"
+else
+  net_smoke="$script_dir/net-smoke.py"
+  if [[ ! -f "$net_smoke" ]]; then
+    echo "matrix-smoke: missing net-smoke.py at $net_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: net smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: net smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$net_smoke" "$image"; then
+      echo "matrix-smoke: net smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: net smoke OK"
+  fi
+fi
+
+if [[ "$TCP" == "0" ]]; then
+  echo "matrix-smoke: tcp smoke skipped (TCP=0)"
+else
+  tcp_smoke="$script_dir/tcp-smoke.py"
+  if [[ ! -f "$tcp_smoke" ]]; then
+    echo "matrix-smoke: missing tcp-smoke.py at $tcp_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: tcp smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: tcp smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$tcp_smoke" "$image"; then
+      echo "matrix-smoke: tcp smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: tcp smoke OK"
   fi
 fi
 

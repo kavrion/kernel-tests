@@ -39,7 +39,11 @@ bloqueo real entre padre e hijo a través de un pipe. `mknod.rs` es
 `/bin/mknod`: crea con `mknodat` una FIFO y ficheros regulares (y otro regular
 con `mknod` absoluto), comprueba los tipos con `newfstatat`, hace I/O no
 bloqueante sobre la FIFO, verifica el EOF al cerrar el último escritor y
-limpia con `unlinkat`. `job.rs` es `/bin/job`:
+limpia con `unlinkat`. `net.rs` es `/bin/net`: crea un socket UDP, hace `bind`
+a un puerto efímero, envía `ping` con `sendto` a `10.0.2.2:45678` y espera
+`pong` con `recvfrom` bloqueante. `tcp.rs` es `/bin/tcp`: crea un socket TCP,
+conecta a `10.0.2.2:45679` con reintento `EAGAIN`, escribe `ping` y lee `pong`
+con `read` bloqueante. `job.rs` es `/bin/job`:
 para y reanuda un hijo con
 `SIGSTOP`/`SIGCONT` y comprueba `WUNTRACED`, `WCONTINUED` y la muerte por
 `SIGKILL` al grupo. `pty.rs` es `/bin/pty`: abre
@@ -68,7 +72,8 @@ existen `gcc`/`cc` y `cache/rootfs`. El initramfs se empaqueta como
 (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`),
 `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de
 `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de
-`xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/job` (copia de
+`xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/net` (copia de
+`net.elf`), `bin/tcp` (copia de `tcp.elf`), `bin/job` (copia de
 `job.elf`), `bin/pty` (copia de `pty.elf`) y `bin/ptyjob` (copia de
 `ptyjob.elf`), e incluye el directorio
 `bin`; cuando hay `gcc`/`cc` y `cache/rootfs`, añade `usr/bin/pthread` (copia
@@ -104,7 +109,7 @@ recorrerlos con `ls` y leerlos con `cat`.
 | Archivo | Descripción |
 |---|---|
 | `hello.rs` | Fixture de compatibilidad: `#![no_std]`, `#![no_main]`, `_start`, panic handler, wrappers `int 0x80`. |
-| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `job`, `dyn`, `bash`, `pty`, `ptyjob`, `pthread`) y de busybox (`bb [args]`, `bsh`). Los builtins `fsat`, `xattrflock` y `mknod` usan el helper `run_fixture_builtin`. |
+| `shell.rs` | Shell interactiva instalada como `init`: wrappers `syscall` (ABI Linux x86_64), builtins de consola, de archivos (`ls`, `cat`), de procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job`, `dyn`, `bash`, `pty`, `ptyjob`, `pthread`) y de busybox (`bb [args]`, `bsh`). Los builtins `fsat`, `xattrflock`, `mknod`, `net` y `tcp` usan el helper `run_fixture_builtin`. |
 | `echo.rs` | Programa `/bin/echo`: `_start` naked, stack inicial SysV, `strlen` acotado y `write`/`exit` por `syscall`. |
 | `spin.rs` | Programa `/bin/spin`: `_start` naked, bucle de usuario con `core::hint::black_box` sin syscalls y `write`/`exit` al terminar. |
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
@@ -115,12 +120,14 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `fsat.rs` | Programa `/bin/fsat`: `openat` con `O_DIRECTORY` sobre `/tmp`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos al `dirfd`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; marcadores `fsat: ok`/`fail`. |
 | `xattrflock.rs` | Programa `/bin/xattrflock`: `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; marcadores `xattrflock: ok`/`fail`. |
 | `mknod.rs` | Programa `/bin/mknod`: `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`; marcadores `mknod: ok`/`fail`. |
+| `net.rs` | Programa `/bin/net`: UDP (`AF_INET`/`SOCK_DGRAM`), `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; marcadores `net: ok`/`fail`. |
+| `tcp.rs` | Programa `/bin/tcp`: TCP cliente (`AF_INET`/`SOCK_STREAM`), `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write` de `ping` y `read` bloqueante de `pong`; marcadores `tcp: ok`/`fail`. |
 | `job.rs` | Programa `/bin/job`: `setpgid`, `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` al grupo; marcadores `job: ok`/`fail`. |
 | `pty.rs` | Programa `/bin/pty`: `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i`; marcadores `pty: ok`/`pty: fail`. |
 | `ptyjob.rs` | Programa `/bin/ptyjob`: PTY + `bash -i` con `PS1=job$ `, `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; marcadores `ptyjob: ok`/`fail`. |
 | `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock` y `mknod`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod` y el intérprete de `pthread.elf`). |
+| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock`, `mknod`, `net` y `tcp`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp` y el intérprete de `pthread.elf`). |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -133,11 +140,13 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `build/fsat.elf` | Salida generada: ELF64 estático de `/bin/fsat`. |
 | `build/xattrflock.elf` | Salida generada: ELF64 estático de `/bin/xattrflock`. |
 | `build/mknod.elf` | Salida generada: ELF64 estático de `/bin/mknod`. |
+| `build/net.elf` | Salida generada: ELF64 estático de `/bin/net`. |
+| `build/tcp.elf` | Salida generada: ELF64 estático de `/bin/tcp`. |
 | `build/job.elf` | Salida generada: ELF64 estático de `/bin/job`. |
 | `build/pty.elf` | Salida generada: ELF64 estático de `/bin/pty`. |
 | `build/ptyjob.elf` | Salida generada: ELF64 estático de `/bin/ptyjob`. |
 | `build/pthread.elf` | Salida generada (si hay `gcc`/`cc` y `cache/rootfs`): ELF64 dinámico glibc de `/usr/bin/pthread`, interpreter `/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`. |
-| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de `pty.elf`), `bin/ptyjob` (copia de `ptyjob.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
+| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/net` (copia de `net.elf`), `bin/tcp` (copia de `tcp.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de `pty.elf`), `bin/ptyjob` (copia de `ptyjob.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
 | `build/busybox` | Fixture opcional, **no generado ni versionado** (`build/` está ignorado): busybox estático oficial que `build.sh` empaqueta como `/bin/busybox` y como destino de los symlinks de applets. |
 
 ## Requisitos
@@ -169,7 +178,7 @@ El script:
 2. Compila con:
 
    ```bash
-   for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod; do
+   for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod net tcp; do
        rustc --edition 2024 --target x86_64-unknown-none \
            -C panic=abort -C relocation-model=static \
            -C strip=symbols \
@@ -193,7 +202,8 @@ El script:
     `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap`
     (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`),
     `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de
-    `mknod.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de
+    `mknod.elf`), `bin/net` (copia de `net.elf`), `bin/tcp` (copia de
+    `tcp.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de
     `pty.elf`) y `bin/ptyjob` (copia de `ptyjob.elf`), los ejecutables del
     initramfs (0755). Si
     existe `cache/rootfs` en el workspace, copia con `cp -a` la closure
@@ -222,12 +232,13 @@ El script:
 5. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
     `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf`,
-    `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `job.elf`, `pty.elf` y
-    `ptyjob.elf`, que exista el segmento R-X en `0x400000`, que `.bss` de
-    `hello.elf` sea `NOBITS`, y que el cpio contenga `init`, `bin`, `bin/echo`,
-     `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`, `bin/highmem`,
-     `bin/filemap`, `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/job`,
-     `bin/pty` y `bin/ptyjob`,
+    `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf`,
+    `job.elf`, `pty.elf` y `ptyjob.elf`, que exista el segmento R-X en
+    `0x400000`, que `.bss` de `hello.elf` sea `NOBITS`, y que el cpio contenga
+    `init`, `bin`, `bin/echo`, `bin/spin`, `bin/fpu`, `bin/sig`,
+    `bin/polltest`, `bin/highmem`, `bin/filemap`, `bin/fsat`,
+    `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`, `bin/job`, `bin/pty`
+    y `bin/ptyjob`,
     `usr/bin/pthread` cuando se compiló, la
     closure de cache (`usr/bin/hello-dyn` y `usr/lib/libc.so.6`) cuando existe,
     `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae, y,
@@ -242,7 +253,7 @@ El build imprime los tamaños de cada `.elf` y del `initramfs.cpio`. No se fijan
 cifras exactas en este documento porque cambian con el toolchain y con los
 fixtures opcionales; el contrato es la entry `0x400000`, la disposición de
 segmentos y el contenido del cpio. Los fixtures estáticos base incluyen
-`fsat`, `xattrflock`, `mknod`, `job` y `ptyjob`. Con busybox y/o la closure completa de
+`fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job` y `ptyjob`. Con busybox y/o la closure completa de
 `cache/rootfs` el cpio
 crece, pero debe seguir por debajo del heap bump de 16 MiB que usa el stub UEFI
 para leer el initramfs; la closure sin busybox cabe en el objetivo de 8 MiB del
@@ -269,7 +280,7 @@ LOAD  0x3000  0x0000000000402000  0x0008  0x1040  RW     0x1000   .data .bss
 
 `shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`, `polltest.elf`,
 `highmem.elf`, `filemap.elf`, `fsat.elf`, `xattrflock.elf`, `mknod.elf`,
-`job.elf`, `pty.elf` y `ptyjob.elf` usan el
+`net.elf`, `tcp.elf`, `job.elf`, `pty.elf` y `ptyjob.elf` usan el
 mismo script de enlace y comparten entry (`0x400000`); cambian los tamaños de
 `.text`/`.rodata` y el contenido del segmento RW. `hello.elf`, `fpu.elf` y
 `sig.elf` conservan un `.bss` `NOBITS` no vacío (64 bytes en `hello.elf`;
@@ -321,6 +332,15 @@ Usa la instrucción `syscall` con la ABI Linux x86_64:
 | `112` | `setsid` | sin argumentos | sid, o `-errno` |
 | `217` | `getdents64` | `rdi` = fd, `rsi` = buf, `rdx` = len | bytes leídos, o `-errno` |
 | `257` | `openat` | `rdi` = dirfd, `rsi` = ruta NUL, `rdx` = flags | fd, o `-errno` |
+
+`/bin/net` y `/bin/tcp` usan la ABI `syscall` con sus propios wrappers:
+`socket` (41), `bind` (49), `getsockname` (51), `sendto` (44), `recvfrom` (45),
+`connect` (42), `read` (0), `write` (1), `close` (3) y `sched_yield` (24). El
+dominio es `AF_INET` (`2`), el tipo `SOCK_DGRAM` (`2`) o `SOCK_STREAM` (`1`) y
+el protocolo `0`; `sockaddr_in` ocupa 16 bytes con `sin_family` en orden de host
+y `sin_port`/`sin_addr` en orden de red. `recvfrom`/`read` bloquean y `connect`
+puede devolver `EAGAIN`; el kernel no implementa `O_NONBLOCK` ni
+`MSG_DONTWAIT`.
 
 La shell usa las llamadas de proceso, consola y archivos; `/bin/sig` añade
 `rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI,
@@ -415,6 +435,8 @@ gestiona retroceso y ejecuta estos builtins:
 | `fsat` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/fsat", argv, NULL)` con `argv = ["fsat", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `fsat: status=<code>\n`; el fixture valida las syscalls `*at` con `dirfd` real y escribe `fsat: ok\n` o `fsat: fail\n`. |
 | `xattrflock` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/xattrflock", argv, NULL)` con `argv = ["xattrflock", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `xattrflock: status=<code>\n`; el fixture valida xattrs y `flock` y escribe `xattrflock: ok\n` o `xattrflock: fail\n`. |
 | `mknod` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/mknod", argv, NULL)` con `argv = ["mknod", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `mknod: status=<code>\n`; el fixture valida `mknod`/`mknodat`, FIFO y regulares y escribe `mknod: ok\n` o `mknod: fail\n`. |
+| `net` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/net", argv, NULL)` con `argv = ["net", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `net: status=<code>\n`; el fixture hace UDP ping/pong contra `10.0.2.2:45678` y escribe `net: ok\n` o `net: fail\n`. |
+| `tcp` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/tcp", argv, NULL)` con `argv = ["tcp", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `tcp: status=<code>\n`; el fixture hace TCP cliente ping/pong contra `10.0.2.2:45679` y escribe `tcp: ok\n` o `tcp: fail\n`. |
 | `job` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/job", argv, NULL)` con `argv = ["job", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `job: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED` y `SIGKILL` al grupo y escribe `job: ok\n`. |
 | `dyn` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/hello-dyn", argv, NULL)` con `argv = ["hello-dyn", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `dyn: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El programa dinámico imprime `hello dynamic\n` y sale con 0 cuando el kernel carga `PT_INTERP`/`ld.so`. |
 | `bash` | Ejecuta `fork` y, en el hijo, `execve(59, "/usr/bin/bash", argv, NULL)` con argv fijo `["bash", "-c", <comando>, NULL]`: `echo bash-ok`, un pipeline hacia `cat` con `pipe-ok` y `ls`/`head`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `bash: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. Bash, dinámico, imprime `bash-ok` y `pipe-ok`; es el fixture del Bloque 4. |
@@ -866,6 +888,56 @@ prompt `kernel> ` siguiente y no necesita busybox ni `cache/rootfs` porque
 FIFO, nodos de carácter/bloque/socket, `dev_t`, apertura bloqueante ni permisos
 efectivos.
 
+### `net`: UDP ping/pong en QEMU user-mode
+
+`net` es el fixture de F3.2 para UDP. La shell hace `fork` +
+`execve(59, "/bin/net", ["net", NULL])` mediante el builtin `net` y
+`run_fixture_builtin`; el programa:
+
+1. Crea un socket `socket(41, AF_INET, SOCK_DGRAM, 0)`.
+2. Hace `bind(49, fd, 0.0.0.0:0, 16)` para reservar un puerto efímero y
+   comprueba con `getsockname(51, fd, &local, &len)` que la familia es
+   `AF_INET` y el puerto no es cero.
+3. Envía `ping` con
+   `sendto(44, fd, "ping", 4, 0, 10.0.2.2:45678, 16)`.
+4. Bloquea en `recvfrom(45, fd, buf, 32, 0, &source, &source_len)` hasta recibir
+   `pong` y exige que el origen sea `10.0.2.2:45678`.
+5. Cierra el socket, imprime `net: ok` y sale con 0; cualquier fallo imprime
+   `net: fail` y sale con 1.
+
+Marcadores contractuales: `net: ok` y `net: status=0` (este último lo imprime
+el builtin de la shell). El smoke `../qemu/net-smoke.py` los exige junto con el
+prompt `kernel> ` siguiente, levanta el servidor UDP del host en
+`0.0.0.0:45678` y comprueba que recibió el datagrama. No necesita busybox ni
+`cache/rootfs`: `build.sh` empaqueta siempre `bin/net`. Limitaciones: la red
+user-mode es estática (`10.0.2.15/24`, puerta de enlace `10.0.2.2`), no hay
+`O_NONBLOCK`/`MSG_DONTWAIT` y `sendto` no reintenta `EAGAIN`; si el ARP no está
+resuelto, el fixture falla.
+
+### `tcp`: TCP cliente ping/pong en QEMU user-mode
+
+`tcp` es el fixture de F3.2 para TCP cliente. La shell hace `fork` +
+`execve(59, "/bin/tcp", ["tcp", NULL])` mediante el builtin `tcp` y
+`run_fixture_builtin`; el programa:
+
+1. Crea un socket `socket(41, AF_INET, SOCK_STREAM, 0)`.
+2. Hace `connect(42, fd, 10.0.2.2:45679, 16)` en un bucle acotado: si devuelve
+   `EAGAIN` (11), cede la CPU con `sched_yield(24)` y reintenta; cualquier otro
+   error falla.
+3. Escribe `ping` con `write(1, fd, ...)`; como el kernel envía como mucho un
+   MSS, un `EAGAIN` de escritura también cede la CPU y reintenta.
+4. Lee `pong` con `read(0, fd, ...)` bloqueante hasta completar cuatro bytes.
+5. Cierra el socket, imprime `tcp: ok` y sale con 0; cualquier fallo imprime
+   `tcp: fail` y sale con 1.
+
+Marcadores contractuales: `tcp: ok` y `tcp: status=0`. El smoke
+`../qemu/tcp-smoke.py` los exige junto con el prompt siguiente, levanta el
+servidor TCP del host en `0.0.0.0:45679` y comprueba que recibió el `ping`. No
+necesita busybox ni `cache/rootfs`: `build.sh` empaqueta siempre `bin/tcp`.
+Limitaciones: solo cubre el cliente TCP; el kernel no implementa
+`listen`/`accept`, retransmisión, temporizadores ni ventana dinámica, y no hay
+`O_NONBLOCK`/`MSG_DONTWAIT`.
+
 ### `job`: stop/continue y estados de `wait4`
 
 `job` es el fixture de F2.1 para la semántica de parada y reanudación. La shell
@@ -1282,13 +1354,21 @@ y código de salida `0`.
     `262` newfstatat y `263` unlinkat; debe crear FIFO y regulares, exponer los
     bits `S_IFIFO`/`S_IFREG` en `st_mode`, aceptar `O_NONBLOCK` en la FIFO y
     devolver EOF (0) al leer tras cerrar el último escritor.
+    `/bin/net` usa `41` socket (`AF_INET`/`SOCK_DGRAM`), `49` bind, `51`
+    getsockname, `44` sendto y `45` recvfrom; `recvfrom` duerme hasta que llega
+    el datagrama y devuelve el origen. `/bin/tcp` usa `41` socket
+    (`AF_INET`/`SOCK_STREAM`), `42` connect, `1` write, `0` read y `3` close;
+    `connect` puede devolver `EAGAIN` y el fixture reintenta con `24`
+    sched_yield; `read` bloquea y `write` envía como mucho un MSS. La pila debe
+    estar publicada sobre virtio-net legacy con la configuración estática de
+    QEMU user-mode (`10.0.2.15/24`, puerta de enlace `10.0.2.2`).
 7. Implementar `execve` (`59`): leer la ruta NUL de `rdi` y el argv de `rsi`
    (envp en `rdx`, puede ser NULL), resolver los symlinks del initramfs
    (máximo 8 saltos, targets absolutos o relativos al directorio del link, con
    `..` acotado en `/`), cargar el ELF indicado (aquí `/bin/echo`,
    `/bin/spin`, `/bin/fpu`, `/bin/sig`, `/bin/polltest`, `/bin/highmem`,
-    `/bin/filemap`, `/bin/fsat`, `/bin/xattrflock`, `/bin/mknod`, `/bin/job`,
-    `/bin/pty`, `/bin/ptyjob` o `/bin/busybox`),
+    `/bin/filemap`, `/bin/fsat`, `/bin/xattrflock`, `/bin/mknod`, `/bin/net`,
+    `/bin/tcp`, `/bin/job`, `/bin/pty`, `/bin/ptyjob` o `/bin/busybox`),
    construir
    un stack inicial nuevo con `argc`/`argv`/`envp` y `auxv`, y saltar a su
    `e_entry` (`0x400000`). Si la carga falla, devolver `-errno` sin modificar
@@ -1332,7 +1412,10 @@ y código de salida `0`.
    incluido el bloqueo real con `fork`+`pipe`, e imprime `xattrflock: ok`; el
    padre reporta `xattrflock: status=0`. `mknod` hace lo mismo con `/bin/mknod`:
    crea y comprueba FIFO y regulares, hace I/O no bloqueante, verifica el EOF y
-   limpia, e imprime `mknod: ok`; el padre reporta `mknod: status=0`.
+   limpia, e imprime `mknod: ok`; el padre reporta `mknod: status=0`. `net` y
+   `tcp` hacen lo mismo con `/bin/net` y `/bin/tcp`: UDP y TCP cliente contra
+   `10.0.2.2` sobre virtio-net legacy, con `net: status=0` y `tcp: status=0` en
+   el padre.
    `bb [args]` hace lo mismo con
    `/bin/busybox` y propaga los
    argumentos; con el fixture presente, `bb` sin argumentos imprime el banner
@@ -1364,7 +1447,7 @@ open-file-description y el despertar de un `LOCK_EX` bloqueante.
 ## Verificación manual
 
 ```bash
-file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/pty.elf build/pthread.elf
+file build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/net.elf build/tcp.elf build/pty.elf build/pthread.elf
 readelf -h build/hello.elf
 readelf -h build/echo.elf
 readelf -h build/spin.elf
@@ -1376,6 +1459,8 @@ readelf -h build/filemap.elf
 readelf -h build/fsat.elf
 readelf -h build/xattrflock.elf
 readelf -h build/mknod.elf
+readelf -h build/net.elf
+readelf -h build/tcp.elf
 readelf -h build/pty.elf
 readelf -l build/hello.elf
 readelf -l build/echo.elf
@@ -1388,6 +1473,8 @@ readelf -l build/filemap.elf
 readelf -l build/fsat.elf
 readelf -l build/xattrflock.elf
 readelf -l build/mknod.elf
+readelf -l build/net.elf
+readelf -l build/tcp.elf
 readelf -l build/pty.elf
 readelf -h build/pthread.elf
 readelf -l build/pthread.elf     # interpreter /lib64/ld-linux-x86-64.so.2
@@ -1395,7 +1482,9 @@ readelf -d build/pthread.elf     # NEEDED libc.so.6
 objdump -d build/spin.elf
 objdump -d build/fpu.elf
 objdump -d build/sig.elf
-bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/fsat, bin/xattrflock, bin/mknod, bin/pty, bin/busybox, usr/bin/{pthread,hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
+objdump -d build/net.elf
+objdump -d build/tcp.elf
+bsdcpio -it < build/initramfs.cpio     # init, bin, bin/echo, bin/spin, bin/fpu, bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/fsat, bin/xattrflock, bin/mknod, bin/net, bin/tcp, bin/pty, bin/busybox, usr/bin/{pthread,hello-dyn,bash,ls,...} y usr/lib/*.so* de cache/rootfs
 bsdcpio -itv < build/initramfs.cpio    # y bin/ls -> busybox, bin/sh -> busybox, ...
 ```
 
@@ -1404,7 +1493,7 @@ Comprobaciones útiles:
 - `readelf -h` → `Entry point address: 0x400000` en `hello.elf`,
   `shell.elf`, `echo.elf`, `spin.elf`, `fpu.elf`, `sig.elf`,
   `polltest.elf`, `highmem.elf`, `filemap.elf`, `fsat.elf`,
-  `xattrflock.elf`, `mknod.elf` y `pty.elf`.
+  `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf` y `pty.elf`.
 - `readelf -l build/hello.elf` → dos `LOAD`: R E en `0x400000`, RW en
   `0x402000` con `MemSiz > FileSiz`.
 - `readelf -SW build/hello.elf` → `.bss` es `NOBITS`.
@@ -1464,12 +1553,16 @@ Comprobaciones útiles:
   `0xbe`/`0xc1`/`0xc4`/`0xc7` (variantes por fd), además de `0x101`.
   `objdump -d build/mknod.elf` muestra `0x85` (mknod), `0x103` (mknodat),
   `0x101` (openat), `0x102` (mkdirat), `0x106` (newfstatat) y `0x107`
-  (unlinkat).
+  (unlinkat). `objdump -d build/net.elf` muestra `0x29` (socket), `0x31`
+  (bind), `0x33` (getsockname), `0x2c` (sendto) y `0x2d` (recvfrom);
+  `objdump -d build/tcp.elf` muestra `0x29` (socket), `0x2a` (connect), `0x18`
+  (sched_yield), `0x1` (write) y `0x0` (read).
 - `readelf -h build/pthread.elf` → `Type: DYN` (PIE) o `EXEC`, x86-64;
   `readelf -l` muestra `Requesting program interpreter:
   /lib64/ld-linux-x86-64.so.2` y `readelf -d` muestra `NEEDED libc.so.6`.
 - `bsdcpio -it < build/initramfs.cpio` → además de los fixtures estáticos,
-  `bin/filemap`, `bin/fsat`, `bin/xattrflock`, `bin/mknod` y `bin/pty`; cuando
+  `bin/filemap`, `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`
+  y `bin/pty`; cuando
   existe
   `cache/rootfs`, `usr/bin/hello-dyn`,
   `usr/lib/libc.so.6`, `lib64/ld-linux-x86-64.so.2` y
@@ -1495,8 +1588,9 @@ POSIX básicas (`rt_sigaction`/`rt_sigreturn`/`kill`, handler y `SIG_IGN`), la
 región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`),
 el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, las syscalls `*at`
 con `dirfd` real, xattrs y `flock`, `mknod`/`mknodat` con FIFOs y nodos
-regulares, el PTY maestro/esclavo con `bash -i`
-(`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`), pthreads
-glibc (`pthread_create`/`join`, mutex y condición) y las entradas `syscall`
-(init/echo/spin/fpu/sig/polltest/highmem/filemap/fsat/xattrflock/mknod/pty/pthread)
+regulares, UDP y TCP cliente sobre virtio-net, el PTY maestro/esclavo con
+`bash -i` (`/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`),
+pthreads glibc (`pthread_create`/`join`, mutex y condición) y las entradas
+`syscall`
+(init/echo/spin/fpu/sig/polltest/highmem/filemap/fsat/xattrflock/mknod/net/tcp/pty/pthread)
 e `int 0x80` (hello) del kernel.

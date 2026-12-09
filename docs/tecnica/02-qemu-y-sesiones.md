@@ -83,6 +83,10 @@ matriz y el caso especial de `BASH` están en
   `mkfs.ext4 -E offset` para formatear dentro de la partición sin loop ni root.
 - `partition-smoke.py` usa `sfdisk` (util-linux) para MBR y `sgdisk` (gdisk)
   para GPT.
+- `net-smoke.py` y `tcp-smoke.py` levantan un servidor de eco en el host
+  (`0.0.0.0:45678` UDP y `0.0.0.0:45679` TCP) antes de arrancar QEMU y lo
+  cierran siempre al terminar, también en fallo. Si el puerto está ocupado,
+  fallan con un mensaje claro.
 - Los smokes de carga dinámica y PTY inspeccionan el `initramfs.cpio` (formato
   `newc`) antes de arrancar y fallan con un mensaje claro si falta la closure
   esperada: `dyn`, `bash`, `pty`, `ptyjob` y `pthread`. `filemap` acepta

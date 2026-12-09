@@ -2,7 +2,7 @@
 
 [← Índice](../tecnica.md) · [Siguiente: QEMU y sesiones →](02-qemu-y-sesiones.md)
 
-**Versión:** 0.21
+**Versión:** 0.22
 
 ## 1. Estado y cobertura
 
@@ -22,9 +22,10 @@ legacy blk+rng, smoke ext4 read-only sobre virtio-blk, smoke MBR/GPT de la
 primera partición, demo overlay `/overlay` con copy-up/whiteout, copy-up de
 metadatos, hard link, rename de ficheros y xattrs, y smokes de metadatos
 F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real, `xattrflock` con
-xattrs y `flock`) y F3.1-c (`mknod` con FIFO y nodos regulares, y overlay
-ampliado con hard link, rename y xattrs), todos sobre la pila host + QEMU/OVMF
-+ shell interactiva.
+xattrs y `flock`), F3.1-c (`mknod` con FIFO y nodos regulares, y overlay
+ampliado con hard link, rename y xattrs) y F3.2 (`net` UDP y `tcp` cliente
+sobre virtio-net legacy y la red user-mode de QEMU), todos sobre la pila host +
+QEMU/OVMF + shell interactiva.
 
 ## 2. Propósito
 
@@ -50,7 +51,8 @@ ABI funcione con binarios Arch reales y que el escritorio no se rompa.
   paso era obligatorio para la fase, falta el fixture o la herramienta.
 - `TIMEOUT` es un límite duro por sesión; si se agota, el paso falla aunque el
   guest siga vivo. Súbelo solo para diagnosticar, no para ocultar un cuelgue.
-- Tests herméticos: sin red salvo el job explícito de pacman.
+- Tests herméticos: sin red externa salvo el job explícito de pacman; `net` y
+  `tcp` usan la red user-mode local de QEMU.
 - Todo fallo deja log y, si aplica, screenshot; un test que no se puede
   reproducir no cuenta.
 - La matriz completa corre en nightly; el smoke test, en cada PR.

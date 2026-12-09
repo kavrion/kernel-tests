@@ -32,20 +32,24 @@ Pasos, en orden:
 | 16 | fsat | `fsat-smoke.py` | `FSAT` | `FSAT=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsmeta. |
 | 17 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | `XATTRFLOCK=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsat. |
 | 18 | mknod | `mknod-smoke.py` | `MKNOD` | `MKNOD=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o si el guest reporta `mknod: fail`; después del xattrflock. |
-| 19 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del mknod. |
-| 20 | dyn | `dyn-smoke.py` | `DYN` | `DYN=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o el loader de `PT_INTERP`. |
-| 21 | bash | `bash-smoke.py` | `BASH` | `BASH=0` lo omite (variable especial); si falta `python3`, se omite con aviso; falla si falta el script o la closure de bash/coreutils. |
-| 22 | pty | `pty-smoke.py` | `PTY` | `PTY=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/pty`, la closure de bash o los ioctls del Bloque 6. |
-| 23 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | `PTYJOB=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/ptyjob`, la closure de bash o el job control. |
-| 24 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
-| 25 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
+| 19 | net | `net-smoke.py` | `NET` | `NET=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto UDP 45678 está ocupado o el guest no recibe `pong`; después del mknod. |
+| 20 | tcp | `tcp-smoke.py` | `TCP` | `TCP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto TCP 45679 está ocupado o el guest no completa `connect`/eco; después del net. |
+| 21 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del tcp. |
+| 22 | dyn | `dyn-smoke.py` | `DYN` | `DYN=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o el loader de `PT_INTERP`. |
+| 23 | bash | `bash-smoke.py` | `BASH` | `BASH=0` lo omite (variable especial); si falta `python3`, se omite con aviso; falla si falta el script o la closure de bash/coreutils. |
+| 24 | pty | `pty-smoke.py` | `PTY` | `PTY=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/pty`, la closure de bash o los ioctls del Bloque 6. |
+| 25 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | `PTYJOB=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/ptyjob`, la closure de bash o el job control. |
+| 26 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
+| 27 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
 
 Los smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
-preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, job, dyn, bash,
-pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`; partition usa un
-`TIMEOUT` por arranque MBR/GPT. `fsmeta` va después de `filemap`; no se omite
-si falta el fixture busybox. `fsat`, `xattrflock` y `mknod` van entre `fsmeta`
-y `job` y usan fixtures propios que se empaquetan siempre.
+preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, job,
+dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`;
+partition usa un `TIMEOUT` por arranque MBR/GPT. `fsmeta` va después de
+`filemap`; no se omite si falta el fixture busybox. `fsat`, `xattrflock`,
+`mknod`, `net` y `tcp` van entre `fsmeta` y `job` y usan fixtures propios que
+se empaquetan siempre; `net`/`tcp` añaden virtio-net legacy, la red user-mode de
+QEMU y los puertos 45678/45679 del host.
 
 ## 2. KVM y TCG
 
@@ -69,9 +73,9 @@ un valor por defecto propio.
 
 La matriz añade las variables de omisión `KVM`, `VIRTIO`, `EXT4`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
-`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `JOB`, `DYN`, `BASH`,
-`PTY`, `PTYJOB`, `PTHREAD` y `SCREENSHOT` (`1` por defecto; `0` omite el paso),
-más `CARGO` para el screenshot.
+`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `JOB`, `DYN`,
+`BASH`, `PTY`, `PTYJOB`, `PTHREAD` y `SCREENSHOT` (`1` por defecto; `0` omite
+el paso), más `CARGO` para el screenshot.
 
 `BASH` es una variable especial de bash: el shell la sobrescribe con la ruta
 del ejecutable, así que `matrix-smoke.sh` recupera el valor exportado desde
@@ -93,8 +97,9 @@ variables comunes más `SERIAL_LOG`; el detalle de requisitos está en
   agota, el paso falla aunque el guest siga vivo.
 - `partition-smoke.py` usa un `TIMEOUT` por arranque, uno para MBR y otro para
   GPT.
-- `fsmeta-smoke.py` usa 90 s por defecto si no se define `TIMEOUT`; la matriz
-  siempre le pasa su `TIMEOUT`, 60 s por defecto.
+- `fsmeta-smoke.py`, `net-smoke.py` y `tcp-smoke.py` usan 90 s por defecto si no
+  se define `TIMEOUT`; la matriz siempre les pasa su `TIMEOUT`, 60 s por
+  defecto.
 - El screenshot se controla con `SCREENSHOT` y se ejecuta aparte de los smokes
   de consola.
 - Sube `TIMEOUT` solo para diagnosticar un cuelgue; no lo dejes alto de forma
@@ -127,9 +132,9 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
 - `interactive-smoke: OK`, `ash-smoke: OK`, `signal-smoke: OK`,
   `poll-smoke: OK`, `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`,
   `filemap-smoke: OK`, `fsmeta-smoke: OK`, `fsat-smoke: OK`,
-  `xattrflock-smoke: OK`, `mknod-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`,
-  `bash-smoke: OK`, `pty-smoke: OK`, `ptyjob-smoke: OK`,
-  `pthread-smoke: OK`
+  `xattrflock-smoke: OK`, `mknod-smoke: OK`, `net-smoke: OK`,
+  `tcp-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`, `bash-smoke: OK`,
+  `pty-smoke: OK`, `ptyjob-smoke: OK`, `pthread-smoke: OK`
 - `virtio-smoke: OK`, `ext4-smoke: OK`, `partition-smoke: OK`,
   `overlay-smoke: OK`
 - `screenshot: OK`
@@ -145,9 +150,10 @@ Los pasos que se omiten por falta de fixture o herramienta imprimen
 `skipped (...)` y salen con 0. Un skip no es un fallo, pero tampoco es
 cobertura completa: si el paso era obligatorio para la fase, instala el fixture
 o la herramienta y repite. `fsmeta` no se omite si falta busybox: falla con
-`fsmeta-smoke: FAILED`. Si falta `python3`, la matriz omite los pasos con un
-aviso; la excepción es `INTERACTIVE=1` explícito, que falla porque el usuario
-pidió ese paso. El criterio de merge añade `fmt`, `clippy`, los tests de host,
+`fsmeta-smoke: FAILED`. `net` y `tcp` no se omiten si el puerto 45678/45679 está
+ocupado: fallan antes de arrancar QEMU. Si falta `python3`, la matriz omite los
+pasos con un aviso; la excepción es `INTERACTIVE=1` explícito, que falla porque
+el usuario pidió ese paso. El criterio de merge añade `fmt`, `clippy`, los tests de host,
 el build UEFI offline y el screenshot; el detalle está en
 [06-ci-y-release.md](06-ci-y-release.md).
 
@@ -163,7 +169,7 @@ La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
 | RAM | 512 MiB, 4 GiB, 16 GiB |
 | Disco | virtio-blk, NVMe |
 | Entrada | virtio-input, xHCI |
-| Red | virtio-net, e1000e |
+| Red | virtio-net legacy, e1000e |
 | GPU | virtio-gpu, headless |
 | Build | debug, release |
 | Boot | kernel+initramfs, UKI |

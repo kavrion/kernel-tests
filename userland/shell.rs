@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, pthread, bb, bsh, ls, cat, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, net, tcp, pthread, bb, bsh, ls, cat, clear, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -83,6 +83,8 @@ fn run(line: &[u8]) {
         b"fsat" => fsat_builtin(),
         b"xattrflock" => xattrflock_builtin(),
         b"mknod" => mknod_builtin(),
+        b"net" => net_builtin(),
+        b"tcp" => tcp_builtin(),
         b"pthread" => pthread_builtin(),
         b"bb" => busybox_builtin(rest),
         b"bsh" => bsh_builtin(),
@@ -705,6 +707,16 @@ fn xattrflock_builtin() {
 /// Replaces the child with `/bin/mknod`, the mknod/FIFO fixture.
 fn mknod_builtin() {
     run_fixture_builtin(b"mknod", b"/bin/mknod\0")
+}
+
+/// Replaces the child with `/bin/net`, the UDP network fixture.
+fn net_builtin() {
+    run_fixture_builtin(b"net", b"/bin/net\0")
+}
+
+/// Replaces the child with `/bin/tcp`, the TCP client fixture.
+fn tcp_builtin() {
+    run_fixture_builtin(b"tcp", b"/bin/tcp\0")
 }
 
 /// Generic fork/exec/reap helper for a fixture at `path`.

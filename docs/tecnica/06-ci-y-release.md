@@ -15,7 +15,7 @@ a `.github/workflows/ci.yml`.
 | fmt/clippy | PR | estilo y lints |
 | host | PR | `cargo test --workspace` |
 | uefi-offline | PR | `cargo xtask uefi --release --offline`; PE en `target/x86_64-unknown-uefi/release/` |
-| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, partition, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, job, dyn, bash, pty, ptyjob y pthread; este último se omite si no hay fixture C) |
+| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, partition, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, job, dyn, bash, pty, ptyjob y pthread; este último se omite si no hay fixture C) |
 | boot-kvm | PR/local | `qemu/matrix-smoke.sh` si el runner tiene `/dev/kvm` |
 | screenshot | PR/nightly | `cargo xtask screenshot` |
 | LTP/syzkaller | nightly (futuro) | F2/F3+ |

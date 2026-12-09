@@ -92,6 +92,8 @@ preflight del cpio con un mensaje claro.
 | Syscalls `*at` con `dirfd` real | Integrado (F3.1-b) y smoke en la matriz (`FSAT=1`); deuda en `dirfd` con ruta obsoleta. | `fsat-smoke.py`. |
 | xattrs y `flock` | Integrado (F3.1-b) y smoke en la matriz (`XATTRFLOCK=1`); deuda en `fcntl` locks. | `xattrflock-smoke.py`. |
 | `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); deuda en `O_RDWR` sobre FIFO y nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
+| UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
+| TCP cliente sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`TCP=1`); deuda en `listen`/`accept`, retransmisión y ventana. | `tcp-smoke.py`. |
 | Framebuffer por píxeles | Integrado. | `cargo xtask screenshot`. |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
@@ -104,10 +106,15 @@ utimensat y mkdir/rmdir; `fsmeta-smoke.py` los ejercita con busybox y
 metadatos (symlink, chmod, chown y utimensat) sobre `/overlay`
 (`overlay-smoke.py`). F3.1-c añade `mknod`/`mknodat` y FIFOs
 (`mknod-smoke.py`) y amplía `overlay-smoke.py` con hard link, rename de
-ficheros y set/remove de xattrs sobre el archivo copiado. Queda deuda en
-`O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de directorios
-sobre overlay, un `dirfd` con la ruta ya borrada o renombrada y `fcntl` locks.
-Siguiente: F3.2. F3 sigue abierto en 9p/virtio-fs, red, ext4 RW, nodos de
+ficheros y set/remove de xattrs sobre el archivo copiado. F3.2 cierra la red
+virtual: UDP (`net-smoke.py`: socket, bind efímero, `getsockname`, `sendto` y
+`recvfrom` bloqueante) y TCP cliente (`tcp-smoke.py`: `connect`, `write` y
+`read`) sobre virtio-net legacy y la red user-mode de QEMU, con ping/pong contra
+`10.0.2.2`. Queda deuda en `O_RDWR` sobre FIFO, nodos de
+carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` con la
+ruta ya borrada o renombrada, `fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT`,
+`listen`/`accept`, retransmisión TCP y red externa.
+Siguiente: F3.3. F3 sigue abierto en 9p/virtio-fs, ext4 RW, nodos de
 bloque en VFS y las herramientas de paquetes; sus smokes se añadirán cuando
 exista el soporte y no se simulan aquí.
 
@@ -142,6 +149,8 @@ Convención de comandos:
 | `/bin/fsat` | `fsat-smoke.py` | `FSAT` | `openat`/`newfstatat`/`mkdirat`/`symlinkat`/`readlinkat`/`linkat`/`renameat`/`fchmodat`/`fchownat`/`utimensat`/`unlinkat` relativos a un `dirfd` real; `EBADF`, `ENOTDIR` y ruta absoluta con `dirfd` inválido. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
 | `/bin/xattrflock` | `xattrflock-smoke.py` | `XATTRFLOCK` | `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta; `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |
 | `/bin/mknod` | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
+| `/bin/net` | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; exige el origen y que el servidor reciba el datagrama. | Servidor UDP del smoke en `0.0.0.0:45678` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
+| `/bin/tcp` | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige que el servidor reciba el `ping`. | Servidor TCP del smoke en `0.0.0.0:45679` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | `/bin/job` | `job-smoke.py` | `JOB` | `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo. | Nada. | `python3 repos/kernel-tests/qemu/job-smoke.py esp` |
 | builtin `dyn` + `/usr/bin/hello-dyn` + `ld.so` + libc | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv, entrada en `ld.so` y salida `hello dynamic`. | Closure dinámica de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/dyn-smoke.py esp` |
 | builtin `bash` + `/usr/bin/bash` + coreutils | `bash-smoke.py` | `BASH` (especial) | bash dinámico, pipe hacia `cat`, `ls`/`head` y salida 0. | Closure de bash/coreutils de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/bash-smoke.py esp` |
@@ -177,13 +186,14 @@ Pasos, en orden:
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar.
 4. virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt,
-   fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, job, dyn, bash, pty,
-   ptyjob y pthread, todos con `ACCEL=tcg` y el mismo `TIMEOUT` (salvo
-   partition, que usa un timeout por arranque MBR/GPT). `fsmeta` va después de
-   `filemap` y antes de `fsat`; no hace preflight de busybox, así que si falta
-   el fixture falla en vez de omitirse. `fsat`, `xattrflock` y `mknod` van
-   entre `fsmeta` y `job` y usan sus propios fixtures, sin busybox ni
-   `cache/rootfs`.
+   fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, job, dyn,
+   bash, pty, ptyjob y pthread, todos con `ACCEL=tcg` y el mismo `TIMEOUT`
+   (salvo partition, que usa un timeout por arranque MBR/GPT). `fsmeta` va
+   después de `filemap` y antes de `fsat`; no hace preflight de busybox, así
+   que si falta el fixture falla en vez de omitirse. `fsat`, `xattrflock`,
+   `mknod`, `net` y `tcp` van entre `fsmeta` y `job`; `net`/`tcp` usan
+   virtio-net legacy, la red user-mode de QEMU y los puertos 45678/45679 del
+   host, y no necesitan busybox ni `cache/rootfs`.
 5. Screenshot con `cargo xtask screenshot` salvo `SCREENSHOT=0`.
 
 Los logs de boot quedan en `target/kernel-tests/boot-smoke-tcg.log` y
@@ -197,9 +207,9 @@ sus propios logs.
 Variables de control:
 
 - `SCREENSHOT`, `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`,
-  `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `JOB`,
-  `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`, `EXT4`, `PARTITION`:
-  `1` por defecto; `0` omite el paso.
+  `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`,
+  `TCP`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`, `EXT4`,
+  `PARTITION`: `1` por defecto; `0` omite el paso.
 - `KVM`: `1` por defecto; `0` evita el boot KVM aunque exista `/dev/kvm`.
 - `TIMEOUT`: segundos por sesión (60 por defecto; `fsmeta-smoke.py` usa 90 si
   no se define).
@@ -212,7 +222,7 @@ Tiempos orientativos en una máquina de desarrollo (no son un contrato):
 | Boot TCG | 10-25 s |
 | Boot KVM | 3-10 s |
 | Shell, ash, signal, poll, pty, ptyjob o bash | 10-40 s |
-| preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, job, dyn o pthread | 10-35 s |
+| preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, job, dyn o pthread | 10-35 s |
 | virtio, ext4, partition u overlay | 15-60 s |
 | Screenshot | 10-20 s |
 | Matriz completa en TCG | varios minutos |
@@ -229,8 +239,9 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
 - `interactive-smoke: OK`, `ash-smoke: OK`, `signal-smoke: OK`, `poll-smoke: OK`,
   `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`, `filemap-smoke: OK`,
   `fsmeta-smoke: OK`, `fsat-smoke: OK`, `xattrflock-smoke: OK`,
-  `mknod-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`, `bash-smoke: OK`,
-  `pty-smoke: OK`, `ptyjob-smoke: OK`, `pthread-smoke: OK`
+  `mknod-smoke: OK`, `net-smoke: OK`, `tcp-smoke: OK`, `job-smoke: OK`,
+  `dyn-smoke: OK`, `bash-smoke: OK`, `pty-smoke: OK`, `ptyjob-smoke: OK`,
+  `pthread-smoke: OK`
 - `virtio-smoke: OK`, `ext4-smoke: OK`, `partition-smoke: OK`,
   `overlay-smoke: OK`
 - `screenshot: OK`
@@ -268,6 +279,8 @@ porque el usuario pidió ese paso. El gate de merge de `ci/README.md` exige, ade
 | Validar `*at` con `dirfd` real (F3.1-b) | `tecnica/03-smokes.md` §15 y `qemu/README.md`. | `qemu/fsat-smoke.py` | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
 | Validar xattrs y `flock` (F3.1-b) | `tecnica/03-smokes.md` §16 y `qemu/README.md`. | `qemu/xattrflock-smoke.py` | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |
 | Validar `mknod`/FIFO (F3.1-c) | `tecnica/03-smokes.md` §17 y `qemu/README.md`. | `qemu/mknod-smoke.py` | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
+| Validar UDP (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
+| Validar TCP cliente (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | Añadir un smoke | `estructura.md` §3 y `qemu/README.md`. | `qemu/matrix-smoke.sh` y `ci/README.md` | `SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh` |
 | Depurar un fallo en QEMU/TCG | `qemu/README.md` (requisitos) y este documento §4. | Log en `target/kernel-tests/` | `SERIAL_LOG=serial.log ACCEL=tcg TIMEOUT=90 python3 repos/kernel-tests/qemu/<smoke>.py esp` |
 | Preparar la closure dinámica | `userland/README.md`, sección Build. | `userland/build.sh` | `bash repos/kernel-tests/userland/build.sh` y `cargo xtask image` |
@@ -295,8 +308,8 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **890 tests** en el workspace (**365** en `kernel` y
-**130** en `kernel-fs`); `kernel-tests` no tiene tests de host propios. El
+A fecha de este corte suma **950 tests** en el workspace (**391** en `kernel` y
+**83** en `kernel-net`); `kernel-tests` no tiene tests de host propios. El
 recuento cambia con cada bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a
 `esp/`. Si `userland/build/initramfs.cpio` no existe, lo genera antes de
@@ -338,7 +351,12 @@ Límites actuales de la cobertura:
   anidamiento; `ppoll` ignora la máscara de señales.
 - El job control de PTY de F2.1 está cubierto (`job` y `ptyjob`); `/dev/tty`
   por PTY, `rseq` y `pselect` completos siguen pendientes.
-- No hay 9p/virtio-fs, red, ext4 RW ni nodos de bloque en VFS.
+- La red de F3.2 es local y estática: red user-mode de QEMU, `10.0.2.15/24` con
+  puerta de enlace `10.0.2.2`, UDP y TCP cliente. No hay `O_NONBLOCK`/
+  `MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión
+  TCP, temporizadores, ventana dinámica ni red externa; los smokes requieren
+  los puertos 45678/45679 libres.
+- No hay 9p/virtio-fs, ext4 RW ni nodos de bloque en VFS.
 - Los fixtures opcionales (busybox, `pthread.elf`) reducen la cobertura cuando
   faltan y la matriz los omite con un aviso, salvo `fsmeta`, que falla si falta
   busybox. La closure dinámica de `cache/rootfs` no es opcional para `dyn`,
@@ -348,10 +366,12 @@ Deuda y próximos pasos, en orden:
 
 1. F2 restante: `/dev/tty` por PTY y detalles de `rseq`/`pselect`; la page
    cache compartida y el job control de PTY de F2.1 ya están cubiertos.
-2. Siguiente F3.2. F3 sigue abierto en 9p/virtio-fs, red, ext4 RW, nodos de
-   bloque en VFS y las herramientas de paquetes; en metadatos queda `O_RDWR`
-   sobre FIFO, nodos de carácter/bloque/socket, rename de directorios sobre
-   overlay, `dirfd` con ruta obsoleta y `fcntl` locks.
+2. Siguiente F3.3. F3.2 (red UDP/TCP cliente) está cerrado; F3 sigue abierto en
+   9p/virtio-fs, ext4 RW, nodos de bloque en VFS y las herramientas de
+   paquetes. En metadatos queda `O_RDWR` sobre FIFO, nodos de
+   carácter/bloque/socket, rename de directorios sobre overlay, `dirfd` con
+   ruta obsoleta y `fcntl` locks; en red, `O_NONBLOCK`, `listen`/`accept`,
+   retransmisión y red externa.
 3. Aparcado de F1: SMP, higher-half y crecimiento del heap por frames.
 4. Añadir LTP subset, `strace` diff, syzkaller y la matriz ampliada (SMP, RAM,
    NVMe, UKI) en nightly, según `ci/README.md`.
