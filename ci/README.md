@@ -34,6 +34,7 @@ CPUs, RAM, discos y UKI llega en fases posteriores.
 | `pthread` | `python3 repos/kernel-tests/qemu/pthread-smoke.py [ESP]` | `pthread` + `pthread: join ok` + `pthread: cond ok` + `pthread: ok` + `pthread: status=0` + prompt; valida `usr/bin/pthread` (C, glibc dinámica, create/join, mutex y condición) y falla claro si faltan el fixture, libc o `ld.so`; requiere el Bloque 7 y se omite si el fixture no se compiló | consola |
 | `virtio` | `python3 repos/kernel-tests/qemu/virtio-smoke.py [ESP]` | `kernel: virtio-blk capacity=2048` + `kernel: virtio-blk sector0=0x000000004e52454b` + `kernel: virtio-rng ok`; disco temporal intacto | consola |
 | `ext4` | `python3 repos/kernel-tests/qemu/ext4-smoke.py [ESP]` | `kernel: ext4 mounted` + `ls /mnt` (`hello.txt`, `subdir`) + `cat /mnt/hello.txt` (`hello from ext4`) + `kernel: userland exit status=0`; se omite sin `mkfs.ext4` | consola |
+| `partition` | `python3 repos/kernel-tests/qemu/partition-smoke.py [ESP]` | `partition-smoke: MBR OK` + `partition-smoke: GPT OK` + `ls /mnt` (`hello.txt`, `subdir`) + `cat /mnt/hello.txt` (`hello from partition`) + prompt; se omite sin `sfdisk`, `sgdisk` o `mkfs.ext4` | consola |
 | `overlay` | `python3 repos/kernel-tests/qemu/overlay-smoke.py [ESP]` | `ls /overlay` (`hello.txt`, `dir`) + `cat /overlay/hello.txt` (`hello from overlay`) + `bb sh` + `echo >`/`cat` del archivo nuevo (`new`) + `rm` + `cat` con ENOENT (whiteout) + `bb: status=0` + `kernel: userland exit status=0`; se omite sin fixture busybox | consola |
 | `screenshot` | `cargo xtask screenshot` | `screenshot: OK` y bandas RGB/W | PPM + log serie |
 
@@ -47,9 +48,9 @@ smoke interactivo con `ACCEL=tcg` y el mismo `TIMEOUT`; `INTERACTIVE=0` lo
 omite. Si `python3` no está instalado, se omite con un aviso para no romper la
 matriz, salvo que `INTERACTIVE=1` se haya definido explícitamente: en ese caso
 falla con un mensaje claro. La matriz completa encadena los smokes virtio,
-ext4, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap,
-dyn, bash, pty y pthread antes del screenshot; pthread se ejecuta después del
-pty y se omite si el fixture C no se compiló.
+ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high,
+filemap, dyn, bash, pty y pthread antes del screenshot; pthread se ejecuta
+después del pty y se omite si el fixture C no se compiló.
 
 A continuación ejecuta `ash-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`,
 siempre que exista el fixture opcional `userland/build/busybox`; `ASH=0` lo
@@ -209,7 +210,22 @@ de 16 MiB con `mkfs.ext4 -q -F -b 4096 -d <dir> <img> 16M`, la adjunta como
 y las variables OVMF. Limitación: valida montaje y lectura, no escritura,
 journal, overlay ni page cache.
 
-Después del ext4 y antes del interactivo, `matrix-smoke.sh` ejecuta
+Después del ext4 y antes del overlay, `matrix-smoke.sh` ejecuta
+`qemu/partition-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT` por arranque;
+`PARTITION=0` lo omite, igual que si falta `python3`, `sfdisk`, `sgdisk` o
+`mkfs.ext4`. El smoke crea dos imágenes de 32 MiB (MBR con
+`sfdisk --label dos`, partición tipo 83 en 2048/32768; GPT con
+`sgdisk -n 1:2048:32767 -t 1:8300`), formatea la partición en el mismo
+fichero con `mkfs.ext4 -F -E offset=1048576 -d <dir> <img> <bloques>` (sin
+loop ni root), valida la tabla y el magic ext4, arranca QEMU/OVMF con la
+imagen como virtio-blk legacy y exige `ls /mnt` (`hello.txt`, `subdir`),
+`cat /mnt/hello.txt` (`hello from partition`) y el prompt siguiente, con
+`partition-smoke: MBR OK` y `partition-smoke: GPT OK`. Requiere que el kernel
+integre `kernel-fs::partition::read_partitions` y monte la primera partición
+en `/mnt`; hasta entonces no es un gate. Limitación: una partición primaria
+MBR (sin extendidas/lógicas) y la primera entrada GPT, en lectura.
+
+Después del partition y antes del interactivo, `matrix-smoke.sh` ejecuta
 `qemu/overlay-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `OVERLAY=0` lo
 omite, igual que si falta `python3` o el fixture `userland/build/busybox`. El
 smoke espera `kernel> `, comprueba el lower con `ls /overlay`
@@ -227,12 +243,12 @@ workdir se valida pero no se usa.
 ## 2. Requisitos
 
 - Linux x86_64 con `bash`, `timeout` y `grep`.
-- `python3` para los smokes virtio, ext4, overlay, interactivo, ash, signal,
-  poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread (solo biblioteca
-  estándar). Si falta, `matrix-smoke.sh` omite el paso con un aviso; con
-  `INTERACTIVE=1` explícito el fallo es intencionado. Los smokes virtio, ext4,
-  overlay, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y
-  pthread también se omiten sin `python3`.
+- `python3` para los smokes virtio, ext4, partition, overlay, interactivo, ash,
+  signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread (solo
+  biblioteca estándar). Si falta, `matrix-smoke.sh` omite el paso con un aviso;
+  con `INTERACTIVE=1` explícito el fallo es intencionado. Los smokes virtio,
+  ext4, partition, overlay, ash, signal, poll, preempt, fpu, high, filemap,
+  dyn, bash, pty y pthread también se omiten sin `python3`.
 - `gcc` o `cc` (opcional) para compilar el fixture C `pthread.c`; sin
   compilador, `userland/build.sh` avisa `pthread: fixture omitido (sin gcc)` y
   la matriz omite el paso pthread.
@@ -241,9 +257,12 @@ workdir se valida pero no se usa.
   `pty-smoke.py` fallan en el preflight del cpio con un mensaje claro y
   `pthread-smoke.py` falla si el fixture C no se compiló (la matriz lo omite
   con aviso cuando falta `build/pthread.elf`).
-- `e2fsprogs` (`mkfs.ext4`) para el smoke ext4; sin él se omite con aviso.
+- `e2fsprogs` (`mkfs.ext4`) para los smokes ext4 y partition; `util-linux`
+  (`sfdisk`) y `gdisk` (`sgdisk`) para el smoke partition. Sin la herramienta
+  correspondiente se omite con aviso.
 - Espacio en `TMPDIR` para el disco raw temporal de 1 MiB del smoke virtio, la
-  imagen de 16 MiB del smoke ext4 y las copias temporales de `OVMF_VARS`.
+  imagen de 16 MiB del smoke ext4, las dos imágenes de 32 MiB del smoke
+  partition y las copias temporales de `OVMF_VARS`.
 - `userland/build/busybox` (fixture opcional, no versionado) para los smokes
   ash, signal y overlay (`bb sh`). Sin él, `ash-smoke.py` y `overlay-smoke.py`
   imprimen `skipped (busybox fixture missing)` y salen con 0, y
@@ -292,6 +311,7 @@ cargo xtask image
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 python3 repos/kernel-tests/qemu/virtio-smoke.py
 python3 repos/kernel-tests/qemu/ext4-smoke.py
+python3 repos/kernel-tests/qemu/partition-smoke.py
 python3 repos/kernel-tests/qemu/overlay-smoke.py
 python3 repos/kernel-tests/qemu/interactive-smoke.py
 python3 repos/kernel-tests/qemu/ash-smoke.py
@@ -325,11 +345,12 @@ bash repos/kernel-tests/qemu/matrix-smoke.sh
 # Solo boot, sin screenshot (job de PR).
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
-# Matriz sin el smoke virtio, ext4, overlay, el interactivo, el ash, el signal,
-# el poll, el preempt, el fpu, el high, el filemap, el dyn, el bash, el pty o
-# el pthread.
+# Matriz sin el smoke virtio, ext4, partition, overlay, el interactivo, el ash,
+# el signal, el poll, el preempt, el fpu, el high, el filemap, el dyn, el bash,
+# el pty o el pthread.
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+PARTITION=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 INTERACTIVE=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 ASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -365,6 +386,9 @@ python3 repos/kernel-tests/qemu/virtio-smoke.py
 # Solo el smoke ext4 read-only sobre virtio-blk (imagen real de 16 MiB).
 python3 repos/kernel-tests/qemu/ext4-smoke.py
 
+# Solo el smoke MBR/GPT de la primera partición (dos imágenes de 32 MiB).
+python3 repos/kernel-tests/qemu/partition-smoke.py
+
 # Solo el smoke de la demo overlay (lower, copy-up y whiteout; necesita busybox).
 python3 repos/kernel-tests/qemu/overlay-smoke.py
 
@@ -390,8 +414,9 @@ KVM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 | `PTHREAD` | `1` | `0` omite el smoke de pthread (create/join, mutex y condición); sin fixture C se omite igualmente |
 | `VIRTIO` | `1` | `0` omite el smoke virtio legacy (blk + rng) |
 | `EXT4` | `1` | `0` omite el smoke ext4 read-only; también se omite sin `mkfs.ext4` |
+| `PARTITION` | `1` | `0` omite el smoke MBR/GPT; también se omite sin `sfdisk`, `sgdisk` o `mkfs.ext4` |
 | `KVM` | `1` | `0` no prueba KVM aunque exista `/dev/kvm` |
-| `TIMEOUT` | `60` | segundos por arranque y para los smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread |
+| `TIMEOUT` | `60` | segundos por arranque y para los smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread |
 | `QEMU` | `qemu-system-x86_64` | binario de QEMU |
 | `OVMF_CODE` | ruta Arch | firmware UEFI |
 | `OVMF_VARS` | ruta Arch | variables UEFI |
@@ -408,8 +433,9 @@ El screenshot escribe `/tmp/kernel-screenshot.ppm` y
 (comportamiento de `cargo xtask screenshot`), aunque pases otra `IMAGE`; usa
 `SCREENSHOT=0` si no aplica.
 
-Los smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt,
-fpu, high, filemap, dyn, bash, pty y pthread no escriben un log propio: anuncian su progreso por stdout
+Los smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
+preempt, fpu, high, filemap, dyn, bash, pty y pthread no escriben un log
+propio: anuncian su progreso por stdout
 y, si fallan, imprimen las últimas 40 líneas de la consola serie (y el
 `stderr` de QEMU) por stderr. `SERIAL_LOG=<ruta>` guarda la consola cruda en
 todos ellos.
@@ -663,7 +689,7 @@ cópialo a `.github/workflows/ci.yml` en el repo del workspace.
 | `clippy` | `cargo clippy ... -D warnings` | caché de Rust |
 | `test` | `cargo test --workspace` | tests de host |
 | `uefi-offline` | `cargo xtask uefi --release --offline` | sube el PE UEFI |
-| `boot-smoke-tcg` | `cargo xtask image --release` + `matrix-smoke.sh` con `SCREENSHOT=0` | en runner con `/dev/kvm` también corre KVM; incluye los smokes virtio, ext4, overlay, interactivo, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y, si existe el fixture busybox, el ash |
+| `boot-smoke-tcg` | `cargo xtask image --release` + `matrix-smoke.sh` con `SCREENSHOT=0` | en runner con `/dev/kvm` también corre KVM; incluye los smokes virtio, ext4, partition, overlay, interactivo, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y, si existe el fixture busybox, el ash |
 | `screenshot` | `cargo xtask screenshot` | sube PPM y log |
 
 Los runners hosted de GitHub no exponen `/dev/kvm`; para cobertura KVM hace
@@ -691,8 +717,8 @@ la documentación del proyecto, §4, §6 y §11.
 - Todo fallo deja log y, si aplica, screenshot.
 - Un test que no se reproduce no cuenta.
 - Gate de merge: `fmt` + `clippy` + `host` + `uefi-offline` + `boot-tcg`
-  (incluye los smokes virtio, ext4, overlay, interactivo, signal, preempt,
-  fpu, filemap, dyn, bash, pty y pthread, y cuando existe el fixture busybox,
-  el ash y el overlay)
+  (incluye los smokes virtio, ext4, partition, overlay, interactivo, signal,
+  preempt, fpu, filemap, dyn, bash, pty y pthread, y cuando existe el fixture
+  busybox, el ash y el overlay)
   + `screenshot`.
 - La matriz completa y el estrés corren en nightly.

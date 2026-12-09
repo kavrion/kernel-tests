@@ -50,8 +50,11 @@ ejecutan con scripts y `python3`.
   `pthread: fail <step>` contra un kernel sin `CLONE_THREAD`/futex.
 - Smoke legacy de virtio-blk (`disable-modern=on`) y virtio-rng.
 - F3: smoke ext4 read-only sobre virtio-blk con una imagen real de 16 MiB
-  creada con `mkfs.ext4 -d` (`/mnt`, `hello.txt`, `subdir`) y smoke overlay
-  `/overlay` con copy-up y whiteout (necesita busybox para `bb sh`).
+  creada con `mkfs.ext4 -d` (`/mnt`, `hello.txt`, `subdir`), smoke MBR/GPT de
+  la primera partición con dos imágenes de 32 MiB y `mkfs.ext4 -E offset`
+  (preparado para el bloque extra de F3 y activo en la matriz con
+  `PARTITION=1`), y smoke overlay `/overlay` con copy-up y whiteout (necesita
+  busybox para `bb sh`).
 - Fixtures `userland/` sin libc y initramfs `newc`; busybox es un fixture
   opcional no versionado.
 
@@ -87,8 +90,8 @@ en `tecnica.md` y en el README del repo.
    ```
 
    La matriz arranca TCG, añade KVM si `/dev/kvm` está disponible y ejecuta los
-   smokes virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
-   high, filemap, dyn, bash, pty y pthread.
+   smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
+   preempt, fpu, high, filemap, dyn, bash, pty y pthread.
 
 3. Si un paso falla, revisa el log serie de la matriz en
    `target/kernel-tests/` y el README de `qemu/`. Cada smoke imprime las últimas

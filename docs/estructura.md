@@ -38,6 +38,7 @@ kernel-tests/
 │   ├── pthread-smoke.py   # Bloque 7: pthread create/join, mutex y condición
 │   ├── virtio-smoke.py    # virtio-blk legacy de lectura + virtio-rng
 │   ├── ext4-smoke.py      # ext4 read-only sobre virtio-blk (imagen real)
+│   ├── partition-smoke.py # MBR/GPT y primera partición ext4 en /mnt
 │   ├── overlay-smoke.py   # demo /overlay: lower, copy-up y whiteout
 │   └── __pycache__/       # Generado por Python; ignorado
 └── userland/
@@ -88,7 +89,7 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
 | `signal-smoke.py` | Verifica `sig` (`rt_sigaction`, `rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (byte 0x03) sobre ash; necesita busybox en la imagen. |
@@ -103,6 +104,7 @@ kernel-tests/
 | `pthread-smoke.py` | Ejecuta `pthread` y exige `pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el prompt siguiente; valida `/usr/bin/pthread` (C, glibc dinámica, mutex y condición). Inspecciona el `initramfs.cpio` y falla claro si faltan el fixture, libc o `ld.so`; reporta `pthread: fail <step>` como falta de `CLONE_THREAD`/futex. No necesita busybox. Se ejecuta por defecto (`PTHREAD=1`), se omite si el fixture no se compiló y requiere el Bloque 7 integrado. |
 | `virtio-smoke.py` | Arranca con un disco raw temporal de 1 MiB (`KERNEL0!`) y virtio-rng; exige capacidad 2048, sector 0 y `virtio-rng ok`; comprueba que el disco no cambió. El disco no es ext4, así que exige además el flujo normal con `kernel: ext4 none` implícito. |
 | `ext4-smoke.py` | Crea una imagen ext4 de 16 MiB con `mkfs.ext4 -d` (`hello.txt`, `subdir/`), la adjunta como virtio-blk legacy y exige `kernel: ext4 mounted`, `ls /mnt`, `cat /mnt/hello.txt` y `kernel: userland exit status=0`; se omite si falta `mkfs.ext4`. |
+| `partition-smoke.py` | Crea dos imágenes de 32 MiB (MBR con `sfdisk` tipo 83 en 2048/32768 y GPT con `sgdisk -n 1:2048:32767 -t 1:8300`), formatea la partición con `mkfs.ext4 -E offset` sin loop/root, valida tabla y magic ext4, y exige `ls /mnt`, `cat /mnt/hello.txt` (`hello from partition`) y el prompt siguiente en cada arranque; se omite si faltan `sfdisk`, `sgdisk` o `mkfs.ext4`. |
 | `overlay-smoke.py` | Ejecuta `ls /overlay` y `cat /overlay/hello.txt`, entra en ash (`bb sh`), crea `new.txt` (copy-up), borra `hello.txt` (whiteout `.wh.hello.txt`) y comprueba ENOENT; necesita el fixture busybox y se omite si falta. |
 | `__pycache__/` | Caché de Python generada al ejecutar los smokes; no se edita ni se versiona. |
 
@@ -169,7 +171,8 @@ existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
    (`<NOMBRE>=1` por defecto, `0` lo omite), el mismo `TIMEOUT` y `ACCEL=tcg`;
    actualiza `qemu/README.md`, `README.md`, `docs/tecnica.md` y la tabla de
    `ci/README.md`. `ext4-smoke.py` es el ejemplo F3 que comprueba `mkfs.ext4`
-   y sale con 0 si falta; `overlay-smoke.py` es el ejemplo F3 que necesita el
+   y sale con 0 si falta; `partition-smoke.py` hace lo mismo con `sfdisk`,
+   `sgdisk` y `mkfs.ext4`; `overlay-smoke.py` es el ejemplo F3 que necesita el
    fixture busybox y se omite si falta.
 5. Si el smoke debe correr en CI, actualiza `ci/github-actions.yml` y el
    criterio de merge de `ci/README.md`.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Matrix smoke for F0/L0: boot the staged ESP with TCG and, when /dev/kvm is
 # available, with KVM. Then run the legacy virtio-blk smoke, the read-only ext4
-# smoke, the overlay demo smoke and, optionally, the
-# interactive/ash/signal/poll/preempt/fpu/high/filemap/dyn/bash/pty/pthread
+# smoke, the MBR/GPT partition smoke, the overlay demo smoke and, optionally,
+# the interactive/ash/signal/poll/preempt/fpu/high/filemap/dyn/bash/pty/pthread
 # smokes.
 # Optionally verify the framebuffer pixels with `cargo xtask screenshot`.
 #
@@ -51,11 +51,13 @@
 #                is missing it is skipped)
 #   EXT4        (default 1; 0 skips the read-only ext4 smoke; it is also
 #                skipped when python3 or mkfs.ext4 is missing)
+#   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
+#                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
 #   KVM         (default 1; 0 skips KVM even if /dev/kvm exists)
 #   TIMEOUT     (default 60; forwarded to boot-smoke.sh, virtio-smoke.py,
-#                ext4-smoke.py, overlay-smoke.py, interactive-smoke.py,
-#                ash-smoke.py, signal-smoke.py, poll-smoke.py,
-#                preempt-smoke.py, fpu-smoke.py, high-smoke.py,
+#                ext4-smoke.py, partition-smoke.py, overlay-smoke.py,
+#                interactive-smoke.py, ash-smoke.py, signal-smoke.py,
+#                poll-smoke.py, preempt-smoke.py, fpu-smoke.py, high-smoke.py,
 #                filemap-smoke.py, dyn-smoke.py, bash-smoke.py and
 #                pty-smoke.py)
 #   QEMU        (default qemu-system-x86_64)
@@ -97,6 +99,7 @@ if [[ -r "/proc/$$/environ" ]]; then
 fi
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
+PARTITION="${PARTITION:-1}"
 TIMEOUT="${TIMEOUT:-60}"
 
 if [[ ! -f "$boot_smoke" ]]; then
@@ -203,6 +206,33 @@ else
       exit 1
     fi
     echo "matrix-smoke: ext4 smoke OK"
+  fi
+fi
+
+if [[ "$PARTITION" == "0" ]]; then
+  echo "matrix-smoke: partition smoke skipped (PARTITION=0)"
+else
+  partition_smoke="$script_dir/partition-smoke.py"
+  if [[ ! -f "$partition_smoke" ]]; then
+    echo "matrix-smoke: missing partition-smoke.py at $partition_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: partition smoke skipped (python3 not found)"
+  elif ! command -v sfdisk >/dev/null 2>&1; then
+    echo "matrix-smoke: partition smoke skipped (sfdisk not found)"
+  elif ! command -v sgdisk >/dev/null 2>&1; then
+    echo "matrix-smoke: partition smoke skipped (sgdisk not found)"
+  elif ! command -v mkfs.ext4 >/dev/null 2>&1; then
+    echo "matrix-smoke: partition smoke skipped (mkfs.ext4 not found)"
+  else
+    echo "matrix-smoke: partition smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$partition_smoke" "$image"; then
+      echo "matrix-smoke: partition smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: partition smoke OK"
   fi
 fi
 

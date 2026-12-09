@@ -1,6 +1,6 @@
 # kernel-tests — documentación técnica
 
-**Versión:** 0.19 · **Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por timer, estado FPU/SSE2 por tarea, región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed sobre tmpfs y `CpioFs` del initramfs (`filemap`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils), tests e2e preparados para el Bloque 3 (`dyn`, `hello-dyn` con `PT_INTERP`/`ET_DYN` y `ld.so`), el Bloque 4 (`bash`, coreutils dinámicos), el Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`) y el Bloque 7 (`pthread`, create/join, mutex y condición con glibc dinámica), smoke virtio legacy blk+rng, smoke ext4 read-only sobre virtio-blk y demo overlay `/overlay` con copy-up/whiteout (host + QEMU/OVMF + shell interactiva)
+**Versión:** 0.20 · **Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por timer, estado FPU/SSE2 por tarea, región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed sobre tmpfs y `CpioFs` del initramfs (`filemap`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils), tests e2e preparados para el Bloque 3 (`dyn`, `hello-dyn` con `PT_INTERP`/`ET_DYN` y `ld.so`), el Bloque 4 (`bash`, coreutils dinámicos), el Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`) y el Bloque 7 (`pthread`, create/join, mutex y condición con glibc dinámica), smoke virtio legacy blk+rng, smoke ext4 read-only sobre virtio-blk, smoke MBR/GPT de la primera partición preparado para el bloque extra de F3 y demo overlay `/overlay` con copy-up/whiteout (host + QEMU/OVMF + shell interactiva)
 
 Documentación relacionada: [`README.md`](../README.md) (uso y estado),
 [`estructura.md`](estructura.md) (árbol y límites), [`qemu/README.md`](../qemu/README.md)
@@ -42,7 +42,9 @@ Se espera `kernel: boot ok` en serie antes del timeout.
 accesible, también con KVM; después ejecuta el smoke virtio (blk + rng)
 `qemu/virtio-smoke.py` con `ACCEL=tcg` (`VIRTIO=0` lo omite), el smoke ext4
 `qemu/ext4-smoke.py` con `ACCEL=tcg` (`EXT4=0` lo omite; también se omite si
-falta `mkfs.ext4`), el smoke overlay `qemu/overlay-smoke.py` con `ACCEL=tcg`
+falta `mkfs.ext4`), el smoke MBR/GPT `qemu/partition-smoke.py` con `ACCEL=tcg`
+(`PARTITION=0` lo omite; también se omite si falta `sfdisk`, `sgdisk` o
+`mkfs.ext4`), el smoke overlay `qemu/overlay-smoke.py` con `ACCEL=tcg`
 (`OVERLAY=0` lo omite; también se omite si falta `python3` o el fixture
 busybox), el smoke interactivo `qemu/interactive-smoke.py` con
 `ACCEL=tcg` (`INTERACTIVE=0` lo omite), el smoke ash `qemu/ash-smoke.py` con `ACCEL=tcg` (`ASH=0` lo omite),
@@ -389,6 +391,29 @@ variables OVMF. Si falta `mkfs.ext4`, imprime
 valida montaje y lectura, no escritura, journal ni page cache; el overlay se
 prueba aparte en `overlay-smoke.py`.
 
+El smoke de particiones (`qemu/partition-smoke.py`) prepara el bloque extra de
+F3 (tabla MBR/GPT y montaje de la primera partición). Crea dos imágenes
+temporales de 32 MiB: una MBR con `sfdisk --quiet --label dos` y el script
+`start=2048,size=32768,type=83`, y otra GPT con
+`sgdisk -o -n 1:2048:32767 -t 1:8300`. Ambas se formatean en el mismo fichero
+con `mkfs.ext4 -q -F -b 4096 -E offset=1048576 -d <root> <img> <bloques>`
+(sin loop ni root; 4096 bloques en MBR y 3840 en GPT) a partir de un árbol con
+`hello.txt` (`hello from partition\n`) y `subdir/`. Antes de arrancar valida la
+tabla (firma `0x55AA` o `EFI PART`, tipo Linux y geometría) y el magic ext4 en
+el offset de la partición. Arranca QEMU/OVMF con
+`-drive if=none,id=disk,file=<img>,format=raw` y
+`-device virtio-blk-pci,disable-modern=on,drive=disk`, espera `kernel> `,
+envía `ls /mnt` (exige `hello.txt` y `subdir`), `cat /mnt/hello.txt` (exige
+`hello from partition`) y el prompt siguiente, y anuncia
+`partition-smoke: MBR OK` y `partition-smoke: GPT OK`. Usa un `TIMEOUT` por
+arranque; si se define `SERIAL_LOG`, escribe los dos flujos en orden. Limpia
+siempre imágenes, árbol y variables OVMF. Si falta `sfdisk`, `sgdisk` o
+`mkfs.ext4`, imprime `partition-smoke: skipped (...)` y sale con 0. Requiere
+que el kernel integre `kernel-fs::partition::read_partitions` y monte la
+primera partición en `/mnt`; hasta entonces no es un gate. Limitación: solo
+cubre una partición primaria en MBR (sin extendidas/lógicas) y la primera
+entrada GPT, en lectura.
+
 El smoke overlay (`qemu/overlay-smoke.py`) valida la demo `/overlay` del
 kernel: un lower tmpfs read-only con `hello.txt` (`hello from overlay\n`) y
 `dir/a`, un upper tmpfs writable y un work tmpfs validado pero sin usar.
@@ -466,7 +491,7 @@ workflow (fmt/clippy/test, build UEFI offline, boot TCG y screenshot) está en
 | fmt/clippy | PR | estilo y lints |
 | host | PR | `cargo test --workspace` |
 | uefi-offline | PR | `cargo xtask uefi --release --offline`; PE en `target/x86_64-unknown-uefi/release/` |
-| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread; este último se omite si no hay fixture C) |
+| boot-tcg | PR | `SCREENSHOT=0 qemu/matrix-smoke.sh` (incluye virtio, ext4, partition, overlay si hay busybox, interactivo, ash si hay fixture, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread; este último se omite si no hay fixture C) |
 | boot-kvm | PR/local | `qemu/matrix-smoke.sh` si el runner tiene `/dev/kvm` |
 | screenshot | PR/nightly | `cargo xtask screenshot` |
 | LTP/syzkaller | nightly (futuro) | F2/F3+ |
@@ -501,39 +526,44 @@ ABI del nivel actual.
    `qemu/poll-smoke.py` (hecho).
 9. Smoke e2e de ext4 read-only sobre virtio-blk en `qemu/ext4-smoke.py`
    (hecho, F3).
-10. Smoke e2e de la demo overlay `/overlay` (lower, copy-up y whiteout) en
+10. Smoke e2e de particiones MBR/GPT en `qemu/partition-smoke.py`, con dos
+    imágenes de 32 MiB, ext4 en la partición con `mkfs.ext4 -E offset` y
+    montaje de la primera partición en `/mnt`; preparado para el bloque extra
+    de F3 y activo en la matriz con `PARTITION=1` cuando el kernel integre
+    `kernel-fs::partition::read_partitions` (todavía no es un gate).
+11. Smoke e2e de la demo overlay `/overlay` (lower, copy-up y whiteout) en
     `qemu/overlay-smoke.py` (hecho, F3).
-11. Fixture y smoke de la región alta de usuario (64 GiB VA, `mmap` anónimo,
+12. Fixture y smoke de la región alta de usuario (64 GiB VA, `mmap` anónimo,
     `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en `userland/highmem.rs` y
     `qemu/high-smoke.py` (integrado con `HIGH=1` y verde con el soporte de
     `kernel-core::user_space` y las VMAs de `kernel`).
-12. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
+13. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
     `userland/filemap.rs` y `qemu/filemap-smoke.py` (integrado con
     `FILEMAP=1`; acepta `filemap: cpio skip` hasta que el kernel monte el
     initramfs en `/usr`), con la closure dinámica mínima de `cache/rootfs`
     empaquetada por `userland/build.sh`.
-13. Test e2e del Bloque 3 preparado antes del loader: builtin `dyn` en
+14. Test e2e del Bloque 3 preparado antes del loader: builtin `dyn` en
     `userland/shell.rs`, `qemu/dyn-smoke.py` (integrado con `DYN=1`) y preflight
     del `initramfs.cpio` para exigir `hello-dyn` y `ld-linux`; el paso se
     activará como gate cuando el kernel cargue `PT_INTERP`/`ET_DYN` y el auxv.
-14. Test e2e del Bloque 4 preparado antes de la integración: builtin `bash` en
+15. Test e2e del Bloque 4 preparado antes de la integración: builtin `bash` en
     `userland/shell.rs`, `qemu/bash-smoke.py` (integrado con `BASH=1`), closure
     de bash/coreutils en `userland/build.sh` y preflight del `initramfs.cpio`
     para exigir `bash`, `libreadline.so.8` y los coreutils del comando; el paso
     se activará como gate cuando el kernel ejecute binarios dinámicos.
-15. Test e2e del Bloque 6 preparado antes de la integración: fixture
+16. Test e2e del Bloque 6 preparado antes de la integración: fixture
     `userland/pty.rs`, builtin `pty` en `userland/shell.rs`,
     `qemu/pty-smoke.py` (integrado con `PTY=1`) y preflight del
     `initramfs.cpio` para exigir `bin/pty`, `bash` y su closure; el paso se
     activará como gate cuando el kernel exponga `/dev/ptmx`, `/dev/pts/N` y
     los ioctls `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`.
-16. Test e2e del Bloque 7 preparado antes de la integración: fixture C
+17. Test e2e del Bloque 7 preparado antes de la integración: fixture C
     `userland/pthread.c` (create/join, mutex y condición), builtin `pthread` en
     `userland/shell.rs`, `qemu/pthread-smoke.py` (integrado con `PTHREAD=1`) y
     preflight del `initramfs.cpio` para exigir `usr/bin/pthread`, libc y el
     intérprete; el paso se activará como gate cuando el kernel implemente
     `CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group`.
-17. Script L2 (pacman) con mirror local.
-18. LTP subset y syzkaller en nightly.
-19. Harness de input/screenshot.
-20. Job de hardware.
+18. Script L2 (pacman) con mirror local.
+19. LTP subset y syzkaller en nightly.
+20. Harness de input/screenshot.
+21. Job de hardware.

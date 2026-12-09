@@ -13,10 +13,10 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   - Debian/Ubuntu: exporta `OVMF_CODE` y `OVMF_VARS` si están en otra ruta.
 - Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`;
   `cargo xtask image` la genera en `esp/` en la raíz del workspace.
-- `python3` para los smokes interactivos, virtio, ext4, overlay, ash, signal,
-  poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread. `matrix-smoke.sh`
-  los omite con un aviso si falta, salvo que se haya pedido explícitamente el
-  paso interactivo.
+- `python3` para los smokes interactivos, virtio, ext4, partition, overlay,
+  ash, signal, poll, preempt, fpu, high, filemap, dyn, bash, pty y pthread.
+  `matrix-smoke.sh` los omite con un aviso si falta, salvo que se haya pedido
+  explícitamente el paso interactivo.
 - `gcc` o `cc` (opcional) para compilar el fixture C `userland/pthread.c` con
   `-O2 -pthread`; sin compilador, `build.sh` lo omite con el aviso
   `pthread: fixture omitido (sin gcc)` y la matriz omite el paso pthread.
@@ -32,8 +32,9 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `bin/pty` (lo empaqueta `build.sh` siempre) y la closure de bash para
   `bash -i`. `pthread-smoke.py` exige `usr/bin/pthread` (solo se empaqueta si
   `build.sh` encontró `gcc`/`cc` y `cache/rootfs`), el intérprete y libc.
-- `e2fsprogs` (`mkfs.ext4`) para el smoke ext4; si falta, el paso se omite con
-  un aviso y código 0.
+- `e2fsprogs` (`mkfs.ext4`) para los smokes ext4 y partition; `util-linux`
+  (`sfdisk`) y `gdisk` (`sgdisk`) para el smoke partition. Si falta la
+  herramienta correspondiente, el paso se omite con un aviso y código 0.
 - `userland/build/busybox` (fixture opcional, no versionado) para el smoke
   overlay (`bb sh`, escrituras y whiteout); si falta, se omite con un aviso y
   código 0.
@@ -58,12 +59,18 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 | `pthread-smoke.py` | Bloque 7: `pthread` ejecuta `/usr/bin/pthread` (`gcc -O2 -pthread`, dinámico glibc), con dos hilos de contador y mutex, `join` y condición; exige `pthread: join ok`, `pthread: cond ok`, `pthread: ok` y `pthread: status=0`, y falla claro si faltan el fixture, libc, `ld.so` o el soporte `CLONE_THREAD`/futex. | No |
 | `virtio-smoke.py` | virtio-blk legacy de lectura (disco temporal de 1 MiB) y virtio-rng. | No |
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
+| `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`. | No |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
 
 `matrix-smoke.sh` ejecuta, en este orden: boot TCG, boot KVM si `/dev/kvm` está
-disponible, virtio, ext4, overlay, interactivo, ash, signal, poll, preempt, fpu,
-high, filemap, dyn, bash, pty, pthread y screenshot.
+disponible, virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
+preempt, fpu, high, filemap, dyn, bash, pty, pthread y screenshot.
+El paso partition se ejecuta por defecto (`PARTITION=1`) tras ext4, usa
+`ACCEL=tcg` y el mismo `TIMEOUT` por arranque, y requiere `sfdisk`, `sgdisk`,
+`mkfs.ext4` y un kernel que lea la tabla y monte la primera partición en
+`/mnt`; se omite con `PARTITION=0` o si falta alguna herramienta, y falla si el
+kernel aún no integra `kernel-fs::partition::read_partitions`.
 Los logs de boot quedan en `target/kernel-tests/`. El paso dyn se ejecuta por
 defecto (`DYN=1`) y requiere el loader de `PT_INTERP` del Bloque 3: contra el
 kernel actual falla con `ENOEXEC` o marcadores ausentes, y se omite con
@@ -110,6 +117,7 @@ python3 repos/kernel-tests/qemu/pty-smoke.py
 python3 repos/kernel-tests/qemu/pthread-smoke.py
 python3 repos/kernel-tests/qemu/virtio-smoke.py
 python3 repos/kernel-tests/qemu/ext4-smoke.py
+python3 repos/kernel-tests/qemu/partition-smoke.py
 python3 repos/kernel-tests/qemu/overlay-smoke.py
 cargo xtask screenshot
 ```
@@ -133,6 +141,7 @@ python3 pty-smoke.py ../esp
 python3 pthread-smoke.py ../esp
 python3 virtio-smoke.py ../esp
 python3 ext4-smoke.py ../esp
+python3 partition-smoke.py ../esp
 python3 overlay-smoke.py ../esp
 ```
 
@@ -143,15 +152,19 @@ defecto), `ACCEL` (`tcg` por defecto) y `SERIAL_LOG` (opcional; guarda la
 consola cruda).
 
 `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con un valor por
-defecto propio. `matrix-smoke.sh` añade `KVM`, `VIRTIO`, `EXT4`, `OVERLAY`,
-`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
-`DYN`, `BASH`, `PTY`, `PTHREAD` y `SCREENSHOT`; cada uno se omite con `0`. `BASH` es una
+defecto propio. `matrix-smoke.sh` añade `KVM`, `VIRTIO`, `EXT4`, `PARTITION`,
+`OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
+`FILEMAP`, `DYN`, `BASH`, `PTY`, `PTHREAD` y `SCREENSHOT`; cada uno se omite
+con `0`. `BASH` es una
 variable especial de bash, así que el script recupera el valor exportado desde
 `/proc/$$/environ`; para omitir el paso hay que pasarla en el entorno
 (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`).
 `pthread-smoke.py` se omite en la matriz si no existe
 `userland/build/pthread.elf` (sin `gcc`/`cc` o sin `cache/rootfs`).
 `ext4-smoke.py` se omite solo si falta `mkfs.ext4` (o `python3` en la matriz).
+`partition-smoke.py` se omite si falta `sfdisk`, `sgdisk` o `mkfs.ext4` (o
+`python3` en la matriz); usa un `TIMEOUT` por arranque (MBR y GPT) y, si se
+define `SERIAL_LOG`, escribe ambos flujos en orden.
 `overlay-smoke.py` se omite si falta `userland/build/busybox` (o `python3` en la
 matriz) porque necesita `bb sh`.
 `interactive-smoke.py` añade `BUSYBOX` (`0` por defecto; `1` ejecuta la
