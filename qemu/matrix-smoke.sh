@@ -47,6 +47,9 @@
 #                python3 is missing it is skipped)
 #   XPM         (default 1; 0 skips the local xpm install smoke; when python3
 #                or the cache/xpm bundle is missing it is skipped)
+#   XPMNET      (default 1; 0 skips the HTTP xpm database sync/search smoke;
+#                when python3, busybox or the cache/xpm bundle is missing it is
+#                skipped)
 #   PERSIST     (default 1; 0 skips the persistent 9p overlay reboot smoke; it
 #                is also skipped when python3 or the busybox fixture is missing)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
@@ -82,8 +85,9 @@
 #                poll-smoke.py, preempt-smoke.py, fpu-smoke.py, high-smoke.py,
 #                filemap-smoke.py, fsmeta-smoke.py, fsat-smoke.py,
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
-#                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py and
-#                pthread-smoke.py; persist-smoke.py applies it per boot)
+#                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py,
+#                pthread-smoke.py, xpm-smoke.py and xpm-net-smoke.py;
+#                persist-smoke.py applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -117,6 +121,7 @@ NET="${NET:-1}"
 TCP="${TCP:-1}"
 NINEP="${NINEP:-1}"
 XPM="${XPM:-1}"
+XPMNET="${XPMNET:-1}"
 PERSIST="${PERSIST:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
@@ -644,6 +649,29 @@ else
       exit 1
     fi
     echo "matrix-smoke: xpm smoke OK"
+  fi
+fi
+
+if [[ "$XPMNET" == "0" ]]; then
+  echo "matrix-smoke: xpm-net smoke skipped (XPMNET=0)"
+else
+  xpmnet_smoke="$script_dir/xpm-net-smoke.py"
+  if [[ ! -f "$xpmnet_smoke" ]]; then
+    echo "matrix-smoke: missing xpm-net-smoke.py at $xpmnet_smoke" >&2
+    exit 1
+  elif [[ ! -d "$script_dir/../../../cache/xpm/xpm-local" ]]; then
+    echo "matrix-smoke: xpm-net smoke skipped (cache/xpm/xpm-local missing)"
+  elif [[ ! -f "$script_dir/../userland/build/busybox" ]]; then
+    echo "matrix-smoke: xpm-net smoke skipped (busybox fixture missing)"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: xpm-net smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: xpm-net smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT"       python3 "$xpmnet_smoke" "$image"; then
+      echo "matrix-smoke: xpm-net smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: xpm-net smoke OK"
   fi
 fi
 

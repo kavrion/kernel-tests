@@ -19,7 +19,7 @@ proceso. `polltest.rs` es `/bin/polltest`: crea un pipe, se bloquea en
 `poll(read_fd, POLLIN, -1)` hasta que un hijo escribe `poll ok\n`, verifica el
 payload y repite el intercambio con `epoll_create1`/`epoll_ctl(ADD)`/
 `epoll_wait(-1)` y `epoll ok\n`. `highmem.rs` es `/bin/highmem`: valida la
-región alta de usuario de 64 GiB (`0x0000_0010_0000_0000`) con `mmap`
+región alta de usuario (base `0x0000_0010_0000_0000`, 256 MiB) con `mmap`
 anónimo, `mprotect`/`munmap`, `EINVAL` para W^X, `EFAULT` en `write` y
 `SIGSEGV` en hijos que tocan páginas read-only o desmunmapadas, y escribe
 `highmem: ok\n`. `filemap.rs` es `/bin/filemap`: mapea `/hello.txt` (tmpfs) en
@@ -100,7 +100,10 @@ además un `tmpfs` en `/` con `/hello.txt` (contenido `hello from tmpfs\n`),
 recorrerlos con `ls` y leerlos con `cat`. Si existe `cache/xpm/xpm-local`,
 `build.sh` copia el binario `xpm`, sus bibliotecas y el paquete `.xp` a
 `usr/opt/xpm`, junto con el script versionado `xpm-local.sh`; sin esa cache el
-cpio sigue siendo válido y la matriz omite el smoke `xpm`.
+cpio sigue siendo válido y la matriz omite los smokes `xpm` y `xpm-net`.
+`xpm-net.sh` también se versiona, pero no forma parte del cpio generado:
+`qemu/xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs para
+probar la sincronización y búsqueda HTTP de la base de datos de `xpm`.
 
 > **Esto es un fixture de pruebas, no un producto.** Los fixtures Rust no usan
 > `std`, libc, asignador, TLS, constructores ni enlazador dinámico; `pthread.c`
@@ -118,7 +121,7 @@ cpio sigue siendo válido y la matriz omite el smoke `xpm`.
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
 | `sig.rs` | Programa `/bin/sig`: `rt_sigaction` de `SIGUSR1` con handler + restorer naked (`rt_sigreturn`), comprobación de la entrega y `SIGTERM` ignorado con `SIG_IGN`. |
 | `polltest.rs` | Programa `/bin/polltest`: `poll` y `epoll_wait` bloqueantes sobre pipes, hijo con spin de ~100M iteraciones, verificación de `pollfd.revents` y `epoll_event.data`, y marcadores `poll ok`/`epoll ok`. |
-| `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta de 64 GiB, patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
+| `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta (base de 64 GiB, 256 MiB), patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
 | `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF, pins compartidos con `/proc/meminfo` y marcadores `filemap: cpio ok`/`share ok`/`cpio skip`/`ok`/`fail`. |
 | `fsat.rs` | Programa `/bin/fsat`: `openat` con `O_DIRECTORY` sobre `/tmp`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos al `dirfd`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; marcadores `fsat: ok`/`fail`. |
 | `xattrflock.rs` | Programa `/bin/xattrflock`: `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; marcadores `xattrflock: ok`/`fail`. |
@@ -130,8 +133,9 @@ cpio sigue siendo válido y la matriz omite el smoke `xpm`.
 | `ptyjob.rs` | Programa `/bin/ptyjob`: PTY + `bash -i` con `PS1=job$ `, `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; marcadores `ptyjob: ok`/`fail`. |
 | `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
 | `xpm-local.sh` | Script guest versionado (F3.4): escribe la configuración de `xpm`, ejecuta `xpm --version`, instala el `.xp` en `/tmp/xpmsmoke/root`, comprueba el symlink `xaudit-link -> xaudit-hello` y el payload e imprime `XPM-SMOKE-DONE`. `build.sh` lo copia a `usr/opt/xpm` cuando existe `cache/xpm/xpm-local`. |
+| `xpm-net.sh` | Script guest versionado (F3.2-a): configura `/tmp/xpmnet` con el repositorio `xaudit` en `http://10.0.2.2:45680`, `sig_level`/`database_sig_level = "never"` y `scriptlet_mode = "skip"`, ejecuta `xpm -Sy` y `xpm -Ss xaudit-hello`, e imprime `XPM-NET-SYNC=<code>`, `XPM-NET-SEARCH=<code>` y `XPM-NET-SMOKE-DONE`; no instala paquetes. `qemu/xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs; `build.sh` no lo empaqueta. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock`, `mknod`, `net` y `tcp`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, copia el bundle `cache/xpm/xpm-local` y `xpm-local.sh` a `usr/opt/xpm` si existe, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`, el intérprete de `pthread.elf` y el bundle xpm cuando se copió). |
+| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock`, `mknod`, `net` y `tcp`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, copia el bundle `cache/xpm/xpm-local` y `xpm-local.sh` a `usr/opt/xpm` si existe (no copia `xpm-net.sh`, que inyecta su smoke), crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`, el intérprete de `pthread.elf` y el bundle xpm cuando se copió). |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -162,9 +166,11 @@ cpio sigue siendo válido y la matriz omite el smoke `xpm`.
 - `gcc` o `cc` y `cache/rootfs` (workspace) para el fixture `pthread.c`; sin
   ellos el build sigue en verde, avisa `pthread: fixture omitido (sin gcc)` (o
   `sin cache/rootfs`) y no empaqueta `usr/bin/pthread`.
-- `cache/xpm/xpm-local` (workspace, opcional) para el smoke `xpm`: aporta
-  `bin/xpm`, `lib/` y `share/*.xp`; `xpm-local.sh` se versiona en este
-  directorio. Si falta, el build sigue en verde y la matriz omite `xpm`.
+- `cache/xpm/xpm-local` (workspace, opcional) para los smokes `xpm` y
+  `xpm-net`: aporta `bin/xpm`, `lib/` y `share/*.xp`; `xpm-local.sh` y
+  `xpm-net.sh` se versionan en este directorio. Si falta, el build sigue en
+  verde y la matriz omite `xpm` y `xpm-net`. `xpm-net` también necesita el
+  fixture busybox (`bb sh`) y el puerto 45680 libre.
 - Opcionales para verificación: `file`, `readelf`, `objdump`.
 
 Los fixtures Rust no usan crates externos; `pthread.c` es la única excepción
@@ -239,7 +245,8 @@ El script:
    `bin/xpm`, las bibliotecas de `lib/` y `share/*.xp` a
    `build/initramfs-root/usr/opt/xpm/`, copia el versionado `xpm-local.sh` y
    exige esas entradas al verificar el cpio; si la cache no existe, avisa y
-   sigue sin el bundle.
+   sigue sin el bundle. `xpm-net.sh` no se copia aquí: lo inyecta
+   `qemu/xpm-net-smoke.py` en una copia temporal del initramfs.
 5. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
     `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf`,
@@ -721,7 +728,7 @@ encadena `fork` + `execve` igual que `poll`:
    para que el compilador no elimine los accesos. En orden:
    - `mmap(NULL, 64 KiB, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1,
      0)` debe devolver una dirección en
-     `[USER_HIGH_BASE, USER_HIGH_BASE+64 MiB)` (`0x0000_0010_0000_0000`).
+     `[USER_HIGH_BASE, USER_HIGH_BASE+256 MiB)` (`0x0000_0010_0000_0000`).
      Escribe un patrón de 64 bits al inicio de cada página y lo relee.
    - `mmap(..., PROT_WRITE|PROT_EXEC, ...)` debe fallar con `-EINVAL` (W^X).
    - `mprotect` de la primera página a `PROT_READ`; un hijo que escribe en
@@ -1337,7 +1344,7 @@ y código de salida `0`.
    reanudar por el restorer (`rt_sigreturn`), y debe respetar `SIG_IGN` para
    `SIGTERM` sin terminar el proceso.
    `/bin/highmem` usa además `9` mmap, `10` mprotect y `11` munmap sobre la
-   región alta `[0x0000_0010_0000_0000, +64 MiB)`: `mmap` anónimo debe
+   región alta `[0x0000_0010_0000_0000, +256 MiB)`: `mmap` anónimo debe
    colocar la reserva en esa ventana, `PROT_WRITE|PROT_EXEC` debe devolver
    `EINVAL`, `mprotect`/`munmap` deben cambiar el mapeo de verdad, un page
    fault de ring 3 en una página no accesible debe terminar el proceso con

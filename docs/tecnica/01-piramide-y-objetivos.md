@@ -8,8 +8,9 @@
 
 **Estado:** F0 completo, L0 inicial, aceptación F1 de ash interactivo, señales
 básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por
-timer, estado FPU/SSE2 por tarea, región alta de usuario
-(`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap` file-backed
+timer, estado FPU/SSE2 por tarea, región alta de usuario (base de 64 GiB,
+256 MiB; `mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap`
+file-backed
 sobre tmpfs y `CpioFs` del initramfs (`filemap`), F2.1 cerrado (`filemap` con
 pins compartidos y `/proc/meminfo`, `job` con
 `SIGSTOP`/`SIGCONT`/`WUNTRACED`/`WCONTINUED`, `ptyjob` con job control de
@@ -25,12 +26,15 @@ copy-up/whiteout, copy-up de metadatos, hard link, rename de ficheros y xattrs,
 smokes de metadatos F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real,
 `xattrflock` con xattrs y `flock`), F3.1-c (`mknod` con FIFO y nodos regulares,
 y overlay ampliado con hard link, rename y xattrs), F3.2 (`net` UDP y `tcp`
-cliente sobre virtio-net legacy y la red user-mode de QEMU), F3.3-b (9p RO con
+cliente sobre virtio-net legacy y la red user-mode de QEMU), F3.2-a
+(sincronización y búsqueda HTTP de la base de datos de `xpm` con `xpm-net`),
+F3.3-b (9p RO con
 `9p-smoke.py`) y F3.3-c (9p read-write con create/mkdir/symlink/hard link/
 FIFO/rename/chmod/truncate y verificación del share en el host), F3.4
 (instalación local de `xpm` con binario dinámico y overlay persistente
 `/persist` sobre 9p con dos arranques), todos sobre la pila host + QEMU/OVMF +
-shell interactiva.
+shell interactiva. La descarga e instalación de paquetes `xpm` por HTTP, TLS,
+la verificación GPG y `xpm-aur` siguen pendientes.
 
 ## 2. Propósito
 

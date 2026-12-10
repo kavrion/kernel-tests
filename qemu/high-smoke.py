@@ -3,9 +3,9 @@
 
 Boots the staged ESP with QEMU/OVMF, waits for the userland shell prompt and
 runs the `highmem` builtin. The builtin forks `/bin/highmem`, which validates
-the 64 GiB high user region: anonymous `mmap`/`munmap`/`mprotect`, the W^X
-`EINVAL`, `EFAULT` for an unmapped high buffer and `SIGSEGV` for user page
-faults inside forked children. The fixture prints `highmem: ok`; the parent
+the high user region (64 GiB base + 256 MiB): anonymous
+`mmap`/`munmap`/`mprotect`, the W^X `EINVAL`, `EFAULT` for an unmapped high
+buffer and `SIGSEGV` for user page faults inside forked children. The fixture prints `highmem: ok`; the parent
 reaps it and prints `highmem: status=0`.
 
 The QEMU/ANSI driver is reused from `interactive-smoke.py` via importlib; only

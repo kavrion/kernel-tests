@@ -303,7 +303,7 @@ if [[ -d "$xpm_bundle" ]]; then
     xpm_included=1
     echo "xpm: cache/xpm/xpm-local -> /usr/opt/xpm"
 else
-    echo "xpm: cache/xpm/xpm-local no existe; sin smoke xpm"
+    echo "xpm: cache/xpm/xpm-local no existe; sin smokes xpm/xpm-net"
 fi
 
 echo "== cpio =="

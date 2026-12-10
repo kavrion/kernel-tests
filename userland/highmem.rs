@@ -49,7 +49,7 @@ const SIGSEGV: i32 = 11;
 
 const PAGE_SIZE: u64 = 4096;
 const MAP_SIZE: u64 = 64 * 1024;
-const HIGH_REGION_SIZE: u64 = 64 * 1024 * 1024;
+const HIGH_REGION_SIZE: u64 = 256 * 1024 * 1024;
 
 /// Base of the high user region (64 GiB).
 const USER_HIGH_BASE: u64 = 0x0000_0010_0000_0000;

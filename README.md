@@ -2,8 +2,8 @@
 
 Pruebas de integración de kernel: boot en QEMU/OVMF, conformidad ABI, pacman,
 red virtual (UDP/TCP), almacenamiento (virtio-blk, ext4, particiones, overlay,
-9p y persistencia) y paquetes (`xpm` local), gráficos e2e y laboratorio de
-hardware. No es un crate del workspace: se
+9p y persistencia) y paquetes (`xpm` local y sincronización HTTP de su base de
+datos), gráficos e2e y laboratorio de hardware. No es un crate del workspace: se
 ejecuta con scripts de `qemu/` y `python3`.
 
 ## Documentación
@@ -35,17 +35,19 @@ ejecuta con scripts de `qemu/` y `python3`.
 
 **F0 completo, aceptación F1, F2.1 cerrado (page cache compartida y job
 control de PTY), tests e2e de los Bloques 3, 4, 6 y 7 integrados, F3.1-a,
-F3.1-b, F3.1-c, F3.2, F3.3-a (nodos de bloque), F3.3-b (9p RO), F3.3-c
+F3.1-b, F3.1-c, F3.2 (red virtual), F3.2-a (sincronización y búsqueda HTTP de
+la base de datos de `xpm`), F3.3-a (nodos de bloque), F3.3-b (9p RO), F3.3-c
 (9p RW) y F3.4 (instalación local de `xpm` y overlay persistente sobre 9p)
-cerrados (siguiente: ext4 RW, virtio-fs, `xpm-aur`, servidor de red/DHCP y
-sincronización de red) y F3 en curso**:
+cerrados (siguiente: ext4 RW, virtio-fs, descarga/instalación de paquetes
+`xpm` por HTTP, TLS/GPG, `xpm-aur` y servidor de red/DHCP) y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
 `wait4`); `poll`/`ppoll` con bloqueo real y `epoll_create1`/`epoll_ctl`/
 `epoll_wait` básicos; preempción por timer, estado FPU/SSE2 por tarea, fixture
-y smoke de la región alta de usuario (64 GiB VA, `mmap`/`mprotect`/`munmap`,
-`EFAULT` y `SIGSEGV`), fixture y smoke de `mmap` file-backed (`/hello.txt` en
+y smoke de la región alta de usuario (base de 64 GiB y 256 MiB de tamaño,
+`mmap`/`mprotect`/`munmap`, `EFAULT` y `SIGSEGV`), fixture y smoke de `mmap`
+file-backed (`/hello.txt` en
 tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` del initramfs), que además valida
 los pins compartidos de page cache con `/proc/meminfo` y exige
 `filemap: share ok` cuando hay `CpioFs`; fixture y smoke de stop/continue
@@ -82,10 +84,13 @@ localmente un paquete `.xp` con el binario dinámico de `xpm` y
 un overlay respaldado por 9p. La instalación local de `xpm` está verde tras los
 cambios del kernel en el cargador high-PIE grande, `fsync`/`fdatasync`,
 `futimens` vía `utimensat` con `UTIME_NULL`, los flags de `getrandom` y la
-corrección de la carrera de colocación concurrente de `mmap`. `xpm-aur` y la
-sincronización de red siguen pendientes. En el corte actual la matriz funcional
-está verde (incluidos XPM, PERSIST, NET, TCP, NINEP y el boot KVM); el
-screenshot se ejecutó aparte y también pasó.
+corrección de la carrera de colocación concurrente de `mmap`. `qemu/xpm-net-smoke.py`
+añade F3.2-a: sincronización y búsqueda de la base de datos de `xpm` por HTTP
+sobre la red user-mode de QEMU y virtio-net legacy. La descarga e instalación de
+paquetes por HTTP siguen pendientes (el camino actual falla después de extraer
+el paquete), igual que TLS, la verificación GPG y `xpm-aur`. En el corte actual
+la matriz funcional está verde (incluidos XPMNET, XPM, PERSIST, NET, TCP, NINEP
+y el boot KVM); el screenshot se ejecutó aparte y también pasó.
 
 `qemu/interactive-smoke.py` amplía el smoke por la consola serie: espera el
 prompt `kernel> `, ejecuta `ls`, `cat /hello.txt`, `pid`, `fork`, `run` y `exit`,
@@ -248,7 +253,7 @@ YMM.
 dinámico de F2. Arranca la misma ESP, espera `kernel> `, envía `highmem` y
 exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más el prompt
 siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el fixture usa
-`mmap` anónimo dentro de la región de 64 GiB (`0x0000_0010_0000_0000`),
+`mmap` anónimo dentro de la región alta (base `0x0000_0010_0000_0000`, 256 MiB),
 escribe y relee un patrón en cada página, exige `EINVAL` para
 `PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo que escribe
 una página read-only y otro que lee una página desmunmapada mueren con
@@ -263,7 +268,7 @@ la biblioteca estándar y no necesita busybox. Variables: `OVMF_CODE`,
 fallo imprime las últimas 40 líneas de la consola, termina QEMU y borra el
 tmpfile de variables OVMF; en éxito imprime `high-smoke: OK`. No debe
 ejecutarse contra un kernel sin la región alta: el fixture imprime
-`highmem: fail` y el smoke falla.
+`highmem: fail` y el smoke falla. El paso sigue verde en la matriz.
 
 `qemu/filemap-smoke.py` es el test e2e del `mmap` file-backed y del `CpioFs`
 del initramfs del Bloque 2 de F2, ampliado en F2.1 con pins compartidos.
@@ -714,7 +719,7 @@ las variables OVMF. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
 (90 s por defecto para la sesión completa), `ACCEL` y `SERIAL_LOG` (opcional).
 En fallo imprime `9p-smoke: FAILED: ...`; en éxito `9p-smoke: OK`. Se ejecuta
 en la matriz con `NINEP=1` (por defecto), después de `tcp` y antes de
-`persist`, `xpm` y `job`, y el paso está verde.
+`persist`, `xpm`, `xpm-net` y `job`, y el paso está verde.
 Necesita busybox (al menos `bb` y `bb sh`): si el initramfs no lleva
 `/bin/busybox`, el smoke no se omite y falla. Limitación: no cubre xattrs,
 `mknod` de char/block/socket, `fsync` desde el VFS ni virtio-fs.
@@ -733,7 +738,32 @@ preflight del bundle y falla si la imagen no lo lleva. Necesita busybox
 (`bb sh`): sin `/bin/busybox`, el smoke también falla. Usa solo la biblioteca
 estándar, reutiliza `QemuSession`/`AnsiFilter` y acepta las variables comunes
 más `SERIAL_LOG` (opcional); `TIMEOUT` es de 240 s por defecto. No cubre
-`xpm-aur`, repositorios remotos ni sincronización de red.
+`xpm-aur`, la descarga/instalación de paquetes por HTTP, TLS ni las firmas GPG;
+la sincronización y búsqueda de la base de datos HTTP se cubren en
+`xpm-net-smoke.py`.
+
+`qemu/xpm-net-smoke.py` es el smoke e2e de F3.2-a para la sincronización y
+búsqueda de la base de datos de `xpm` por HTTP. Genera un repositorio `xaudit` a
+partir del paquete externo
+`cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`: escribe `xaudit.db`
+(tar gzip determinista con la entrada `xaudit/xaudit-hello 1.0.0-1`) y sirve el
+repositorio en `0.0.0.0:45680`. Arranca QEMU con red user-mode y virtio-net
+legacy (`10.0.2.2` como host), inyecta `userland/xpm-net.sh` en una copia
+temporal del initramfs de la ESP y ejecuta el script con `bb sh`; la ESP
+versionada no se modifica y el temporal se borra al terminar. El guest configura
+una raíz temporal y el repositorio `http://10.0.2.2:45680`, ejecuta el binario
+pristine `/usr/opt/xpm/bin/xpm -Sy` y `-Ss xaudit-hello`, y el smoke exige
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; en éxito anuncia
+`xpm-net-smoke: OK`. No instala paquetes: la descarga e instalación por HTTP
+siguen pendientes (el camino actual falla después de extraer el paquete), igual
+que TLS y la verificación GPG; el repositorio se sirve en HTTP plano y la
+configuración usa `sig_level = "never"` y `database_sig_level = "never"`.
+Requiere `cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre; el
+script se omite si falta la cache o el fixture busybox, y la matriz también lo
+omite si falta `python3`. Variables: las comunes más `SERIAL_LOG` (opcional); `TIMEOUT`
+es de 240 s por defecto. Se ejecuta en la matriz con `XPMNET=1` (por defecto),
+después de `xpm` y antes de `job`.
 
 `qemu/persist-smoke.py` es el smoke e2e de F3.4 para el overlay persistente.
 Hace dos arranques de la ESP contra el mismo directorio temporal del host
@@ -814,8 +844,12 @@ falla, porque la fase RW usa `bb sh`), el smoke de overlay persistente
 `python3` o el fixture busybox se omite con un aviso), el smoke de instalación
 local de xpm `qemu/xpm-smoke.py` después del persist (`XPM=0` lo omite; si
 falta `python3` o `cache/xpm/xpm-local` se omite con un aviso), el smoke de
+sincronización y búsqueda HTTP de la base de datos de xpm
+`qemu/xpm-net-smoke.py` después del xpm (`XPMNET=0` lo omite; si falta
+`python3`, `cache/xpm/xpm-local` o el fixture busybox se omite con un aviso;
+falla si el puerto 45680 está ocupado o si faltan los marcadores), el smoke de
 stop/continue `qemu/job-smoke.py`
-después del xpm (`JOB=0` lo omite; si falta `python3` se omite con un
+después del xpm-net (`JOB=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke dinámico
 `qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke de bash/coreutils `qemu/bash-smoke.py` después del dyn
@@ -829,8 +863,8 @@ omite con un aviso), el smoke de job control sobre PTY
 `gcc`/`cc` o `cache/rootfs`, se omite con un aviso) y `cargo xtask screenshot`
 (`SCREENSHOT=0` lo omite). Los smokes virtio, ext4, partition, overlay,
 interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
-xattrflock, mknod, net, tcp, 9p, persist, xpm, job, dyn, bash, pty, ptyjob y
-pthread usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke partition falla si falta
+xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty,
+ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke partition falla si falta
 `partition-smoke.py` o si el kernel aún no lee la tabla y monta la primera
 partición en `/mnt`; se omite con `PARTITION=0` o si faltan
 `sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block
@@ -845,7 +879,13 @@ si el host no ve `root/upper/file.txt`; exige `persist-smoke: OK`. El smoke xpm
 falla si falta `xpm-smoke.py`, si la imagen no lleva el bundle `/usr/opt/xpm` o
 si no aparecen `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink
 `xaudit-link -> xaudit-hello`, el payload y `XPM-SMOKE-DONE`; exige
-`xpm-smoke: OK`. El smoke mknod
+`xpm-smoke: OK`. El smoke xpm-net falla si falta `xpm-net-smoke.py`, si el
+puerto 45680 está ocupado o si la imagen no permite ejecutar busybox; si falta
+la cache o el fixture busybox, el script se omite. Exige
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`, y anuncia
+`xpm-net-smoke: OK`. No instala paquetes: solo sincroniza y busca en la base de
+datos HTTP. El smoke mknod
 falla si falta `mknod-smoke.py` o si el guest reporta `mknod: fail`; exige
 `mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke net falla si
 falta `net-smoke.py`, si el puerto UDP 45678 está ocupado, si el guest no
@@ -883,8 +923,8 @@ cargo xtask screenshot
 
 # Matriz: TCG + KVM (si /dev/kvm) + virtio + ext4 + partition + overlay +
 # interactivo + ash + signal + poll + preempt + fpu + high + filemap + fsmeta +
-# fsat + xattrflock + mknod + net + tcp + 9p + persist + xpm + job + dyn + bash +
-# pty + ptyjob + pthread + screenshot
+# fsat + xattrflock + mknod + net + tcp + 9p + persist + xpm + xpm-net + job +
+# dyn + bash + pty + ptyjob + pthread + screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
@@ -932,6 +972,10 @@ python3 repos/kernel-tests/qemu/persist-smoke.py
 
 # Solo el smoke de instalación local de xpm (F3.4; requiere cache/xpm/xpm-local)
 python3 repos/kernel-tests/qemu/xpm-smoke.py
+
+# Solo el smoke de sincronización/búsqueda HTTP de la base de datos de xpm
+# (F3.2-a; requiere cache/xpm/xpm-local, busybox y el puerto 45680 libre)
+python3 repos/kernel-tests/qemu/xpm-net-smoke.py
 
 # Solo el smoke interactivo (espera el prompt y ejecuta comandos por serie)
 python3 repos/kernel-tests/qemu/interactive-smoke.py
@@ -981,7 +1025,7 @@ python3 repos/kernel-tests/qemu/pthread-smoke.py
 
 # Matriz sin smoke virtio, ext4, partition, overlay, interactivo, ash, signal,
 # poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp,
-# 9p, persist, xpm, job, dyn, bash, pty, ptyjob o pthread
+# 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob o pthread
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PARTITION=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -1003,6 +1047,7 @@ TCP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 NINEP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PERSIST=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 XPM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+XPMNET=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 JOB=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 DYN=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -1034,6 +1079,7 @@ python3 qemu/tcp-smoke.py ../../esp
 python3 qemu/9p-smoke.py ../../esp
 python3 qemu/persist-smoke.py ../../esp
 python3 qemu/xpm-smoke.py ../../esp
+python3 qemu/xpm-net-smoke.py ../../esp
 python3 qemu/job-smoke.py ../../esp
 python3 qemu/dyn-smoke.py ../../esp
 python3 qemu/bash-smoke.py ../../esp
@@ -1051,9 +1097,9 @@ Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `/tmp/kernel-boot-smoke.log`); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
 `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
 `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`, `PERSIST`,
-`XPM`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`, `EXT4`,
-`PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y `CARGO`
-para el screenshot).
+`XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`,
+`EXT4`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
+`CARGO` para el screenshot).
 `BASH` se recupera del entorno original porque bash la sobrescribe con la ruta
 del shell.
 `virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
@@ -1090,6 +1136,11 @@ defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita busybox
 (`bb sh`) y no hace preflight del bundle: si la imagen no lleva `/usr/opt/xpm`
 o `/bin/busybox`, falla; la matriz omite el paso si falta
 `cache/xpm/xpm-local`.
+`xpm-net-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
+por defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita
+`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre, y solo cubre
+la sincronización y búsqueda de la base de datos HTTP: no descarga ni instala
+paquetes, y no usa TLS ni firmas GPG.
 `interactive-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola
 serie cruda) y `BUSYBOX` (0 por defecto; 1 ejecuta la secuencia busybox si
 existe `userland/build/busybox`). `ash-smoke.py` acepta las comunes más
@@ -1202,7 +1253,13 @@ Después del persist se ejecuta `xpm-smoke.py` con `ACCEL=tcg` y el mismo
 `cache/xpm/xpm-local`, se omite con un aviso. Exige `xpm 0.1.1`,
 `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink `xaudit-link -> xaudit-hello`, el
 payload y `XPM-SMOKE-DONE`.
-Después del xpm se ejecuta `job-smoke.py` con
+Después del xpm se ejecuta `xpm-net-smoke.py` con `ACCEL=tcg` y el mismo
+`TIMEOUT`; `XPMNET=0` lo omite con un mensaje y, si falta `python3`,
+`cache/xpm/xpm-local` o el fixture busybox, se omite con un aviso. Exige
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; no descarga ni instala
+paquetes y falla si el puerto 45680 está ocupado.
+Después del xpm-net se ejecuta `job-smoke.py` con
 `ACCEL=tcg` y el mismo `TIMEOUT`; `JOB=0` lo omite con un mensaje y, si falta
 `python3`, se omite con un aviso. El smoke falla si falta `job-smoke.py` y
 exige `job: ok`, `job: status=0` y el prompt siguiente. Después del job y antes
@@ -1242,14 +1299,14 @@ La matriz F0/L0, los requisitos de OVMF/QEMU, las líneas serie esperadas y el
 workflow de CI están documentados en `ci/README.md`; el boceto ejecutable es
 `ci/github-actions.yml`.
 
-El workspace suma 994 tests de host (403 en `kernel`, 156 en `kernel-fs` y 39
-en `kernel-drivers`; `kernel-tests` no tiene tests de host propios): las
-pruebas de este repo son los smokes y la matriz.
+El workspace suma 1006 tests de host (420 en `kernel`; `kernel-tests` no tiene
+tests de host propios): las pruebas de este repo son los smokes y la matriz.
 
 ## Reglas
 
 - Tests herméticos: sin red externa salvo el job explícito de pacman. Los
-  smokes `net` y `tcp` usan la red user-mode local de QEMU y puertos del host.
+  smokes `net`, `tcp` y `xpm-net` usan la red user-mode local de QEMU y puertos
+  del host.
 - Cada fallo deja log y (si aplica) screenshot.
 - Un test que no se puede reproducir no cuenta.
 - La matriz completa corre en nightly; el smoke test, en cada PR.

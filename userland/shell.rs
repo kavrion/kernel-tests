@@ -363,7 +363,7 @@ fn poll_builtin() {
 
 /// Replaces the child with `/bin/highmem` through execve.
 ///
-/// The fixture validates the high user region (64 GiB VA), anonymous
+/// The fixture validates the high user region (64 GiB base + 256 MiB), anonymous
 /// `mmap`/`munmap`/`mprotect`, `EFAULT` validation and `SIGSEGV` on user page
 /// faults. The parent polls with `wait4(WNOHANG)` + `sched_yield` and prints
 /// the decoded exit status as `highmem: status=<code>`; when the child is
