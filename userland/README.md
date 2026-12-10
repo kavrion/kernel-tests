@@ -97,7 +97,10 @@ que usa `../qemu/fsmeta-smoke.py` (F3.1-a) a través de `bb`. El kernel
 resuelve esos symlinks dentro del initramfs durante `execve`. El kernel monta
 además un `tmpfs` en `/` con `/hello.txt` (contenido `hello from tmpfs\n`),
 `/motd` y los directorios `/dev`, `/etc` y `/tmp`, para que la shell pueda
-recorrerlos con `ls` y leerlos con `cat`.
+recorrerlos con `ls` y leerlos con `cat`. Si existe `cache/xpm/xpm-local`,
+`build.sh` copia el binario `xpm`, sus bibliotecas y el paquete `.xp` a
+`usr/opt/xpm`, junto con el script versionado `xpm-local.sh`; sin esa cache el
+cpio sigue siendo válido y la matriz omite el smoke `xpm`.
 
 > **Esto es un fixture de pruebas, no un producto.** Los fixtures Rust no usan
 > `std`, libc, asignador, TLS, constructores ni enlazador dinámico; `pthread.c`
@@ -126,8 +129,9 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `pty.rs` | Programa `/bin/pty`: `/dev/ptmx`, `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`, `/dev/pts/<N>`, `setsid`/`dup2` y `bash -i`; marcadores `pty: ok`/`pty: fail`. |
 | `ptyjob.rs` | Programa `/bin/ptyjob`: PTY + `bash -i` con `PS1=job$ `, `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; marcadores `ptyjob: ok`/`fail`. |
 | `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
+| `xpm-local.sh` | Script guest versionado (F3.4): escribe la configuración de `xpm`, ejecuta `xpm --version`, instala el `.xp` en `/tmp/xpmsmoke/root`, comprueba el symlink `xaudit-link -> xaudit-hello` y el payload e imprime `XPM-SMOKE-DONE`. `build.sh` lo copia a `usr/opt/xpm` cuando existe `cache/xpm/xpm-local`. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
-| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock`, `mknod`, `net` y `tcp`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp` y el intérprete de `pthread.elf`). |
+| `build.sh` | Compila los fixtures Rust (incluidos `fsat`, `xattrflock`, `mknod`, `net` y `tcp`), compila `pthread.c` con `gcc`/`cc -O2 -pthread` si hay compilador y `cache/rootfs`, empaqueta la closure de `cache/rootfs` (hello-dyn y bash/coreutils), crea los symlinks de `APPLETS` si existe `build/busybox`, copia el bundle `cache/xpm/xpm-local` y `xpm-local.sh` a `usr/opt/xpm` si existe, crea el cpio y verifica el resultado (incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`, el intérprete de `pthread.elf` y el bundle xpm cuando se copió). |
 | `build/hello.elf` | Salida generada: ELF64 estático del fixture. |
 | `build/shell.elf` | Salida generada: ELF64 estático de la shell. |
 | `build/echo.elf` | Salida generada: ELF64 estático de `/bin/echo`. |
@@ -146,7 +150,7 @@ recorrerlos con `ls` y leerlos con `cat`.
 | `build/pty.elf` | Salida generada: ELF64 estático de `/bin/pty`. |
 | `build/ptyjob.elf` | Salida generada: ELF64 estático de `/bin/ptyjob`. |
 | `build/pthread.elf` | Salida generada (si hay `gcc`/`cc` y `cache/rootfs`): ELF64 dinámico glibc de `/usr/bin/pthread`, interpreter `/lib64/ld-linux-x86-64.so.2`, `NEEDED libc.so.6`. |
-| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/net` (copia de `net.elf`), `bin/tcp` (copia de `tcp.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de `pty.elf`), `bin/ptyjob` (copia de `ptyjob.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
+| `build/initramfs.cpio` | Salida generada: archivo `newc` con `init` (copia de `shell.elf`), el directorio `bin`, `bin/echo` (copia de `echo.elf`), `bin/spin` (copia de `spin.elf`), `bin/fpu` (copia de `fpu.elf`), `bin/sig` (copia de `sig.elf`), `bin/polltest` (copia de `polltest.elf`), `bin/highmem` (copia de `highmem.elf`), `bin/filemap` (copia de `filemap.elf`), `bin/fsat` (copia de `fsat.elf`), `bin/xattrflock` (copia de `xattrflock.elf`), `bin/mknod` (copia de `mknod.elf`), `bin/net` (copia de `net.elf`), `bin/tcp` (copia de `tcp.elf`), `bin/job` (copia de `job.elf`), `bin/pty` (copia de `pty.elf`), `bin/ptyjob` (copia de `ptyjob.elf`), `usr/bin/pthread` (copia de `pthread.elf`) cuando se compiló, la closure dinámica de `cache/rootfs` (hello-dyn y bash/coreutils) cuando existe, el bundle `cache/xpm/xpm-local` en `usr/opt/xpm` más `usr/opt/xpm/xpm-local.sh` cuando existe y, si existe, `bin/busybox` más los symlinks de applets `bin/<applet> -> busybox`. |
 | `build/busybox` | Fixture opcional, **no generado ni versionado** (`build/` está ignorado): busybox estático oficial que `build.sh` empaqueta como `/bin/busybox` y como destino de los symlinks de applets. |
 
 ## Requisitos
@@ -158,6 +162,9 @@ recorrerlos con `ls` y leerlos con `cat`.
 - `gcc` o `cc` y `cache/rootfs` (workspace) para el fixture `pthread.c`; sin
   ellos el build sigue en verde, avisa `pthread: fixture omitido (sin gcc)` (o
   `sin cache/rootfs`) y no empaqueta `usr/bin/pthread`.
+- `cache/xpm/xpm-local` (workspace, opcional) para el smoke `xpm`: aporta
+  `bin/xpm`, `lib/` y `share/*.xp`; `xpm-local.sh` se versiona en este
+  directorio. Si falta, el build sigue en verde y la matriz omite `xpm`.
 - Opcionales para verificación: `file`, `readelf`, `objdump`.
 
 Los fixtures Rust no usan crates externos; `pthread.c` es la única excepción
@@ -228,7 +235,11 @@ El script:
     cpio; si no existe, avisa y sigue sin busybox ni symlinks. Genera
    `build/initramfs.cpio` con `bsdcpio -o --format newc` o
    `cpio -o -H newc`. El `find` recorre todo el árbol (sin `-maxdepth`) para
-   incluir `bin` y los symlinks.
+   incluir `bin` y los symlinks. Si existe `cache/xpm/xpm-local`, copia
+   `bin/xpm`, las bibliotecas de `lib/` y `share/*.xp` a
+   `build/initramfs-root/usr/opt/xpm/`, copia el versionado `xpm-local.sh` y
+   exige esas entradas al verificar el cpio; si la cache no existe, avisa y
+   sigue sin el bundle.
 5. Verifica con `file` y `readelf` (si están), comprueba que la entry sea
    `0x400000` en `hello.elf`, `shell.elf`, `echo.elf`, `spin.elf`,
     `fpu.elf`, `sig.elf`, `polltest.elf`, `highmem.elf`, `filemap.elf`,
@@ -241,8 +252,10 @@ El script:
     y `bin/ptyjob`,
     `usr/bin/pthread` cuando se compiló, la
     closure de cache (`usr/bin/hello-dyn` y `usr/lib/libc.so.6`) cuando existe,
-    `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae, y,
-    cuando se copió, `bin/busybox` y cada `bin/<applet>`. Con
+    `usr/bin/bash` y `usr/lib/libreadline.so.8` cuando la cache los trae,
+    `usr/opt/xpm/bin/xpm`, `usr/opt/xpm/xpm-local.sh` y el `.xp` cuando se
+    copió el bundle `cache/xpm/xpm-local`, y, cuando se copió, `bin/busybox` y
+    cada `bin/<applet>`. Con
    `bsdcpio -itv` (o `cpio -itv`)
    comprueba además que `bin/ls` y `bin/sh` (y el resto de applets) aparecen
    como `bin/<applet> -> busybox`, no como copias. Para `pthread.elf`

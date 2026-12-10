@@ -57,6 +57,8 @@ kernel-tests/
 │   ├── ext4-smoke.py      # ext4 read-only sobre virtio-blk (imagen real)
 │   ├── partition-smoke.py # MBR/GPT, primera partición en /mnt y /dev/vda1
 │   ├── overlay-smoke.py   # /overlay: copy-up, whiteout, links, rename y xattrs
+│   ├── persist-smoke.py   # F3.4: overlay persistente /persist sobre 9p (dos arranques)
+│   ├── xpm-smoke.py       # F3.4: instalación local de xpm desde /usr/opt/xpm
 │   └── __pycache__/       # Generado por Python; ignorado
 └── userland/
     ├── README.md          # Fixtures, ELF, ABI, build.sh y stack SysV
@@ -80,6 +82,7 @@ kernel-tests/
     ├── pty.rs             # /bin/pty: PTY maestro/esclavo y bash -i
     ├── ptyjob.rs          # /bin/ptyjob: job control de bash -i sobre PTY
     ├── pthread.c          # /usr/bin/pthread: pthreads glibc (C, dinámico)
+    ├── xpm-local.sh       # F3.4: config e instalación local del .xp con xpm
     └── build/             # Generado e ignorado (elf, cpio, staging, busybox,
                            #   closure dinámica de cache/rootfs, pthread.elf);
                            #   incluye mknod.elf, net.elf, tcp.elf y bin/net, bin/tcp
@@ -121,7 +124,7 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
 | `signal-smoke.py` | Verifica `sig` (`rt_sigaction`, `rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (byte 0x03) sobre ash; necesita busybox en la imagen. |
@@ -137,6 +140,8 @@ kernel-tests/
 | `net-smoke.py` | Ejecuta `net` y exige `net: ok`/`net: status=0`; valida UDP sobre virtio-net legacy y red user-mode: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong` (F3.2). Requiere el puerto UDP 45678 libre; no necesita busybox ni `cache/rootfs`. |
 | `tcp-smoke.py` | Ejecuta `tcp` y exige `tcp: ok`/`tcp: status=0`; valida TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre (F3.2). Requiere el puerto TCP 45679 libre; no necesita busybox ni `cache/rootfs`. |
 | `9p-smoke.py` | Ejecuta el share 9p read-write: arranca QEMU/OVMF con `virtio-9p-pci` legacy (`mount_tag=host0`, `security_model=none`), exige la fase de lectura (`ls /host`, `cat /host/hello.txt`, `bb stat -c %F`, `cat /host/subdir/nested.txt`, `9p-ok`) y la fase RW en ash (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate), y verifica el share en el host al cerrar QEMU (contenido, modo, mtime, `nlink`, ausencia de nombres viejos) (F3.3-c). No necesita fixture propio, pero exige busybox (`bb` y `bb sh`); sin él falla. |
+| `persist-smoke.py` | Arranca dos veces la ESP contra el mismo directorio temporal exportado por virtio-9p legacy (`mount_tag=host0`); el kernel monta `/host` y apila `/persist` sobre `/host/root/{lower,upper,work}`. El primer arranque escribe `/persist/file.txt` con `bb sh`; el host exige `root/upper/file.txt` y que `root/lower` no cambie; el segundo arranque lee el archivo. Exige `kernel: persist overlay ok` en ambos arranques (F3.4). Requiere busybox; la matriz lo omite si falta el fixture o `python3`. |
+| `xpm-smoke.py` | Arranca la ESP y ejecuta `bb sh /usr/opt/xpm/xpm-local.sh`; exige `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink `xaudit-link -> xaudit-hello`, el payload `payload` y `XPM-SMOKE-DONE`. El bundle externo `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) lo copia `build.sh` a `/usr/opt/xpm` (F3.4). Necesita busybox (`bb sh`); la matriz omite el paso si falta el fixture y el smoke individual falla si la imagen no lleva el bundle. |
 | `job-smoke.py` | Ejecuta `job` y exige `job: ok`/`job: status=0`; valida `SIGSTOP` con `WUNTRACED`, `SIGCONT` con `WCONTINUED`, segundo stop y `SIGKILL` por grupo; no necesita busybox. |
 | `dyn-smoke.py` | Ejecuta `dyn` y exige `hello dynamic`/`dyn: status=0` y el prompt siguiente; valida `/usr/bin/hello-dyn` (`ET_DYN`, `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`) a través del loader. Inspecciona el `initramfs.cpio` y falla con un mensaje claro si falta la closure dinámica; no necesita busybox. Se ejecuta por defecto (`DYN=1`) y requiere el loader del Bloque 3. |
 | `bash-smoke.py` | Ejecuta `bash` y exige `bash-ok`, `pipe-ok` y `bash: status=0` y el prompt siguiente; valida `/usr/bin/bash -c` con pipe, `cat` y `ls`/`head`, el loader y las bibliotecas readline/ncurses/libcap. Inspecciona el `initramfs.cpio` y falla claro si falta la closure de bash/coreutils; no necesita busybox. Se ejecuta por defecto (`BASH=1`) y requiere el Bloque 4 integrado. |
@@ -176,9 +181,10 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | `pty.rs` | `/bin/pty`: abre `/dev/ptmx`, desbloquea con `TIOCSPTLCK`, obtiene `N` con `TIOCGPTN`, abre `/dev/pts/<N>`, hace `setsid`/`TIOCSCTTY`/`dup2` en el hijo y ejecuta `bash -i`; el padre escribe `echo pty-ok`, lee con `poll` y cosecha; imprime `pty: ok` o `pty: fail <step> [<errno>]`. |
 | `ptyjob.rs` | `/bin/ptyjob`: igual que `pty` pero con `bash -i` y `PS1=job$ `; valida `SIGWINCH` con `trap` y `TIOCSWINSZ`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; imprime `ptyjob: ok` o `ptyjob: fail <step> [<errno>]`. |
 | `pthread.c` | `/usr/bin/pthread`: fixture C con glibc dinámica; dos hilos incrementan un contador con mutex 10000 veces cada uno, `pthread_join` y comprobación de 20000, y condición con `signal`/`wait`; imprime `pthread: join ok`/`cond ok`/`ok` o `pthread: fail <step>`. |
+| `xpm-local.sh` | Script guest versionado de F3.4: escribe la configuración de `xpm`, ejecuta `xpm --version`, instala el paquete `.xp` en una raíz temporal (`/tmp/xpmsmoke/root`), comprueba el symlink y el payload e imprime `XPM-SMOKE-DONE`. `build.sh` lo copia a `/usr/opt/xpm` cuando existe el bundle externo. |
 | `user.ld` | Script de enlace: base `0x400000`, `ENTRY(_start)`, `PT_LOAD` R-X y RW, `.bss` al final del segmento RW. |
-| `build.sh` | Compila `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job`, `pty` y `ptyjob`; si hay `gcc`/`cc` y `cache/rootfs`, compila `pthread.c -O2 -pthread`, lo empaqueta como `usr/bin/pthread` y valida su intérprete/`NEEDED`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido, incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net` y `bin/tcp`. |
-| `build/` | Salida generada: `.elf` (incluidos `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf`, `job.elf` y `ptyjob.elf`), `initramfs.cpio`, `initramfs-root/`, la closure de `cache/rootfs` (hello-dyn y bash/coreutils) y, si existe, `busybox`. Ignorado por git. |
+| `build.sh` | Compila `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job`, `pty` y `ptyjob`; si hay `gcc`/`cc` y `cache/rootfs`, compila `pthread.c -O2 -pthread`, lo empaqueta como `usr/bin/pthread` y valida su intérprete/`NEEDED`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; si existe `cache/xpm/xpm-local`, copia el binario, las bibliotecas, el `.xp` y `xpm-local.sh` a `/usr/opt/xpm`; crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido, incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net` y `bin/tcp`. |
+| `build/` | Salida generada: `.elf` (incluidos `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf`, `job.elf` y `ptyjob.elf`), `initramfs.cpio`, `initramfs-root/`, la closure de `cache/rootfs` (hello-dyn y bash/coreutils), el bundle `cache/xpm/xpm-local` en `usr/opt/xpm` y, si existe, `busybox`. Ignorado por git. |
 | `README.md` | Contrato de los fixtures: layout ELF, ABI de syscalls, builtins, stack inicial y verificación manual. |
 
 `build/busybox` es un fixture opcional que el usuario deja manualmente. No se
@@ -207,6 +213,14 @@ y `bin/pty` con la closure de bash, respectivamente; `fsat`, `xattrflock`,
 `pthread.elf` no viene de
 `cache/rootfs`: lo genera `build.sh` con `gcc`/`cc -O2 -pthread` cuando la cache
 existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
+
+`cache/xpm/xpm-local` (también fuera del repo) es el fixture externo del smoke
+`xpm`: aporta el binario `bin/xpm`, las bibliotecas de `lib/` y el paquete
+`share/*.xp`. `build.sh` los copia a `usr/opt/xpm` junto con el script
+versionado `userland/xpm-local.sh` y exige esas entradas en el cpio. Si la cache
+no existe, el cpio sigue siendo válido, `build.sh` avisa y la matriz omite el
+paso `xpm`; el smoke individual no hace preflight y falla si la imagen no lleva
+el bundle.
 
 ## 3. Dónde añadir código nuevo
 
@@ -240,7 +254,11 @@ existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
    F3.2 que añaden un servidor de host en un puerto fijo y virtio-net legacy;
    `9p-smoke.py` es el ejemplo F3.3-c que añade un share temporal read-write y
    `virtio-9p-pci` legacy; usa busybox (`bb` y `bb sh`) y verifica el share en
-   el host al cerrar QEMU.
+   el host al cerrar QEMU. `persist-smoke.py` es el ejemplo F3.4 de dos
+   arranques sobre el mismo share 9p y verificación de `/persist` en el host;
+   `xpm-smoke.py` es el ejemplo F3.4 de fixture externo opcional
+   (`cache/xpm/xpm-local`) que la matriz omite si falta y que el smoke
+   individual no omite.
 5. Si el smoke debe correr en CI, actualiza `ci/github-actions.yml` y el
    criterio de merge de `ci/README.md`.
 
@@ -304,6 +322,8 @@ nuevo debe añadirse a ambos y respetar: Rust 1.100.0, build offline, QEMU/OVMF,
 - Crates o dependencias externas para los smokes; Python debe usar solo la
   biblioteca estándar y bash las herramientas del sistema.
 - `busybox` versionado, binarios descargados, initramfs generados o `.elf`.
+- El bundle `cache/xpm/xpm-local` y el binario `xpm`; solo se versiona el
+  script `userland/xpm-local.sh`.
 - Logs, screenshots, `target/`, `__pycache__/` o `userland/build/`.
 - Rutas locales absolutas en scripts o documentación (usa rutas relativas al
   workspace o variables de entorno).
@@ -315,7 +335,7 @@ nuevo debe añadirse a ambos y respetar: Rust 1.100.0, build offline, QEMU/OVMF,
 
 | Ruta | Origen | Estado |
 |---|---|---|
-| `userland/build/` | `userland/build.sh` | Ignorado por `.gitignore`; incluye `.elf` (también `fsat.elf`/`xattrflock.elf`/`mknod.elf`, `net.elf`/`tcp.elf`, `job.elf`/`ptyjob.elf`), `initramfs.cpio`, `initramfs-root/` y `busybox` opcional. |
+| `userland/build/` | `userland/build.sh` | Ignorado por `.gitignore`; incluye `.elf` (también `fsat.elf`/`xattrflock.elf`/`mknod.elf`, `net.elf`/`tcp.elf`, `job.elf`/`ptyjob.elf`), `initramfs.cpio`, `initramfs-root/` (con `usr/opt/xpm` si existe el bundle), `busybox` opcional y el bundle xpm copiado. |
 | `qemu/__pycache__/` | Python al importar los smokes | Ignorado. |
 | `target/` | Cargo/xtask | Ignorado. |
 | `target/kernel-tests/*.log` | `matrix-smoke.sh` | Logs de boot TCG/KVM y variables OVMF temporales. |

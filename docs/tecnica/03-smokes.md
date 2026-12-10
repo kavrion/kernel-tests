@@ -32,6 +32,8 @@ script; este catálogo resume el contrato y los marcadores.
 | net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`. | Servidor UDP en `0.0.0.0:45678` y puerto libre. |
 | tcp | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre. | Servidor TCP en `0.0.0.0:45679` y puerto libre. |
 | 9p | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura de `/host`, subdirectorio y `bb stat`; fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate y verificación del share en el host. | QEMU con `virtio-9p-pci`; busybox (`bb` y `bb sh`); sin él falla. |
+| xpm | `xpm-smoke.py` | `XPM` | Instalación local de `xpm`: versión, instalación del `.xp`, symlink y payload; exige `XPM-SMOKE-DONE`. | Fixture externo `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a `/usr/opt/xpm`; busybox (`bb sh`); la matriz omite el paso si falta el fixture, el smoke individual falla sin el bundle. |
+| persist | `persist-smoke.py` | `PERSIST` | Overlay persistente `/persist` sobre 9p: escritura en el primer arranque, verificación de `root/upper/file.txt` en el host y lectura en el segundo arranque. | Busybox (`bb sh`); la matriz omite el paso si falta el fixture o `python3`. |
 | job | `job-smoke.py` | `JOB` | `SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED` y `SIGKILL` por grupo. | Nada. |
 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | Job control de `bash -i` sobre PTY. | `bin/ptyjob` y closure de bash. |
 | dyn | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv y `ld.so`. | Closure dinámica de `cache/rootfs`. |
@@ -813,13 +815,107 @@ share y las variables OVMF se crean en `TMPDIR` y se borran siempre.
 `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (90 s por defecto para la sesión
 completa), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime
 `9p-smoke: FAILED: ...`; en éxito anuncia `9p-smoke: OK`. Se ejecuta en la
-matriz con `NINEP=1` (por defecto), después de `tcp` y antes de `job`.
+matriz con `NINEP=1` (por defecto), después de `tcp` y antes de `persist`,
+`xpm` y `job`.
 
 **Limitación.** No cubre xattrs, `mknod` de char/block/socket, `fsync` desde el
 VFS ni virtio-fs; `UTIME_NOW` fija la época y los wrappers creados antes de un
 rename quedan obsoletos.
 
-## 27. Screenshot (`cargo xtask screenshot`)
+## 27. XPM local (`xpm-smoke.py`)
+
+**Qué valida.** La instalación local de `xpm` de F3.4 con un binario dinámico
+real. Arranca la ESP, espera `kernel> `, ejecuta
+`bb sh /usr/opt/xpm/xpm-local.sh` y exige `xpm 0.1.1`, `XPM-VERSION=0`,
+`XPM-INSTALL=0`, el symlink instalado `xaudit-link -> xaudit-hello`, el payload
+`payload` y el marcador final `XPM-SMOKE-DONE`.
+
+El script versionado `userland/xpm-local.sh`, que `userland/build.sh` copia a
+`/usr/opt/xpm`, exporta `LD_LIBRARY_PATH=/usr/opt/xpm/lib`, prepara la raíz
+temporal `/tmp/xpmsmoke/root` y escribe la configuración con
+`root_dir = /tmp/xpmsmoke/root`, `db_path`, `cache_dir`, `log_file`, `gpg_dir`,
+`sig_level = "never"`, `scriptlet_mode = "skip"` y `parallel_downloads = 1`, y
+ejecuta:
+
+- `xpm --version` y comprueba `xpm 0.1.1` con estado 0 (`XPM-VERSION=0`).
+- `xpm -c <config> --no-confirm --scriptlets skip install <paquete>.xp` con el
+  paquete `xaudit-hello-1.0.0-1-x86_64.xp` y estado 0 (`XPM-INSTALL=0`).
+- `ls -l` de los binarios instalados para validar el symlink
+  `xaudit-link -> xaudit-hello`, y `cat` del payload instalado (`payload`).
+
+El binario `xpm`, sus bibliotecas (`liblzma`, `libbz2` y `libgcc_s`) y el `.xp`
+viven en el fixture externo `cache/xpm/xpm-local` (`bin/xpm`, `lib/`,
+`share/*.xp`); `build.sh` los copia al initramfs en `/usr/opt/xpm`. El script
+`xpm-local.sh` es parte del repo y no se toma de la cache.
+
+**Requisitos y omisión.** Necesita busybox (`bb sh`) en la imagen. La matriz
+ejecuta el paso por defecto con `XPM=1`, después de `persist` y antes de `job`,
+con `ACCEL=tcg` y su `TIMEOUT`; si falta `python3` o el directorio
+`cache/xpm/xpm-local`, lo omite con un aviso. El smoke individual no hace
+preflight del bundle: si la imagen no lleva `/usr/opt/xpm` o `/bin/busybox`,
+falla al no encontrar el script o los marcadores; no se omite. El bundle es
+externo y no se versiona.
+
+**Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar y
+limpia QEMU y el tmpfile de variables OVMF. Acepta `OVMF_CODE`, `OVMF_VARS`,
+`QEMU`, `ACCEL`, `SERIAL_LOG` (opcional) y `TIMEOUT` (240 s por defecto; la
+matriz le pasa su `TIMEOUT`, 60 s por defecto). En éxito anuncia
+`xpm-smoke: OK`.
+
+**Estado y límites.** La instalación local está verde tras los cambios del
+kernel en el cargador high-PIE grande, `fsync`/`fdatasync`, `futimens` vía
+`utimensat` con `UTIME_NULL`, los flags de `getrandom` y la corrección de la
+carrera de colocación concurrente de `mmap`. No cubre `xpm-aur`,
+repositorios remotos, firmas de base de datos ni sincronización de red; esas
+piezas siguen pendientes.
+
+## 28. Persistencia (`persist-smoke.py`)
+
+**Qué valida.** El overlay persistente `/persist` de F3.4 sobre legacy
+virtio-9p. Crea un directorio temporal en el host con `root/{lower,upper,work}`,
+lo exporta con `-fsdev local,id=fsdev0,path=<share>,security_model=none` y
+`-device virtio-9p-pci,fsdev=fsdev0,mount_tag=host0,disable-legacy=off,disable-modern=on`,
+y arranca la ESP dos veces contra el mismo share. El kernel monta el share en
+`/host` con escritura y apila `/persist` sobre
+`/host/root/{lower,upper,work}`; cada arranque debe registrar
+`kernel: persist overlay ok` antes del prompt.
+
+Primer arranque:
+
+- `bb sh`, `echo persist-ok > /persist/file.txt`, `cat /persist/file.txt`
+  (exige `persist-ok`) y `ls /persist` (exige `file.txt`).
+- `exit` de ash (`bb: status=0`), `exit` de la shell
+  (`kernel: userland exit status=0`) y cierre de QEMU.
+- En el host, `root/upper/file.txt` debe contener `persist-ok\n` y
+  `root/lower` debe seguir vacío (la escritura no toca el lower).
+
+Segundo arranque:
+
+- `cat /persist/file.txt` (exige `persist-ok`) y `ls /persist` (exige
+  `file.txt`).
+- `exit` de la shell y `kernel: userland exit status=0`.
+
+Así se demuestra que el dato escrito en el primer arranque sobrevive al
+reinicio a través de la capa superior del overlay en el share 9p.
+
+**Requisitos y omisión.** Requiere busybox (`bb sh`). La matriz lo ejecuta por
+defecto con `PERSIST=1`, después de `9p` y antes de `xpm`, con `ACCEL=tcg` y su
+`TIMEOUT` por arranque; si falta `userland/build/busybox` o `python3`, lo omite
+con un aviso. El smoke individual se omite con código 0 si falta el fixture
+busybox; si el fixture existe pero la imagen no lleva `/bin/busybox`, falla al
+no poder abrir ash.
+
+**Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar y
+limpia QEMU, share, log serie y variables OVMF. Acepta `OVMF_CODE`,
+`OVMF_VARS`, `QEMU`, `ACCEL`, `SERIAL_LOG` (opcional; acumula los dos flujos) y
+`TIMEOUT` (60 s por arranque). En éxito anuncia `persist-smoke: OK`.
+
+**Limitación.** Depende de 9p y de busybox; no cubre ext4 RW, virtio-fs ni
+persistencia sobre disco local.
+
+## 29. Screenshot (`cargo xtask screenshot`)
 
 **Qué valida.** Arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W
 con tolerancia 8. Es el gate gráfico de F0/L0.
@@ -833,7 +929,7 @@ anuncia como `screenshot: OK`.
 la comparación con referencias estables están en
 [05-abi-graficos-estres.md](05-abi-graficos-estres.md).
 
-## 28. Empaquetado de fixtures (`userland/build.sh`)
+## 30. Empaquetado de fixtures (`userland/build.sh`)
 
 `userland/build.sh` empaqueta la closure dinámica mínima desde `cache/rootfs`
 del workspace cuando existe: `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,
@@ -867,3 +963,12 @@ lista de entradas ejecutables en `/bin` (fuera de este repo), que incluye
 estos applets, para que `ash` las vea con `stat`; `fsmeta-smoke.py` las
 ejecuta con `bb <applet>`. Al añadir un applet hay que sincronizar `APPLETS`
 en `build.sh` y la lista del kernel.
+
+Si existe `cache/xpm/xpm-local`, `build.sh` copia `bin/xpm`, las bibliotecas
+de `lib/` y el paquete `share/*.xp` a `usr/opt/xpm`, copia el script
+versionado `userland/xpm-local.sh` al mismo directorio y exige
+`usr/opt/xpm/bin/xpm`, `usr/opt/xpm/xpm-local.sh` y el `.xp` en el cpio. La
+cache solo aporta el binario, las bibliotecas y el paquete; el script de
+instalación es parte del repo. Si la cache no existe, el cpio sigue siendo
+válido, `build.sh` avisa y la matriz omite el paso `xpm`; el smoke individual
+no hace preflight y falla si la imagen no lleva el bundle.

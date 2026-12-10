@@ -81,21 +81,35 @@ integrados y se conservan como registro de la fase.
     (`NINEP=1`, share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`,
     `bb stat` y `9p-ok`, más la fase RW con create/mkdir/symlink/hard link/
     FIFO/rename/chmod/truncate y verificación del share en el host). Ambos
-    smokes se ejecutan en la matriz antes de `job`.
-24. Script L2 (pacman) con mirror local.
-25. LTP subset y syzkaller en nightly.
-26. Harness de input/screenshot.
-27. Job de hardware.
+    smokes se ejecutan en la matriz antes de `persist`, `xpm` y `job`.
+24. F3.4 (hecho): instalación local de `xpm` en `qemu/xpm-smoke.py` (`XPM=1`)
+    con `userland/xpm-local.sh` versionado y el bundle externo
+    `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a
+    `/usr/opt/xpm`. La instalación está verde tras el cargador high-PIE grande,
+    `fsync`/`fdatasync`, `futimens` vía `utimensat` con `UTIME_NULL`, los flags
+    de `getrandom` y la corrección de la carrera de colocación concurrente de
+    `mmap`. El smoke usa `bb sh`, así que también requiere busybox; la matriz
+    omite `xpm` si falta `cache/xpm/xpm-local`. No cubre `xpm-aur` ni
+    sincronización de red. Overlay persistente `/persist` sobre 9p en
+    `qemu/persist-smoke.py` (`PERSIST=1`), con dos arranques, verificación de
+    `root/upper/file.txt` en el host y lectura tras el reinicio; requiere
+    busybox y la matriz lo omite si falta.
+25. Script L2 (pacman) con mirror local.
+26. LTP subset y syzkaller en nightly.
+27. Harness de input/screenshot.
+28. Job de hardware.
 
 F3.2 cierra la red virtual: UDP y TCP cliente sobre virtio-net legacy con la
 configuración estática de QEMU user-mode. Quedan fuera `O_NONBLOCK`/
-`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión TCP
-y la red externa. F3.3-a cierra los nodos de bloque (`/dev/vda1` y montaje por
-fuente con busybox), F3.3-b cierra 9p de solo lectura y F3.3-c el 9p
-read-write (`host0` en `/host`, con verificación del share en el host). Queda
-la deuda de 9p en xattrs, `mknod` de char/block/socket, `fsync` desde el VFS,
-`UTIME_NOW` en época y wrappers obsoletos tras rename. Deuda de metadatos tras
-F3.1-c: `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de
-directorios sobre overlay, un `dirfd` cuya ruta ya no existe (borrada o
-renombrada) y `fcntl` locks. El siguiente bloque es ext4 RW, virtio-fs,
-`xpm`/`xpm-aur` y la deuda de servidor TCP.
+`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión TCP,
+servidor de red/DHCP y la red externa. F3.3-a cierra los nodos de bloque
+(`/dev/vda1` y montaje por fuente con busybox), F3.3-b cierra 9p de solo
+lectura y F3.3-c el 9p read-write (`host0` en `/host`, con verificación del
+share en el host). F3.4 cierra la instalación local de `xpm` (binario dinámico,
+`.xp`, symlink y payload) y el overlay persistente `/persist` sobre 9p con dos
+arranques. Queda la deuda de 9p en xattrs, `mknod` de char/block/socket,
+`fsync` desde el VFS, `UTIME_NOW` en época y wrappers obsoletos tras rename.
+Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
+carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
+ruta ya no existe (borrada o renombrada) y `fcntl` locks. El siguiente bloque
+es ext4 RW, virtio-fs, `xpm-aur`, servidor de red/DHCP y sincronización de red.

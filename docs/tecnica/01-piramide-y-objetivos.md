@@ -27,8 +27,10 @@ smokes de metadatos F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real,
 y overlay ampliado con hard link, rename y xattrs), F3.2 (`net` UDP y `tcp`
 cliente sobre virtio-net legacy y la red user-mode de QEMU), F3.3-b (9p RO con
 `9p-smoke.py`) y F3.3-c (9p read-write con create/mkdir/symlink/hard link/
-FIFO/rename/chmod/truncate y verificación del share en el host), todos sobre la
-pila host + QEMU/OVMF + shell interactiva.
+FIFO/rename/chmod/truncate y verificación del share en el host), F3.4
+(instalación local de `xpm` con binario dinámico y overlay persistente
+`/persist` sobre 9p con dos arranques), todos sobre la pila host + QEMU/OVMF +
+shell interactiva.
 
 ## 2. Propósito
 

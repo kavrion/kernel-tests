@@ -65,8 +65,9 @@ Corte de diciembre de 2026. La matriz está pensada para ejecutarse en TCG y,
 cuando existe, en KVM; las funcionalidades de F2 y F3 ya están integradas en el
 kernel y sus smokes se ejecutan por defecto. Los pasos con fixture opcional se
 omiten con aviso cuando la matriz detecta que falta, salvo `fsmeta` y `9p`, que
-fallan si no encuentran busybox; los que exigen una closure en la imagen fallan
-en el preflight del cpio con un mensaje claro.
+fallan si no encuentran busybox; `xpm` se omite en la matriz si falta su bundle
+y `persist` si falta el fixture busybox. Los que exigen una closure en la imagen
+fallan en el preflight del cpio con un mensaje claro.
 
 | Área | Estado | Dónde se prueba |
 |---|---|---|
@@ -95,6 +96,8 @@ en el preflight del cpio con un mensaje claro.
 | UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
 | TCP cliente sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`TCP=1`); deuda en `listen`/`accept`, retransmisión y ventana. | `tcp-smoke.py`. |
 | 9p read-write sobre virtio-9p legacy (`/host`) | Integrado (F3.3-c) y smoke en la matriz (`NINEP=1`); deuda en xattrs, `mknod` char/block/socket, `fsync` desde el VFS y virtio-fs. | `9p-smoke.py`. |
+| Instalación local de `xpm` (binario dinámico, `.xp`, symlink y payload) | Integrado (F3.4) y smoke en la matriz (`XPM=1`); usa `cache/xpm/xpm-local` y `/usr/opt/xpm`; `xpm-aur` y sincronización de red pendientes. | `xpm-smoke.py`. |
+| Overlay persistente `/persist` sobre 9p (dos arranques) | Integrado (F3.4) y smoke en la matriz (`PERSIST=1`); requiere busybox. | `persist-smoke.py`. |
 | Framebuffer por píxeles | Integrado. | `cargo xtask screenshot`. |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
@@ -123,10 +126,18 @@ mtime, `nlink` y la ausencia de nombres viejos en el share del host; el paso
 está verde en la matriz. Queda deuda en `O_RDWR` sobre FIFO, nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` con la
 ruta ya borrada o renombrada, `fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT`,
-`listen`/`accept`, retransmisión TCP y red externa. F3.3-c cierra el 9p RW; el
-siguiente bloque es ext4 RW, virtio-fs, `xpm`/`xpm-aur` y la deuda de
-servidor TCP. Sus smokes se añadirán cuando exista el soporte y no se simulan
-aquí.
+`listen`/`accept`, retransmisión TCP y red externa. F3.4 cierra la instalación
+local de `xpm` y el overlay persistente sobre 9p: `xpm-smoke.py` instala el
+paquete `.xp` con el binario dinámico de `cache/xpm/xpm-local` en una raíz
+temporal y valida versión, salida 0, symlink y payload; `persist-smoke.py`
+escribe `/persist/file.txt` en un primer arranque, verifica
+`root/upper/file.txt` en el host y lo lee en un segundo arranque sobre el mismo
+share `host0`. Ambos están verdes en la matriz (`XPM=1`, `PERSIST=1`).
+`xpm-aur` y la sincronización de red siguen pendientes; el siguiente bloque es
+ext4 RW, virtio-fs, `xpm-aur`, servidor de red/DHCP y esa deuda. Sus smokes se
+añadirán cuando exista el soporte y no se simulan aquí. En el corte actual la
+matriz funcional está verde (incluidos XPM, PERSIST, NET, TCP, NINEP y el boot
+KVM); el screenshot se ejecutó aparte y también pasó.
 
 ## 3. Inventario de fixtures y smokes
 
@@ -141,6 +152,10 @@ Convención de comandos:
   lo específico de cada fila.
 - `cache/rootfs` es la cache del rootfs Arch de pruebas; vive fuera del repo y
   no se versiona. Solo se copia la closure mínima que necesita cada fixture.
+- `cache/xpm/xpm-local` es el fixture externo del smoke `xpm`: aporta el
+  binario dinámico `bin/xpm`, sus bibliotecas `lib/` y el paquete `share/*.xp`.
+  `userland/xpm-local.sh` sí se versiona y `build.sh` lo copia junto al bundle
+  a `/usr/opt/xpm`.
 - Los smokes de consola comparten el driver `QemuSession`/`AnsiFilter` de
   `interactive-smoke.py` mediante `importlib`; no usan `pexpect`.
 
@@ -162,6 +177,8 @@ Convención de comandos:
 | `/bin/net` | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; exige el origen y que el servidor reciba el datagrama. | Servidor UDP del smoke en `0.0.0.0:45678` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | `/bin/tcp` | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige que el servidor reciba el `ping`. | Servidor TCP del smoke en `0.0.0.0:45679` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | Share 9p temporal (`hello.txt`, `subdir/nested.txt`) | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura (`ls`/`cat`/`bb stat`) y fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate; verifica el share en el host (contenido, modo `600`, mtime `1234567890`, `nlink = 2`, ausencia de nombres viejos). | QEMU con `virtio-9p-pci` y busybox (`bb` y `bb sh`); sin él falla. | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
+| Share 9p temporal con `root/{lower,upper,work}` y la ESP | `persist-smoke.py` | `PERSIST` | Overlay persistente `/persist` sobre 9p: primer arranque escribe `/persist/file.txt`, el host comprueba `root/upper/file.txt` y que `root/lower` no cambia; segundo arranque lee el archivo. Exige `kernel: persist overlay ok` en ambos arranques. | Busybox (`bb sh`); la matriz omite el paso si falta el fixture o `python3`. | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
+| `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a `/usr/opt/xpm` | `xpm-smoke.py` | `XPM` | Instalación local de `xpm`: `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, symlink `xaudit-link -> xaudit-hello`, payload `payload` y `XPM-SMOKE-DONE`. | Fixture externo `cache/xpm/xpm-local` y busybox (`bb sh`); la matriz omite el paso si falta el fixture. El smoke individual no hace preflight y falla si la imagen no lleva el bundle o busybox. | `python3 repos/kernel-tests/qemu/xpm-smoke.py esp` |
 | `/bin/job` | `job-smoke.py` | `JOB` | `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo. | Nada. | `python3 repos/kernel-tests/qemu/job-smoke.py esp` |
 | builtin `dyn` + `/usr/bin/hello-dyn` + `ld.so` + libc | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv, entrada en `ld.so` y salida `hello dynamic`. | Closure dinámica de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/dyn-smoke.py esp` |
 | builtin `bash` + `/usr/bin/bash` + coreutils | `bash-smoke.py` | `BASH` (especial) | bash dinámico, pipe hacia `cat`, `ls`/`head` y salida 0. | Closure de bash/coreutils de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/bash-smoke.py esp` |
@@ -197,16 +214,21 @@ Pasos, en orden:
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar.
 4. virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt,
-   fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, job,
-   dyn, bash, pty, ptyjob y pthread, todos con `ACCEL=tcg` y el mismo
-   `TIMEOUT` (salvo partition, que usa un timeout por arranque MBR/GPT).
+   fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist,
+   xpm, job, dyn, bash, pty, ptyjob y pthread, todos con `ACCEL=tcg` y el mismo
+   `TIMEOUT` (salvo partition, que usa un timeout por arranque MBR/GPT, persist,
+   que lo aplica por arranque, y xpm, cuyo script define 240 s por defecto
+   aunque la matriz le pasa su `TIMEOUT`).
    `fsmeta` va después de `filemap` y antes de `fsat`; no hace preflight de
    busybox, así que si falta el fixture falla en vez de omitirse. `fsat`,
-   `xattrflock`, `mknod`, `net`, `tcp` y `9p` van entre `fsmeta` y `job`;
-   `net`/`tcp` usan virtio-net legacy, la red user-mode de QEMU y los puertos
-   45678/45679 del host, y no necesitan busybox ni `cache/rootfs`. `9p` usa
-   virtio-9p legacy, ejecuta la fase de lectura y la fase RW y no hace preflight
-   de busybox: `bb` y `bb sh` son obligatorios y, sin `/bin/busybox`, falla.
+   `xattrflock`, `mknod`, `net`, `tcp`, `9p`, `persist` y `xpm` van entre
+   `fsmeta` y `job`; `net`/`tcp` usan virtio-net legacy, la red user-mode de
+   QEMU y los puertos 45678/45679 del host, y no necesitan busybox ni
+   `cache/rootfs`. `9p` usa virtio-9p legacy, ejecuta la fase de lectura y la
+   fase RW y no hace preflight de busybox: `bb` y `bb sh` son obligatorios y,
+   sin `/bin/busybox`, falla. `persist` reutiliza virtio-9p legacy con dos
+   arranques y requiere busybox. `xpm` requiere el fixture externo
+   `cache/xpm/xpm-local`; la matriz lo omite si falta.
 5. Screenshot con `cargo xtask screenshot` salvo `SCREENSHOT=0`.
 
 Los logs de boot quedan en `target/kernel-tests/boot-smoke-tcg.log` y
@@ -221,11 +243,13 @@ Variables de control:
 
 - `SCREENSHOT`, `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`,
   `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`,
-  `TCP`, `NINEP`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`,
-  `EXT4`, `PARTITION`: `1` por defecto; `0` omite el paso.
+  `TCP`, `NINEP`, `PERSIST`, `XPM`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`,
+  `PTHREAD`, `VIRTIO`, `EXT4`, `PARTITION`: `1` por defecto; `0` omite el paso.
 - `KVM`: `1` por defecto; `0` evita el boot KVM aunque exista `/dev/kvm`.
 - `TIMEOUT`: segundos por sesión (60 por defecto; `fsmeta-smoke.py`,
-  `net-smoke.py`, `tcp-smoke.py` y `9p-smoke.py` usan 90 si no se define).
+  `net-smoke.py`, `tcp-smoke.py` y `9p-smoke.py` usan 90 si no se define;
+  `persist-smoke.py` lo aplica por arranque y `xpm-smoke.py` usa 240 cuando no
+  se define, aunque la matriz le pasa su `TIMEOUT`).
 - `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`: binario y firmware alternativos.
 
 Tiempos orientativos en una máquina de desarrollo (no son un contrato):
@@ -235,7 +259,7 @@ Tiempos orientativos en una máquina de desarrollo (no son un contrato):
 | Boot TCG | 10-25 s |
 | Boot KVM | 3-10 s |
 | Shell, ash, signal, poll, pty, ptyjob o bash | 10-40 s |
-| preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, job, dyn o pthread | 10-35 s |
+| preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, job, dyn o pthread | 10-35 s |
 | virtio, ext4, partition u overlay | 15-60 s |
 | Screenshot | 10-20 s |
 | Matriz completa en TCG | varios minutos |
@@ -253,8 +277,9 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
   `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`, `filemap-smoke: OK`,
   `fsmeta-smoke: OK`, `fsat-smoke: OK`, `xattrflock-smoke: OK`,
   `mknod-smoke: OK`, `net-smoke: OK`, `tcp-smoke: OK`, `9p-smoke: OK`,
-  `job-smoke: OK`, `dyn-smoke: OK`, `bash-smoke: OK`, `pty-smoke: OK`,
-  `ptyjob-smoke: OK`, `pthread-smoke: OK`
+  `persist-smoke: OK`, `xpm-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`,
+  `bash-smoke: OK`, `pty-smoke: OK`, `ptyjob-smoke: OK`,
+  `pthread-smoke: OK`
 - `virtio-smoke: OK`, `ext4-smoke: OK`, `partition-smoke: OK`,
   `overlay-smoke: OK`
 - `screenshot: OK`
@@ -271,7 +296,11 @@ Los pasos que se omiten por falta de fixture o herramienta imprimen
 completa: si el paso era obligatorio para la fase, instala el fixture o la
 herramienta y repite. `fsmeta` es la excepción: no se omite si falta el fixture
 busybox y falla con `fsmeta-smoke: FAILED`. `9p` tampoco se omite si falta
-busybox: `bb stat` es obligatorio y el smoke falla en ese paso. Si falta
+busybox: `bb stat` es obligatorio y el smoke falla en ese paso. `xpm` se omite
+en la matriz si falta `cache/xpm/xpm-local`, pero el smoke individual no hace
+preflight y falla si la imagen no lleva `/usr/opt/xpm` o `/bin/busybox`.
+`persist` se omite si falta busybox; si el fixture existe pero la imagen no lo
+lleva, falla. Si falta
 `python3`, la matriz omite los pasos con un aviso; la excepción es
 `INTERACTIVE=1` explícito, que falla porque el usuario pidió ese paso. El gate
 de merge de `ci/README.md` exige, además de la matriz, `fmt`, `clippy`, los
@@ -297,6 +326,8 @@ tests de host, el build UEFI offline y el screenshot.
 | Validar UDP (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | Validar TCP cliente (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | Validar 9p read-write (F3.3-c) | `tecnica/03-smokes.md` §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
+| Validar la instalación local de `xpm` (F3.4) | `tecnica/03-smokes.md` §27 y `qemu/README.md`. | `qemu/xpm-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-smoke.py esp` |
+| Validar el overlay persistente `/persist` (F3.4) | `tecnica/03-smokes.md` §28 y `qemu/README.md`. | `qemu/persist-smoke.py` | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
 | Añadir un smoke | `estructura.md` §3 y `qemu/README.md`. | `qemu/matrix-smoke.sh` y `ci/README.md` | `SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh` |
 | Depurar un fallo en QEMU/TCG | `qemu/README.md` (requisitos) y este documento §4. | Log en `target/kernel-tests/` | `SERIAL_LOG=serial.log ACCEL=tcg TIMEOUT=90 python3 repos/kernel-tests/qemu/<smoke>.py esp` |
 | Preparar la closure dinámica | `userland/README.md`, sección Build. | `userland/build.sh` | `bash repos/kernel-tests/userland/build.sh` y `cargo xtask image` |
@@ -324,7 +355,7 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **989 tests** en el workspace (**403** en `kernel`,
+A fecha de este corte suma **994 tests** en el workspace (**403** en `kernel`,
 **156** en `kernel-fs` y **39** en `kernel-drivers`; `kernel-tests` no tiene
 tests de host propios). El recuento cambia con cada bloque y no es un contrato
 de este repo.
@@ -335,9 +366,12 @@ empaquetar.
 `userland/build.sh` compila los fixtures Rust con `rustc` y el target
 `x86_64-unknown-none`, compila `pthread.c` con `gcc`/`cc -O2 -pthread` cuando
 existen compilador y `cache/rootfs`, copia la closure dinámica mínima de esa
-cache y verifica el `newc` resultante. Los fixtures opcionales no se versionan:
-busybox se deja en `userland/build/busybox` y `pthread.elf` se genera en el
-mismo directorio.
+cache y verifica el `newc` resultante. Si existe `cache/xpm/xpm-local`, copia
+el binario `xpm`, sus bibliotecas y el paquete `.xp` a `/usr/opt/xpm`, junto
+con el script versionado `userland/xpm-local.sh`; sin esa cache el cpio sigue
+siendo válido y la matriz omite el smoke `xpm`. Los fixtures opcionales no se
+versionan: busybox se deja en `userland/build/busybox` y `pthread.elf` se
+genera en el mismo directorio.
 
 No ejecutes `cargo test -p kernel-tests`: el repo no es un crate. Sus pruebas
 son los smokes de `qemu/` y la matriz.
@@ -379,6 +413,15 @@ Límites actuales de la cobertura:
   bloque se cubren con `/dev/vda1` y el montaje por fuente en
   `partition-smoke.py` (con busybox); no hay nodos de carácter/socket ni `dev_t`
   reales.
+- La instalación local de `xpm` (`xpm-smoke.py`) está verde con el binario
+  dinámico de `cache/xpm/xpm-local`: ejercita el cargador high-PIE grande,
+  `fsync`/`fdatasync`, `futimens` vía `utimensat` con `UTIME_NULL`, los flags de
+  `getrandom` y la colocación concurrente de `mmap`. No cubre `xpm-aur`,
+  repositorios remotos, firmas de base de datos ni sincronización de red; el
+  fixture es externo y la matriz omite el paso si falta.
+- El overlay persistente `/persist` (`persist-smoke.py`) se apoya en un share 9p
+  y dos arranques; no sustituye a ext4 RW ni a virtio-fs y requiere busybox
+  (`bb sh`).
 - Los fixtures opcionales (busybox, `pthread.elf`) reducen la cobertura cuando
   faltan y la matriz los omite con un aviso, salvo `fsmeta` y `9p`, que fallan
   si falta busybox. La closure dinámica de `cache/rootfs` no es opcional para
@@ -388,12 +431,13 @@ Deuda y próximos pasos, en orden:
 
 1. F2 restante: `/dev/tty` por PTY y detalles de `rseq`/`pselect`; la page
    cache compartida y el job control de PTY de F2.1 ya están cubiertos.
-2. F3.3-a/b/c cerrados: nodos de bloque (`partition-smoke.py`), 9p RO y 9p RW
-   (`9p-smoke.py`). Siguiente: ext4 RW, virtio-fs, `xpm`/`xpm-aur` y la deuda de
-   servidor TCP. En metadatos queda `O_RDWR` sobre FIFO, nodos de
-   carácter/bloque/socket, rename de directorios sobre overlay, `dirfd` con ruta
-   obsoleta y `fcntl` locks; en red, `O_NONBLOCK`, `listen`/`accept`,
-   retransmisión y red externa.
+2. F3.3-a/b/c y F3.4 cerrados: nodos de bloque (`partition-smoke.py`), 9p RO y
+   9p RW (`9p-smoke.py`), instalación local de `xpm` (`xpm-smoke.py`) y overlay
+   persistente `/persist` (`persist-smoke.py`). Siguiente: ext4 RW, virtio-fs,
+   `xpm-aur`, servidor de red/DHCP y sincronización de red. En metadatos queda
+   `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de directorios
+   sobre overlay, `dirfd` con ruta obsoleta y `fcntl` locks; en red,
+   `O_NONBLOCK`, `listen`/`accept`, retransmisión y red externa.
 3. Aparcado de F1: SMP, higher-half y crecimiento del heap por frames.
 4. Añadir LTP subset, `strace` diff, syzkaller y la matriz ampliada (SMP, RAM,
    NVMe, UKI) en nightly, según `ci/README.md`.
@@ -418,7 +462,10 @@ Mantenimiento del índice:
   el archivo de dominio de `tecnica/`, `userland/README.md` (si trae fixture) y
   `ci/README.md`.
 - Al cambiar un fixture o la closure dinámica, actualiza `userland/README.md` y
-  la columna «Requiere además».
+  la columna «Requiere además». El bundle `cache/xpm/xpm-local` y
+  `userland/xpm-local.sh` se documentan en `userland/README.md` y en `§3` de
+  este documento; el layout de `/persist` y su verificación en el host, en
+  `tecnica/03-smokes.md`.
 - Al cerrar un bloque, corrige el estado en §2 y en los documentos de diseño;
   no dejes una nota de fase antigua como si fuera el estado actual.
 - Mantén los enlaces relativos y comprueba que existen; no enlaces a rutas

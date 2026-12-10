@@ -15,15 +15,23 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `cargo xtask image` la genera en `esp/` en la raíz del workspace.
 - `python3` para los smokes interactivos, virtio, ext4, partition, overlay,
   ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock,
-  mknod, net, tcp, 9p, job, dyn, bash, pty, ptyjob y pthread. `matrix-smoke.sh`
-  los omite con un aviso si falta, salvo que se haya pedido explícitamente el
-  paso interactivo.
+  mknod, net, tcp, 9p, persist, xpm, job, dyn, bash, pty, ptyjob y pthread.
+  `matrix-smoke.sh` los omite con un aviso si falta, salvo que se haya pedido
+  explícitamente el paso interactivo.
 - Red user-mode de QEMU y los puertos 45678 (UDP) y 45679 (TCP) libres en el
   host para `net-smoke.py` y `tcp-smoke.py`. No hace falta conexión externa:
   QEMU asigna `10.0.2.15/24` al guest y publica la puerta de enlace `10.0.2.2`.
-- QEMU con `virtio-9p-pci` para `9p-smoke.py`; usa un share temporal read-write,
-  lo verifica en el host tras cerrar QEMU y no necesita herramientas de imagen
-  ni root.
+- QEMU con `virtio-9p-pci` para `9p-smoke.py` y `persist-smoke.py`; usan un
+  share temporal read-write y lo verifican en el host. `persist-smoke.py` hace
+  dos arranques y necesita busybox (`bb sh`); la matriz lo omite si falta el
+  fixture o `python3`.
+-   `cache/xpm/xpm-local` (fixture externo del workspace) para `xpm-smoke.py`:
+  aporta `bin/xpm`, las bibliotecas de `lib/` y el paquete `share/*.xp`; el
+  script `userland/xpm-local.sh` sí está versionado. `build.sh` copia el bundle
+  a `/usr/opt/xpm`. El smoke ejecuta `bb sh`, así que necesita busybox. Si el
+  directorio no existe, `build.sh` genera el cpio sin él y la matriz omite
+  `xpm`; el smoke individual no hace preflight y falla si la imagen no lleva el
+  bundle o `/bin/busybox`.
 - `gcc` o `cc` (opcional) para compilar el fixture C `userland/pthread.c` con
   `-O2 -pthread`; sin compilador, `build.sh` lo omite con el aviso
   `pthread: fixture omitido (sin gcc)` y la matriz omite el paso pthread.
@@ -72,6 +80,8 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 | `net-smoke.py` | UDP sobre virtio-net legacy y red user-mode (F3.2): `socket`, `bind` efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con ping/pong; exige `net: ok` y `net: status=0` y que el servidor reciba el datagrama. Requiere el puerto UDP 45678 libre. | No |
 | `tcp-smoke.py` | TCP cliente sobre virtio-net legacy y red user-mode (F3.2): `socket`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige `tcp: ok` y `tcp: status=0` y que el servidor reciba el `ping`. Requiere el puerto TCP 45679 libre. | No |
 | `9p-smoke.py` | 9p read-write sobre virtio-9p legacy (F3.3-c): share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`, `bb stat -c %F` (`regular file`), fase RW (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate) y verificación del share en el host. | Sí (`bb` y `bb sh`; sin busybox falla) |
+| `persist-smoke.py` | Overlay persistente `/persist` sobre 9p (F3.4): dos arranques sobre el mismo share `host0`, escritura de `/persist/file.txt`, comprobación de `root/upper/file.txt` y `root/lower` en el host y lectura tras el reinicio; exige `kernel: persist overlay ok` en ambos arranques. | Sí (`bb sh`; la matriz lo omite si falta el fixture o `python3`) |
+| `xpm-smoke.py` | Instalación local de `xpm` (F3.4): `bb sh /usr/opt/xpm/xpm-local.sh`, `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, symlink `xaudit-link -> xaudit-hello`, payload `payload` y `XPM-SMOKE-DONE`. | Sí (`bb sh`); además, fixture externo `cache/xpm/xpm-local`; la matriz omite el paso si falta y el smoke individual falla sin el bundle |
 | `job-smoke.py` | Job control con `job`: `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo; exige `job: ok` y `job: status=0`. | No |
 | `dyn-smoke.py` | Bloque 3: `dyn` ejecuta `/usr/bin/hello-dyn` (`ET_DYN` con `PT_INTERP` a `ld.so`); exige `hello dynamic` y `dyn: status=0` y falla con un mensaje claro si el cpio no lleva la closure dinámica. | No |
 | `bash-smoke.py` | Bloque 4: `bash` ejecuta `/usr/bin/bash -c` con `echo` y un pipeline hacia `cat`; exige `bash-ok`, `pipe-ok` y `bash: status=0` y falla con un mensaje claro si el cpio no lleva bash/readline/coreutils. | No |
@@ -87,20 +97,25 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 `matrix-smoke.sh` ejecuta, en este orden: boot TCG, boot KVM si `/dev/kvm` está
 disponible, virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
 preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
-job, dyn, bash, pty, ptyjob, pthread y screenshot. El paso fsmeta va después del
+persist, xpm, job, dyn, bash, pty, ptyjob, pthread y screenshot. El paso fsmeta va después del
 filemap y antes de fsat: se ejecuta por defecto (`FSMETA=1`), usa `ACCEL=tcg` y
 el mismo `TIMEOUT`, se omite con `FSMETA=0` o si falta `python3`, y falla si
 falta el script o si la imagen no lleva los applets de metadatos (no hace
-preflight de busybox). Los pasos fsat, xattrflock, mknod, net, tcp y 9p van
-entre fsmeta y job, se ejecutan por defecto (`FSAT=1`, `XATTRFLOCK=1`,
-`MKNOD=1`, `NET=1`, `TCP=1`, `NINEP=1`), usan `ACCEL=tcg` y el mismo
+preflight de busybox). Los pasos fsat, xattrflock, mknod, net, tcp, 9p,
+persist y xpm van entre fsmeta y job, se ejecutan por defecto (`FSAT=1`,
+`XATTRFLOCK=1`, `MKNOD=1`, `NET=1`, `TCP=1`, `NINEP=1`, `PERSIST=1`,
+`XPM=1`), usan `ACCEL=tcg` y el mismo
 `TIMEOUT`, se omiten con `0` o si falta `python3`, y fallan si falta el script
 o si el guest reporta `fsat: fail`/`xattrflock: fail`/`mknod: fail`/`net:
 fail`/`tcp: fail`, falla la fase RW o no llegan los marcadores de 9p. `net` y
 `tcp` usan virtio-net legacy y la red user-mode de QEMU; requieren los puertos
 45678/45679 libres y no necesitan busybox ni `cache/rootfs`. `9p` usa
 virtio-9p legacy, no necesita `cache/rootfs` y usa `bb`/`bb sh`, así que sin
-busybox falla; la fase RW se contrasta en el share del host.
+busybox falla; la fase RW se contrasta en el share del host. `persist` usa el
+mismo virtio-9p legacy, hace dos arranques, exige busybox y la matriz lo omite
+si falta el fixture o `python3`. `xpm` requiere el fixture externo
+`cache/xpm/xpm-local`; la matriz lo omite si falta, mientras que el smoke
+individual falla si la imagen no lleva el bundle en `/usr/opt/xpm`.
 El paso partition se ejecuta por defecto (`PARTITION=1`) tras ext4, usa
 `ACCEL=tcg` y el mismo `TIMEOUT` por arranque, y requiere `sfdisk`, `sgdisk`,
 `mkfs.ext4` y un kernel que lea la tabla y monte la primera partición en
@@ -159,6 +174,8 @@ python3 repos/kernel-tests/qemu/mknod-smoke.py
 python3 repos/kernel-tests/qemu/net-smoke.py
 python3 repos/kernel-tests/qemu/tcp-smoke.py
 python3 repos/kernel-tests/qemu/9p-smoke.py
+python3 repos/kernel-tests/qemu/persist-smoke.py
+python3 repos/kernel-tests/qemu/xpm-smoke.py
 python3 repos/kernel-tests/qemu/job-smoke.py
 python3 repos/kernel-tests/qemu/dyn-smoke.py
 python3 repos/kernel-tests/qemu/bash-smoke.py
@@ -192,6 +209,8 @@ python3 mknod-smoke.py ../esp
 python3 net-smoke.py ../esp
 python3 tcp-smoke.py ../esp
 python3 9p-smoke.py ../esp
+python3 persist-smoke.py ../esp
+python3 xpm-smoke.py ../esp
 python3 job-smoke.py ../esp
 python3 dyn-smoke.py ../esp
 python3 bash-smoke.py ../esp
@@ -214,8 +233,8 @@ consola cruda).
 defecto propio. `matrix-smoke.sh` añade `KVM`, `VIRTIO`, `EXT4`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`,
-`JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y `SCREENSHOT`; cada uno se
-omite con `0`. `BASH` es una
+`PERSIST`, `XPM`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
+`SCREENSHOT`; cada uno se omite con `0`. `BASH` es una
 variable especial de bash, así que el script recupera el valor exportado desde
 `/proc/$$/environ`; para omitir el paso hay que pasarla en el entorno
 (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`).
@@ -251,6 +270,15 @@ defecto en el script (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no
 necesita `mkfs` ni `cache/rootfs` y no hace preflight de busybox: `bb` y
 `bb sh` son obligatorios y, sin `/bin/busybox`, falla. La fase RW se verifica
 en el share del host tras cerrar QEMU.
+`persist-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional; acumula los
+dos arranques), aplica `TIMEOUT` por arranque (60 s por defecto), se omite si
+falta el fixture busybox y falla si el fixture existe pero la imagen no lleva
+`/bin/busybox`.
+`xpm-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s por
+defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita busybox
+(`bb sh`) y no hace preflight del bundle: si la imagen no lleva `/usr/opt/xpm`
+o `/bin/busybox`, falla; la matriz omite el paso si falta
+`cache/xpm/xpm-local`.
 `interactive-smoke.py` añade `BUSYBOX` (`0` por defecto; `1` ejecuta la
 secuencia busybox si existe el fixture).
 

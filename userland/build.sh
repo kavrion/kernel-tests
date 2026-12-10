@@ -284,6 +284,28 @@ else
 fi
 
 echo
+# Optional xpm local-install bundle: cache/xpm/xpm-local contains the pristine
+# dynamically linked xpm binary, its runtime libraries and a tiny .xp package.
+xpm_bundle="$workspace_root/cache/xpm/xpm-local"
+xpm_included=0
+if [[ -d "$xpm_bundle" ]]; then
+    mkdir -p build/initramfs-root/usr/opt/xpm/bin build/initramfs-root/usr/opt/xpm/lib \
+        build/initramfs-root/usr/opt/xpm/share
+    cp "$xpm_bundle/bin/xpm" build/initramfs-root/usr/opt/xpm/bin/xpm
+    cp "$xpm_bundle/lib/liblzma.so.5" build/initramfs-root/usr/opt/xpm/lib/
+    cp "$xpm_bundle/lib/libbz2.so.1.0" build/initramfs-root/usr/opt/xpm/lib/
+    cp "$xpm_bundle/lib/libgcc_s.so.1" build/initramfs-root/usr/opt/xpm/lib/
+    cp "$xpm_bundle/share/xaudit-hello-1.0.0-1-x86_64.xp" \
+        build/initramfs-root/usr/opt/xpm/share/
+    cp "$script_dir/xpm-local.sh" build/initramfs-root/usr/opt/xpm/xpm-local.sh
+    chmod 0755 build/initramfs-root/usr/opt/xpm/bin/xpm \
+        build/initramfs-root/usr/opt/xpm/xpm-local.sh
+    xpm_included=1
+    echo "xpm: cache/xpm/xpm-local -> /usr/opt/xpm"
+else
+    echo "xpm: cache/xpm/xpm-local no existe; sin smoke xpm"
+fi
+
 echo "== cpio =="
 if command -v bsdcpio >/dev/null 2>&1; then
     (cd build/initramfs-root && find . -mindepth 1 -printf "%P\0" \
@@ -409,6 +431,9 @@ echo "contenido del initramfs:"
 printf '%s\n' "$CPIO_ENTRIES"
 
 required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod bin/net bin/tcp)
+if [[ "$xpm_included" == "1" ]]; then
+    required_entries+=(usr/opt/xpm/bin/xpm usr/opt/xpm/xpm-local.sh usr/opt/xpm/share/xaudit-hello-1.0.0-1-x86_64.xp)
+fi
 if [[ "$busybox_included" == "1" ]]; then
     required_entries+=(bin/busybox)
 fi

@@ -82,6 +82,13 @@ matriz y el caso especial de `BASH` están en
 - `9p-smoke.py` crea un share temporal en `TMPDIR`, ejecuta la fase de lectura
   y la fase RW, lo inspecciona en el host al cerrar QEMU, lo borra al terminar y
   limpia el tmpfile de variables OVMF; no usa loop, `mkfs` ni root.
+- `persist-smoke.py` crea un share temporal en `TMPDIR`, arranca QEMU dos veces
+  contra el mismo share, verifica `root/upper/file.txt` en el host y limpia
+  share y variables OVMF; requiere busybox.
+- `xpm-smoke.py` arranca la ESP y ejecuta el script `/usr/opt/xpm/xpm-local.sh`.
+  El bundle `cache/xpm/xpm-local` es un fixture externo que `userland/build.sh`
+  copia al initramfs; la matriz omite el paso si falta, pero el smoke individual
+  no hace preflight y falla si la imagen no lo lleva.
 - `ext4-smoke.py` y `partition-smoke.py` usan `mkfs.ext4`; el segundo usa
   `mkfs.ext4 -E offset` para formatear dentro de la partición sin loop ni root.
 - `partition-smoke.py` usa `sfdisk` (util-linux) para MBR y `sgdisk` (gdisk)
@@ -96,7 +103,8 @@ matriz y el caso especial de `BASH` están en
   `filemap: cpio skip` cuando el kernel todavía no monta el `CpioFs` en `/usr`.
 - Los smokes no descargan fixtures: `busybox` y `pthread.elf` son opcionales y
   los genera o deja el usuario; `userland/build.sh` empaqueta la closure de
-  `cache/rootfs`. El detalle está en [03-smokes.md](03-smokes.md).
+  `cache/rootfs` y, si existe, el bundle `cache/xpm/xpm-local` con el script
+  versionado `xpm-local.sh`. El detalle está en [03-smokes.md](03-smokes.md).
 
 ## 6. Depuración de la consola
 

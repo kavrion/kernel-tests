@@ -45,6 +45,10 @@
 #                python3 is missing it is skipped)
 #   NINEP       (default 1; 0 skips the virtio-9p read-write mount smoke; when
 #                python3 is missing it is skipped)
+#   XPM         (default 1; 0 skips the local xpm install smoke; when python3
+#                or the cache/xpm bundle is missing it is skipped)
+#   PERSIST     (default 1; 0 skips the persistent 9p overlay reboot smoke; it
+#                is also skipped when python3 or the busybox fixture is missing)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
 #                python3 is missing it is skipped; it fails on a kernel whose
 #                loader does not handle PT_INTERP yet)
@@ -79,7 +83,7 @@
 #                filemap-smoke.py, fsmeta-smoke.py, fsat-smoke.py,
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
 #                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py and
-#                pthread-smoke.py)
+#                pthread-smoke.py; persist-smoke.py applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -112,6 +116,8 @@ MKNOD="${MKNOD:-1}"
 NET="${NET:-1}"
 TCP="${TCP:-1}"
 NINEP="${NINEP:-1}"
+XPM="${XPM:-1}"
+PERSIST="${PERSIST:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
 PTYJOB="${PTYJOB:-1}"
@@ -593,6 +599,51 @@ else
       exit 1
     fi
     echo "matrix-smoke: 9p smoke OK"
+  fi
+fi
+
+if [[ "$PERSIST" == "0" ]]; then
+  echo "matrix-smoke: persist smoke skipped (PERSIST=0)"
+else
+  persist_smoke="$script_dir/persist-smoke.py"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  if [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: persist smoke skipped (busybox fixture missing: $busybox_fixture)"
+  elif [[ ! -f "$persist_smoke" ]]; then
+    echo "matrix-smoke: missing persist-smoke.py at $persist_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: persist smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: persist smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$persist_smoke" "$image"; then
+      echo "matrix-smoke: persist smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: persist smoke OK"
+  fi
+fi
+
+if [[ "$XPM" == "0" ]]; then
+  echo "matrix-smoke: xpm smoke skipped (XPM=0)"
+else
+  xpm_smoke="$script_dir/xpm-smoke.py"
+  if [[ ! -f "$xpm_smoke" ]]; then
+    echo "matrix-smoke: missing xpm-smoke.py at $xpm_smoke" >&2
+    exit 1
+  elif [[ ! -d "$script_dir/../../../cache/xpm/xpm-local" ]]; then
+    echo "matrix-smoke: xpm smoke skipped (cache/xpm/xpm-local missing)"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: xpm smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: xpm smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$xpm_smoke" "$image"; then
+      echo "matrix-smoke: xpm smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: xpm smoke OK"
   fi
 fi
 
