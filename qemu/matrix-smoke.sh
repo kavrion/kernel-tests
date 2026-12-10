@@ -43,6 +43,8 @@
 #                missing it is skipped)
 #   TCP         (default 1; 0 skips the TCP client/virtio-net smoke; when
 #                python3 is missing it is skipped)
+#   NINEP       (default 1; 0 skips the virtio-9p read-only mount smoke; when
+#                python3 is missing it is skipped)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
 #                python3 is missing it is skipped; it fails on a kernel whose
 #                loader does not handle PT_INTERP yet)
@@ -109,6 +111,7 @@ XATTRFLOCK="${XATTRFLOCK:-1}"
 MKNOD="${MKNOD:-1}"
 NET="${NET:-1}"
 TCP="${TCP:-1}"
+NINEP="${NINEP:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
 PTYJOB="${PTYJOB:-1}"
@@ -570,6 +573,26 @@ else
       exit 1
     fi
     echo "matrix-smoke: tcp smoke OK"
+  fi
+fi
+
+if [[ "$NINEP" == "0" ]]; then
+  echo "matrix-smoke: 9p smoke skipped (NINEP=0)"
+else
+  ninep_smoke="$script_dir/9p-smoke.py"
+  if [[ ! -f "$ninep_smoke" ]]; then
+    echo "matrix-smoke: missing 9p-smoke.py at $ninep_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: 9p smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: 9p smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$ninep_smoke" "$image"; then
+      echo "matrix-smoke: 9p smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: 9p smoke OK"
   fi
 fi
 

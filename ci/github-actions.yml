@@ -2,12 +2,14 @@
 # This file is documentation: it is not wired or live-tested in this repo.
 #
 # F0/L0 covers host tests, an offline UEFI build, a QEMU/OVMF boot smoke, the
-# virtio, interactive, ash (when the fixture exists; includes fd redirection),
-# signal, poll/epoll, timer-preemption, FPU/SSE2, high-user-region,
-# file-backed-mmap/CpioFs, dynamic hello-dyn/ld.so, bash/coreutils,
-# PTY/bash -i and pthread create/join/mutex/cond smokes, and the framebuffer
-# screenshot check. The pthread fixture is built only when gcc/cc and
-# cache/rootfs exist; otherwise matrix-smoke.sh skips it with a warning.
+# virtio, ext4, partition, overlay, interactive, ash (when the fixture exists;
+# includes fd redirection), signal, poll/epoll, timer-preemption, FPU/SSE2,
+# high-user-region, file-backed-mmap/CpioFs, fsmeta, fsat, xattrflock, mknod,
+# net UDP, tcp client, 9p read-only, job-control, dynamic hello-dyn/ld.so,
+# bash/coreutils, PTY/bash -i and pthread create/join/mutex/cond smokes, and
+# the framebuffer screenshot check. The pthread fixture is built only when
+# gcc/cc and cache/rootfs exist; otherwise matrix-smoke.sh skips it with a
+# warning.
 # KVM is exercised by matrix-smoke.sh when the runner exposes /dev/kvm
 # (self-hosted); GitHub-hosted runners do not.
 # The Rust version below matches rust-toolchain.toml (1.100.0).
@@ -121,10 +123,11 @@ jobs:
       - name: Build and stage ESP
         run: cargo xtask image --release
       - name: Boot smoke (TCG, plus KVM if /dev/kvm exists)
-        # matrix-smoke.sh also runs virtio, interactive, ash (with
-        # redirections), signal, poll/epoll, preempt, fpu, high, filemap,
-        # fsmeta, fsat, xattrflock, mknod, net, tcp, job, dyn, bash, pty,
-        # ptyjob and pthread (skipped when the C fixture is absent).
+        # matrix-smoke.sh also runs virtio, ext4, partition, overlay,
+        # interactive, ash (with redirections), signal, poll/epoll, preempt,
+        # fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
+        # job, dyn, bash, pty, ptyjob and pthread (skipped when the C fixture
+        # is absent).
         run: bash repos/kernel-tests/qemu/matrix-smoke.sh
       - name: Upload boot logs
         if: always()

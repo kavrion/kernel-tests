@@ -31,13 +31,14 @@ script; este catálogo resume el contrato y los marcadores.
 | mknod | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre FIFO, EOF y limpieza. | Nada; `bin/mknod` se empaqueta siempre. |
 | net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`. | Servidor UDP en `0.0.0.0:45678` y puerto libre. |
 | tcp | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre. | Servidor TCP en `0.0.0.0:45679` y puerto libre. |
+| 9p | `9p-smoke.py` | `NINEP` | 9p de solo lectura sobre virtio-9p legacy: `ls`/`cat` de `/host`, `subdir/nested.txt`, tipo regular con `bb stat` y marcador `9p-ok`. | QEMU con `virtio-9p-pci`; busybox para `bb stat` (sin él falla). |
 | job | `job-smoke.py` | `JOB` | `SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED` y `SIGKILL` por grupo. | Nada. |
 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | Job control de `bash -i` sobre PTY. | `bin/ptyjob` y closure de bash. |
 | dyn | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv y `ld.so`. | Closure dinámica de `cache/rootfs`. |
 | bash | `bash-smoke.py` | `BASH` (especial) | bash y coreutils dinámicos con pipe. | Closure de bash/coreutils. |
 | pty | `pty-smoke.py` | `PTY` | `/dev/ptmx`, `/dev/pts/N`, ioctls y `bash -i`. | `bin/pty` y closure de bash. |
 | pthread | `pthread-smoke.py` | `PTHREAD` | Hilos, mutex, condición y futex compartido. | `gcc`/`cc` y `cache/rootfs`; si falta el fixture, se omite. |
-| partition | `partition-smoke.py` | `PARTITION` | MBR/GPT y primera partición ext4 en `/mnt`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; si falta alguno, se omite. |
+| partition | `partition-smoke.py` | `PARTITION` | MBR/GPT, primera partición ext4 en `/mnt` y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; si falta alguno, se omite. Busybox es opcional. |
 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8. | `cargo`, QEMU/OVMF y `esp/`. |
 
 ## 2. Boot (`boot-smoke.sh`)
@@ -729,8 +730,8 @@ un kernel sin hilos reales: falla con `pthread: fail` o marcadores ausentes.
 
 ## 25. Partition (`partition-smoke.py`)
 
-**Qué valida.** Prepara el bloque extra de F3 (tabla MBR/GPT y montaje de la
-primera partición). Crea dos imágenes temporales de 32 MiB: una MBR con
+**Qué valida.** La tabla MBR/GPT, el montaje de la primera partición y los
+nodos de bloque de F3.3-a. Crea dos imágenes temporales de 32 MiB: una MBR con
 `sfdisk --quiet --label dos` y el script `start=2048,size=32768,type=83`, y
 otra GPT con `sgdisk -o -n 1:2048:32767 -t 1:8300`. Ambas se formatean en el
 mismo fichero con
@@ -743,18 +744,61 @@ el offset de la partición.
 Arranca QEMU/OVMF con `-drive if=none,id=disk,file=<img>,format=raw` y
 `-device virtio-blk-pci,disable-modern=on,drive=disk`, espera `kernel> `, envía
 `ls /mnt` (exige `hello.txt` y `subdir`), `cat /mnt/hello.txt` (exige
-`hello from partition`) y el prompt siguiente, y anuncia
-`partition-smoke: MBR OK` y `partition-smoke: GPT OK`. Usa un `TIMEOUT` por
-arranque; si se define `SERIAL_LOG`, escribe los dos flujos en orden. Limpia
-siempre imágenes, árbol y variables OVMF. Si falta `sfdisk`, `sgdisk` o
-`mkfs.ext4`, imprime `partition-smoke: skipped (...)` y sale con 0.
+`hello from partition`) y el prompt siguiente. Si el initramfs contiene
+`/bin/busybox`, conduce además la interfaz de bloque con `bb`:
 
-**Estado.** Requiere que el kernel integre
-`kernel-fs::partition::read_partitions` y monte la primera partición en `/mnt`;
-con ese soporte es un gate. Limitación: solo cubre una partición primaria en
-MBR (sin extendidas/lógicas) y la primera entrada GPT, en lectura.
+- `bb stat -c %F /dev/vda1` exige `block special file`.
+- `bb stat -c %t:%T /dev/vda1` solo exige `bb: status=0`; `0:0` es válido.
+- `bb mkdir -p /mnt2`, `bb mount -n -t ext4 /dev/vda1 /mnt2`,
+  `bb cat /mnt2/hello.txt` (exige `hello from partition`) y
+  `bb umount -n /mnt2`; cada comando exige `bb: status=0`.
 
-## 26. Screenshot (`cargo xtask screenshot`)
+Sin busybox, esos checks se omiten con un aviso y los de `/mnt` siguen
+corriendo. Anuncia `partition-smoke: MBR OK`, `partition-smoke: GPT OK` y
+`partition-smoke: OK`. Usa un `TIMEOUT` por arranque; si se define
+`SERIAL_LOG`, escribe los dos flujos en orden. Limpia siempre imágenes, árbol y
+variables OVMF. Si falta `sfdisk`, `sgdisk` o `mkfs.ext4`, imprime
+`partition-smoke: skipped (...)` y sale con 0.
+
+**Estado.** El kernel debe integrar `kernel-fs::partition::read_partitions` y
+montar la primera partición en `/mnt`; con busybox, además, debe exponer
+`/dev/vda1` como block special file y aceptar el montaje por fuente. F3.3-a
+cierra ese camino. Limitación: solo cubre una partición primaria en MBR (sin
+extendidas/lógicas) y la primera entrada GPT, en lectura; los nodos de bloque
+se limitan a `/dev/vda1`.
+
+## 26. 9p (`9p-smoke.py`)
+
+**Qué valida.** El montaje 9p de solo lectura de F3.3-b sobre virtio-9p legacy.
+Crea un share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
+`subdir/nested.txt` (`nested\n`), arranca QEMU/OVMF con
+`-fsdev local,id=fsdev0,path=<share>,security_model=none` y
+`-device virtio-9p-pci,fsdev=fsdev0,mount_tag=host0,disable-legacy=off,disable-modern=on`,
+espera `kernel> ` y comprueba, en orden:
+
+- `ls /host` (exige `hello.txt`).
+- `cat /host/hello.txt` (exige `hello from 9p`).
+- `bb stat -c %F /host/hello.txt` (exige `regular file`).
+- `cat /host/subdir/nested.txt` (exige `nested`).
+- `echo 9p-ok` (exige `9p-ok`).
+
+**Requisitos.** QEMU con `virtio-9p-pci`, una ESP válida y `python3`. No usa
+`mkfs`, loop ni root. No necesita busybox para `ls`/`cat`, pero `bb stat` es
+obligatorio: si el initramfs no lleva `/bin/busybox`, el smoke falla en ese
+paso; no se omite. El share y las variables OVMF se crean en `TMPDIR` y se
+borran siempre.
+
+**Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` de
+`interactive-smoke.py` con `importlib` y usa solo la biblioteca estándar. Acepta
+`OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (90 s por defecto para la sesión
+completa), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime
+`9p-smoke: FAILED: ...`; en éxito anuncia `9p-smoke: OK`. Se ejecuta en la
+matriz con `NINEP=1` (por defecto), después de `tcp` y antes de `job`.
+
+**Limitación.** Solo valida lectura; no cubre escritura, creación, borrado,
+permisos, xattrs ni virtio-fs.
+
+## 27. Screenshot (`cargo xtask screenshot`)
 
 **Qué valida.** Arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W
 con tolerancia 8. Es el gate gráfico de F0/L0.
@@ -768,7 +812,7 @@ anuncia como `screenshot: OK`.
 la comparación con referencias estables están en
 [05-abi-graficos-estres.md](05-abi-graficos-estres.md).
 
-## 27. Empaquetado de fixtures (`userland/build.sh`)
+## 28. Empaquetado de fixtures (`userland/build.sh`)
 
 `userland/build.sh` empaqueta la closure dinámica mínima desde `cache/rootfs`
 del workspace cuando existe: `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`,

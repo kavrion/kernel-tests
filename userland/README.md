@@ -1087,8 +1087,11 @@ oculta.
 
 Los applets de metadatos `chmod`, `chown`, `readlink`, `stat` y `touch` son
 los que usa `../qemu/fsmeta-smoke.py` para F3.1-a; el smoke también ejecuta
-`rm`, `mkdir`, `dd`, `ln` y `mv` con `bb <applet>` (no necesita `bb sh`). El
-kernel mantiene su propia lista de entradas ejecutables en `/bin` (fuera de
+`rm`, `mkdir`, `dd`, `ln` y `mv` con `bb <applet>` (no necesita `bb sh`).
+`../qemu/9p-smoke.py` usa `bb stat -c %F` y
+`../qemu/partition-smoke.py` usa `bb stat`, `mkdir`, `mount`, `cat` y
+`umount` para los checks de `/dev/vda1` cuando busybox está en el initramfs.
+El kernel mantiene su propia lista de entradas ejecutables en `/bin` (fuera de
 este repo), que incluye estos applets, para que `ash` las vea con `stat`; al
 añadir un applet hay que sincronizar `APPLETS` en `build.sh` y esa lista del
 kernel. F3.1-a cubre symlink, hard link, rename, chmod, chown, utimensat y

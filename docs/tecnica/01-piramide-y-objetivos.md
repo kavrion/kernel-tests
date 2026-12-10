@@ -19,13 +19,15 @@ bash/coreutils), tests e2e integrados del Bloque 3 (`dyn`, `hello-dyn` con
 Bloque 6 (`pty`, `/dev/ptmx`, `/dev/pts/N` y `bash -i`) y el Bloque 7
 (`pthread`, create/join, mutex y condición con glibc dinámica), smoke virtio
 legacy blk+rng, smoke ext4 read-only sobre virtio-blk, smoke MBR/GPT de la
-primera partición, demo overlay `/overlay` con copy-up/whiteout, copy-up de
-metadatos, hard link, rename de ficheros y xattrs, y smokes de metadatos
-F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real, `xattrflock` con
-xattrs y `flock`), F3.1-c (`mknod` con FIFO y nodos regulares, y overlay
-ampliado con hard link, rename y xattrs) y F3.2 (`net` UDP y `tcp` cliente
-sobre virtio-net legacy y la red user-mode de QEMU), todos sobre la pila host +
-QEMU/OVMF + shell interactiva.
+primera partición (con `/dev/vda1` como block special file y montaje por fuente
+en `/mnt2` cuando hay busybox, F3.3-a), demo overlay `/overlay` con
+copy-up/whiteout, copy-up de metadatos, hard link, rename de ficheros y xattrs,
+smokes de metadatos F3.1-a (`fsmeta`), F3.1-b (`fsat` con `*at` y `dirfd` real,
+`xattrflock` con xattrs y `flock`), F3.1-c (`mknod` con FIFO y nodos regulares,
+y overlay ampliado con hard link, rename y xattrs), F3.2 (`net` UDP y `tcp`
+cliente sobre virtio-net legacy y la red user-mode de QEMU) y F3.3-b (9p de
+solo lectura con `9p-smoke.py`), todos sobre la pila host + QEMU/OVMF + shell
+interactiva.
 
 ## 2. Propósito
 

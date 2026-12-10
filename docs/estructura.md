@@ -46,6 +46,7 @@ kernel-tests/
 │   ├── mknod-smoke.py     # F3.1-c: mknod/mknodat, FIFO y nodos regulares
 │   ├── net-smoke.py       # F3.2: UDP socket/sendto/recvfrom sobre virtio-net
 │   ├── tcp-smoke.py       # F3.2: TCP cliente connect/write/read sobre virtio-net
+│   ├── 9p-smoke.py        # F3.3-b: 9p de solo lectura sobre virtio-9p legacy
 │   ├── job-smoke.py       # SIGSTOP/SIGCONT, WUNTRACED/WUNCONTINUED y SIGKILL
 │   ├── dyn-smoke.py       # Bloque 3: hello-dyn dinámico (PT_INTERP/ld.so)
 │   ├── bash-smoke.py      # Bloque 4: bash y coreutils dinámicos
@@ -54,7 +55,7 @@ kernel-tests/
 │   ├── pthread-smoke.py   # Bloque 7: pthread create/join, mutex y condición
 │   ├── virtio-smoke.py    # virtio-blk legacy de lectura + virtio-rng
 │   ├── ext4-smoke.py      # ext4 read-only sobre virtio-blk (imagen real)
-│   ├── partition-smoke.py # MBR/GPT y primera partición ext4 en /mnt
+│   ├── partition-smoke.py # MBR/GPT, primera partición en /mnt y /dev/vda1
 │   ├── overlay-smoke.py   # /overlay: copy-up, whiteout, links, rename y xattrs
 │   └── __pycache__/       # Generado por Python; ignorado
 └── userland/
@@ -120,7 +121,7 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
 | `signal-smoke.py` | Verifica `sig` (`rt_sigaction`, `rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (byte 0x03) sobre ash; necesita busybox en la imagen. |
@@ -135,6 +136,7 @@ kernel-tests/
 | `mknod-smoke.py` | Ejecuta `mknod` y exige `mknod: ok`/`mknod: status=0`; valida `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR` (F3.1-c). No necesita busybox ni `cache/rootfs`. |
 | `net-smoke.py` | Ejecuta `net` y exige `net: ok`/`net: status=0`; valida UDP sobre virtio-net legacy y red user-mode: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong` (F3.2). Requiere el puerto UDP 45678 libre; no necesita busybox ni `cache/rootfs`. |
 | `tcp-smoke.py` | Ejecuta `tcp` y exige `tcp: ok`/`tcp: status=0`; valida TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre (F3.2). Requiere el puerto TCP 45679 libre; no necesita busybox ni `cache/rootfs`. |
+| `9p-smoke.py` | Ejecuta el share 9p de solo lectura: arranca QEMU/OVMF con `virtio-9p-pci` legacy (`mount_tag=host0`, `security_model=none`) y exige `ls /host`, `cat /host/hello.txt`, `bb stat -c %F` (`regular file`), `cat /host/subdir/nested.txt` y `9p-ok` (F3.3-b). No necesita fixture propio, pero `bb stat` exige busybox; sin él falla. |
 | `job-smoke.py` | Ejecuta `job` y exige `job: ok`/`job: status=0`; valida `SIGSTOP` con `WUNTRACED`, `SIGCONT` con `WCONTINUED`, segundo stop y `SIGKILL` por grupo; no necesita busybox. |
 | `dyn-smoke.py` | Ejecuta `dyn` y exige `hello dynamic`/`dyn: status=0` y el prompt siguiente; valida `/usr/bin/hello-dyn` (`ET_DYN`, `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`) a través del loader. Inspecciona el `initramfs.cpio` y falla con un mensaje claro si falta la closure dinámica; no necesita busybox. Se ejecuta por defecto (`DYN=1`) y requiere el loader del Bloque 3. |
 | `bash-smoke.py` | Ejecuta `bash` y exige `bash-ok`, `pipe-ok` y `bash: status=0` y el prompt siguiente; valida `/usr/bin/bash -c` con pipe, `cat` y `ls`/`head`, el loader y las bibliotecas readline/ncurses/libcap. Inspecciona el `initramfs.cpio` y falla claro si falta la closure de bash/coreutils; no necesita busybox. Se ejecuta por defecto (`BASH=1`) y requiere el Bloque 4 integrado. |
@@ -143,7 +145,7 @@ kernel-tests/
 | `pthread-smoke.py` | Ejecuta `pthread` y exige `pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el prompt siguiente; valida `/usr/bin/pthread` (C, glibc dinámica, mutex y condición). Inspecciona el `initramfs.cpio` y falla claro si faltan el fixture, libc o `ld.so`; reporta `pthread: fail <step>` como falta de `CLONE_THREAD`/futex. No necesita busybox. Se ejecuta por defecto (`PTHREAD=1`), se omite si el fixture no se compiló y requiere el Bloque 7 integrado. |
 | `virtio-smoke.py` | Arranca con un disco raw temporal de 1 MiB (`KERNEL0!`) y virtio-rng; exige capacidad 2048, sector 0 y `virtio-rng ok`; comprueba que el disco no cambió. El disco no es ext4, así que exige además el flujo normal con `kernel: ext4 none` implícito. |
 | `ext4-smoke.py` | Crea una imagen ext4 de 16 MiB con `mkfs.ext4 -d` (`hello.txt`, `subdir/`), la adjunta como virtio-blk legacy y exige `kernel: ext4 mounted`, `ls /mnt`, `cat /mnt/hello.txt` y `kernel: userland exit status=0`; se omite si falta `mkfs.ext4`. |
-| `partition-smoke.py` | Crea dos imágenes de 32 MiB (MBR con `sfdisk` tipo 83 en 2048/32768 y GPT con `sgdisk -n 1:2048:32767 -t 1:8300`), formatea la partición con `mkfs.ext4 -E offset` sin loop/root, valida tabla y magic ext4, y exige `ls /mnt`, `cat /mnt/hello.txt` (`hello from partition`) y el prompt siguiente en cada arranque; se omite si faltan `sfdisk`, `sgdisk` o `mkfs.ext4`. |
+| `partition-smoke.py` | Crea dos imágenes de 32 MiB (MBR con `sfdisk` tipo 83 en 2048/32768 y GPT con `sgdisk -n 1:2048:32767 -t 1:8300`), formatea la partición con `mkfs.ext4 -E offset` sin loop/root, valida tabla y magic ext4, y exige `ls /mnt`, `cat /mnt/hello.txt` (`hello from partition`) y el prompt siguiente en cada arranque; con busybox exige además `/dev/vda1` como block special file y el montaje por fuente en `/mnt2`; se omite si faltan `sfdisk`, `sgdisk` o `mkfs.ext4`. |
 | `overlay-smoke.py` | Ejecuta `ls /overlay` y `cat /overlay/hello.txt`, entra en ash (`bb sh`), crea `new.txt` (copy-up), crea un symlink y comprueba `readlink`/`stat %F`, fuerza copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, hace set/remove de xattr (`user.k`), crea un hard link y comprueba `nlink` 2→1, renombra `new.txt` y verifica el nombre viejo, borra `hello.txt` (whiteout `.wh.hello.txt`) y comprueba ENOENT; necesita el fixture busybox (`bb sh` y `setfattr`) y se omite si falta. |
 | `__pycache__/` | Caché de Python generada al ejecutar los smokes; no se edita ni se versiona. |
 
@@ -235,7 +237,9 @@ existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
    `xattrflock-smoke.py` y `mknod-smoke.py` son los ejemplos F3.1-b/F3.1-c con
    fixture estático propio, builtin que usa `run_fixture_builtin` y sin
    busybox ni `cache/rootfs`; `net-smoke.py` y `tcp-smoke.py` son los ejemplos
-   F3.2 que añaden un servidor de host en un puerto fijo y virtio-net legacy.
+   F3.2 que añaden un servidor de host en un puerto fijo y virtio-net legacy;
+   `9p-smoke.py` es el ejemplo F3.3-b que añade un share temporal y
+   `virtio-9p-pci` legacy, y usa busybox solo para `bb stat`.
 5. Si el smoke debe correr en CI, actualiza `ci/github-actions.yml` y el
    criterio de merge de `ci/README.md`.
 

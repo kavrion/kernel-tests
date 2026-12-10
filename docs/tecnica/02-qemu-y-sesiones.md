@@ -79,10 +79,12 @@ matriz y el caso especial de `BASH` están en
 - `ext4-smoke.py` y `partition-smoke.py` limpian siempre imagen, árbol temporal
   y variables OVMF, también en fallo; `overlay-smoke.py` limpia el tmpfile de
   variables OVMF.
+- `9p-smoke.py` crea un share temporal en `TMPDIR`, lo borra al terminar y
+  limpia el tmpfile de variables OVMF; no usa loop, `mkfs` ni root.
 - `ext4-smoke.py` y `partition-smoke.py` usan `mkfs.ext4`; el segundo usa
   `mkfs.ext4 -E offset` para formatear dentro de la partición sin loop ni root.
 - `partition-smoke.py` usa `sfdisk` (util-linux) para MBR y `sgdisk` (gdisk)
-  para GPT.
+  para GPT; con busybox valida además `/dev/vda1` y el montaje por fuente.
 - `net-smoke.py` y `tcp-smoke.py` levantan un servidor de eco en el host
   (`0.0.0.0:45678` UDP y `0.0.0.0:45679` TCP) antes de arrancar QEMU y lo
   cierran siempre al terminar, también en fallo. Si el puerto está ocupado,

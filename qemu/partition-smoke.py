@@ -16,10 +16,24 @@ virtio-blk disk, then drives the serial shell:
     ls /mnt              -> hello.txt / subdir
     cat /mnt/hello.txt   -> hello from partition
 
+When the initramfs contains the optional BusyBox fixture, the smoke also drives
+the block-device interface through the shell ``bb`` builtin:
+
+    bb stat -c %F /dev/vda1              -> block special file
+    bb stat -c %t:%T /dev/vda1           -> major/minor (0:0 is valid)
+    bb mkdir -p /mnt2
+    bb mount -n -t ext4 /dev/vda1 /mnt2  -> mount by source
+    bb cat /mnt2/hello.txt               -> hello from partition
+    bb umount -n /mnt2
+
+Without BusyBox those extra checks are skipped with a warning; the automatic
+``/mnt`` checks still run. This smoke always builds a partitioned image, so it
+exercises ``/dev/vda1``; the whole-disk fallback (``/dev/vda``) is covered by
+``ext4-smoke.py`` instead.
+
 The kernel must read the partition table and mount the first partition at
 ``/mnt`` (``kernel-fs::partition::read_partitions``). Success prints
-``partition-smoke: MBR OK`` and ``partition-smoke: GPT OK``. This smoke is
-prepared for the F3 extra block and is not a gate until that integration lands.
+``partition-smoke: MBR OK`` and ``partition-smoke: GPT OK``.
 
 The test is skipped with a warning and exit code 0 when ``sfdisk``, ``sgdisk``
 or ``mkfs.ext4`` are missing (install util-linux, gdisk and e2fsprogs). Missing
@@ -73,6 +87,8 @@ EXT4_MAGIC_OFFSET = 1024 + 0x38
 MARKER_HELLO = b"hello from partition"
 MARKER_HELLO_TXT = b"hello.txt"
 MARKER_SUBDIR = b"subdir"
+MARKER_BLOCK = b"block special file"
+MARKER_BB_OK = b"bb: status=0"
 
 
 def load_driver():
@@ -284,6 +300,32 @@ def format_partition(driver, mkfs, root, image, sectors, layout):
     return blocks
 
 
+def has_busybox(esp):
+    """Return True when the staged initramfs contains /bin/busybox."""
+    cpio = esp / "EFI" / "BOOT" / "initramfs.cpio"
+    try:
+        return b"bin/busybox" in cpio.read_bytes()
+    except OSError:
+        return False
+
+
+def run_shell_command(driver, session, position, layout, command, markers):
+    """Send one shell command, require every marker and the next prompt."""
+    description = "{} {}".format(layout, command)
+    session.send(command, description)
+    ends = [
+        session.wait_for(
+            marker,
+            position,
+            "{} output ({!r})".format(description, marker),
+        )
+        for marker in markers
+    ]
+    return session.wait_for(
+        driver.PROMPT, max(ends), "{} shell prompt".format(description)
+    )
+
+
 def build_fs_tree(driver, workdir):
     """Create the ext4 source tree shared by both images."""
     root = workdir / "root"
@@ -311,6 +353,7 @@ def boot_layout(
     timeout,
     serial_log,
     serial_mode,
+    busybox,
 ):
     """Boot one disk image and check the mounted first partition."""
     vars_tmp = None
@@ -424,11 +467,83 @@ def boot_layout(
             position,
             "{} cat output ('hello from partition')".format(layout),
         )
-        session.wait_for(
+        position = session.wait_for(
             driver.PROMPT,
             end,
             "{} shell prompt after cat".format(layout),
         )
+
+        if busybox:
+            print(
+                "partition-smoke: {} stat /dev/vda1".format(layout),
+                flush=True,
+            )
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb stat -c %F /dev/vda1",
+                (MARKER_BLOCK, MARKER_BB_OK),
+            )
+            # Major/minor may legitimately be 0 in this kernel; only require
+            # that stat can format them.
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb stat -c %t:%T /dev/vda1",
+                (MARKER_BB_OK,),
+            )
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb mkdir -p /mnt2",
+                (MARKER_BB_OK,),
+            )
+            print(
+                "partition-smoke: {} mount -t ext4 /dev/vda1 /mnt2".format(
+                    layout
+                ),
+                flush=True,
+            )
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb mount -n -t ext4 /dev/vda1 /mnt2",
+                (MARKER_BB_OK,),
+            )
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb cat /mnt2/hello.txt",
+                (MARKER_HELLO, MARKER_BB_OK),
+            )
+            print(
+                "partition-smoke: {} umount /mnt2".format(layout),
+                flush=True,
+            )
+            position = run_shell_command(
+                driver,
+                session,
+                position,
+                layout,
+                "bb umount -n /mnt2",
+                (MARKER_BB_OK,),
+            )
+        else:
+            print(
+                "partition-smoke: {} block-device checks skipped "
+                "(no /bin/busybox in initramfs)".format(layout),
+                flush=True,
+            )
 
         driver.stop_qemu(proc)
         proc = None
@@ -499,6 +614,14 @@ def run_smoke(
             "QEMU not found: {} (install qemu or set QEMU)".format(qemu)
         )
 
+    busybox = has_busybox(esp)
+    if not busybox:
+        print(
+            "partition-smoke: /dev/vda1 and mount-by-source checks skipped "
+            "(no /bin/busybox in the initramfs)",
+            flush=True,
+        )
+
     workdir = None
     try:
         try:
@@ -545,6 +668,7 @@ def run_smoke(
                 timeout,
                 serial_log,
                 "ab" if index else "wb",
+                busybox,
             )
             print(
                 "partition-smoke: {} OK".format(layout), flush=True
