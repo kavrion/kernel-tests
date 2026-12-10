@@ -43,7 +43,7 @@
 #                missing it is skipped)
 #   TCP         (default 1; 0 skips the TCP client/virtio-net smoke; when
 #                python3 is missing it is skipped)
-#   NINEP       (default 1; 0 skips the virtio-9p read-only mount smoke; when
+#   NINEP       (default 1; 0 skips the virtio-9p read-write mount smoke; when
 #                python3 is missing it is skipped)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
 #                python3 is missing it is skipped; it fails on a kernel whose

@@ -34,7 +34,7 @@ Pasos, en orden:
 | 18 | mknod | `mknod-smoke.py` | `MKNOD` | `MKNOD=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o si el guest reporta `mknod: fail`; después del xattrflock. |
 | 19 | net | `net-smoke.py` | `NET` | `NET=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto UDP 45678 está ocupado o el guest no recibe `pong`; después del mknod. |
 | 20 | tcp | `tcp-smoke.py` | `TCP` | `TCP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto TCP 45679 está ocupado o el guest no completa `connect`/eco; después del net. |
-| 21 | 9p | `9p-smoke.py` | `NINEP` | `NINEP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el guest no ve `/host` o falta busybox para `bb stat`; después del tcp. |
+| 21 | 9p | `9p-smoke.py` | `NINEP` | `NINEP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el guest no ve `/host`, falla la fase RW, la verificación del host detecta diferencias o falta busybox (`bb`/`bb sh`); después del tcp. |
 | 22 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del 9p. |
 | 23 | dyn | `dyn-smoke.py` | `DYN` | `DYN=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o el loader de `PT_INTERP`. |
 | 24 | bash | `bash-smoke.py` | `BASH` | `BASH=0` lo omite (variable especial); si falta `python3`, se omite con aviso; falla si falta el script o la closure de bash/coreutils. |
@@ -51,8 +51,9 @@ script. `fsmeta` va después de `filemap`; no se omite si falta el fixture
 busybox. `fsat`, `xattrflock`, `mknod`, `net` y `tcp` van entre `fsmeta` y
 `job` y usan fixtures propios que se empaquetan siempre; `net`/`tcp` añaden
 virtio-net legacy, la red user-mode de QEMU y los puertos 45678/45679 del host.
-`9p` usa virtio-9p legacy, no necesita fixture propio y no hace preflight de
-busybox: `bb stat` es obligatorio y, sin `/bin/busybox`, falla en ese paso.
+`9p` usa virtio-9p legacy, ejecuta lectura y fase RW y no hace preflight de
+busybox: `bb` y `bb sh` son obligatorios y, sin `/bin/busybox`, falla. La fase
+RW se verifica en el share del host tras cerrar QEMU.
 
 ## 2. KVM y TCG
 
@@ -153,9 +154,10 @@ Los pasos que se omiten por falta de fixture o herramienta imprimen
 `skipped (...)` y salen con 0. Un skip no es un fallo, pero tampoco es
 cobertura completa: si el paso era obligatorio para la fase, instala el fixture
 o la herramienta y repite. `fsmeta` no se omite si falta busybox: falla con
-`fsmeta-smoke: FAILED`. `9p` tampoco se omite si falta busybox: `bb stat` es
-obligatorio y falla en ese paso. `net` y `tcp` no se omiten si el puerto
-45678/45679 está ocupado: fallan antes de arrancar QEMU. Si falta `python3`, la
+`fsmeta-smoke: FAILED`. `9p` tampoco se omite si falta busybox: `bb` y `bb sh`
+son obligatorios y falla; además, la fase RW se contrasta en el share del host.
+`net` y `tcp` no se omiten si el puerto 45678/45679 está ocupado: fallan antes
+de arrancar QEMU. Si falta `python3`, la
 matriz omite los pasos con un aviso; la excepción es `INTERACTIVE=1` explícito,
 que falla porque el usuario pidió ese paso. El criterio de merge añade `fmt`, `clippy`, los tests de host,
 el build UEFI offline y el screenshot; el detalle está en

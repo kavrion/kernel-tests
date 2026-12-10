@@ -75,11 +75,13 @@ integrados y se conservan como registro de la fase.
 22. Test e2e de F2.1: `userland/job.rs` + `qemu/job-smoke.py` (`JOB=1`) y
     `userland/ptyjob.rs` + `qemu/ptyjob-smoke.py` (`PTYJOB=1`), con
     `filemap` validando pins compartidos en `/proc/meminfo`.
-23. F3.3-a y F3.3-b (hechos): nodos de bloque en `qemu/partition-smoke.py`
-    (`/dev/vda1` como block special file y montaje por fuente con busybox) y
-    9p de solo lectura en `qemu/9p-smoke.py` (`NINEP=1`, share `host0` en
-    `/host`, `ls`/`cat`, `subdir/nested.txt`, `bb stat` y marcador `9p-ok`);
-    ambos se ejecutan en la matriz antes de `job`.
+23. F3.3-a, F3.3-b y F3.3-c (hechos): nodos de bloque en
+    `qemu/partition-smoke.py` (`/dev/vda1` como block special file y montaje
+    por fuente con busybox), 9p RO y 9p read-write en `qemu/9p-smoke.py`
+    (`NINEP=1`, share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`,
+    `bb stat` y `9p-ok`, más la fase RW con create/mkdir/symlink/hard link/
+    FIFO/rename/chmod/truncate y verificación del share en el host). Ambos
+    smokes se ejecutan en la matriz antes de `job`.
 24. Script L2 (pacman) con mirror local.
 25. LTP subset y syzkaller en nightly.
 26. Harness de input/screenshot.
@@ -89,8 +91,11 @@ F3.2 cierra la red virtual: UDP y TCP cliente sobre virtio-net legacy con la
 configuración estática de QEMU user-mode. Quedan fuera `O_NONBLOCK`/
 `MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión TCP
 y la red externa. F3.3-a cierra los nodos de bloque (`/dev/vda1` y montaje por
-fuente con busybox) y F3.3-b cierra 9p de solo lectura (`host0` en `/host`).
-Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
-carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
-ruta ya no existe (borrada o renombrada) y `fcntl` locks. F3.3 sigue abierto:
-siguiente el resto de F3.3 (ext4 RW, virtio-fs y las herramientas de paquetes).
+fuente con busybox), F3.3-b cierra 9p de solo lectura y F3.3-c el 9p
+read-write (`host0` en `/host`, con verificación del share en el host). Queda
+la deuda de 9p en xattrs, `mknod` de char/block/socket, `fsync` desde el VFS,
+`UTIME_NOW` en época y wrappers obsoletos tras rename. Deuda de metadatos tras
+F3.1-c: `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de
+directorios sobre overlay, un `dirfd` cuya ruta ya no existe (borrada o
+renombrada) y `fcntl` locks. El siguiente bloque es ext4 RW, virtio-fs,
+`xpm`/`xpm-aur` y la deuda de servidor TCP.

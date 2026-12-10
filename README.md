@@ -34,8 +34,9 @@ ejecuta con scripts de `qemu/` y `python3`.
 
 **F0 completo, aceptación F1, F2.1 cerrado (page cache compartida y job
 control de PTY), tests e2e de los Bloques 3, 4, 6 y 7 integrados, F3.1-a,
-F3.1-b, F3.1-c, F3.2, F3.3-a (nodos de bloque) y F3.3-b (9p RO) cerrados
-(siguiente: resto de F3.3) y F3 en curso**:
+F3.1-b, F3.1-c, F3.2, F3.3-a (nodos de bloque), F3.3-b (9p RO) y F3.3-c
+(9p RW) cerrados (siguiente: ext4 RW, virtio-fs, `xpm`/`xpm-aur` y deuda de
+red/servidor TCP) y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
@@ -55,8 +56,9 @@ PTY para el Bloque 6 (`/dev/ptmx`, `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`,
 pthread para el Bloque 7 (create/join, mutex y variable de condición; se omite
 si el build no pudo compilar el fixture), ext4 read-only sobre virtio-blk,
 smoke MBR/GPT de la primera partición (incluye `/dev/vda1` como block special
-file y montaje por fuente en `/mnt2` cuando hay busybox), smoke 9p de solo
-lectura sobre virtio-9p legacy (`9p-smoke.py`: share `host0` en `/host`), demo
+file y montaje por fuente en `/mnt2` cuando hay busybox), smoke 9p read-write
+sobre virtio-9p legacy (`9p-smoke.py`: share `host0` en `/host`, fase de
+lectura y fase RW con verificación en el host), demo
 overlay `/overlay` con copy-up, whiteout y copy-up de metadatos (symlink,
 chmod, chown y utimensat), smoke de
 metadatos locales F3.1-a (`fsmeta-smoke.py`: symlink, hard link, rename, chmod,
@@ -66,7 +68,8 @@ F3.1-c (`mknod-smoke.py`: FIFO y nodos regulares con `mknodat`/`mknod`) y
 smokes de F3.2 (`net-smoke.py`: UDP con `socket`/`bind`/`sendto`/`recvfrom`;
 `tcp-smoke.py`: TCP cliente con `connect`/`write`/`read`), ambos sobre
 virtio-net legacy y la red user-mode de QEMU; F3.3-b añade `9p-smoke.py`
-(9p de solo lectura en `/host`). El smoke de arranque
+(9p RO en `/host`) y F3.3-c la fase RW con verificación del share en el host.
+El smoke de arranque
 `qemu/boot-smoke.sh` arranca `esp/` con OVMF y verifica arranque, framebuffer,
 memoria, paging, ACPI, APIC/timer, entrada a ring 3 y una shell interactiva con
 prompt `kernel> ` en serie. Verde en QEMU/OVMF.
@@ -677,23 +680,31 @@ imprime `tcp-smoke: OK`. Limitaciones: solo cubre el cliente TCP; no hay
 `listen`/`accept`, retransmisión, temporizadores ni ventana dinámica, y la
 configuración de red sigue siendo estática.
 
-`qemu/9p-smoke.py` es el smoke e2e de F3.3-b para 9p de solo lectura. Crea un
-share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
+`qemu/9p-smoke.py` es el smoke e2e de F3.3-b/F3.3-c para 9p read-write. Crea
+un share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
 `subdir/nested.txt` (`nested\n`), arranca la ESP con QEMU/OVMF y
 `-fsdev local,id=fsdev0,path=<share>,security_model=none` más
 `-device virtio-9p-pci,fsdev=fsdev0,mount_tag=host0,disable-legacy=off,disable-modern=on`,
-y espera `kernel> `. Después comprueba `ls /host` (`hello.txt`),
+y espera `kernel> `. La fase de lectura comprueba `ls /host` (`hello.txt`),
 `cat /host/hello.txt` (`hello from 9p`), `bb stat -c %F /host/hello.txt`
 (`regular file`), `cat /host/subdir/nested.txt` (`nested`) y `echo 9p-ok`
-(`9p-ok`) en ese orden. No necesita `mkfs`, loop ni root; crea y borra el share
-temporal y las variables OVMF. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`,
-`TIMEOUT` (90 s por defecto para la sesión completa), `ACCEL` y `SERIAL_LOG`
-(opcional). En fallo imprime `9p-smoke: FAILED: ...`; en éxito
-`9p-smoke: OK`. Se ejecuta en la matriz con `NINEP=1` (por defecto), después de
-`tcp` y antes de `job`. No necesita busybox para `ls`/`cat`, pero el paso
-`bb stat` es obligatorio: si el initramfs no lleva `/bin/busybox`, el smoke no
-se omite y falla en ese paso. Limitación: solo valida lectura; no escribe,
-crea, borra ni cambia metadatos, y no cubre virtio-fs.
+(`9p-ok`) en ese orden. Después entra en ash con `bb sh` y ejecuta la fase RW:
+`echo rw > /host/rw.txt`, `mkdir /host/rwdir`, un symlink `link -> rw.txt`, el
+rename `rw.txt -> moved.txt`, `chmod 600`, `touch -d @1234567890`, un hard link
+`hard`, una FIFO con `busybox mknod`, `mkdir`/`rmdir`, `trunc.txt` vaciado con
+`: >`, un `rm.txt` borrado y las comprobaciones `cat`/`ls -l`/`readlink`. Al
+cerrar QEMU inspecciona el share en el host: `moved.txt` contiene `rw`, modo
+`600`, mtime `1234567890`; `hard` comparte inodo y `nlink = 2`; existe la FIFO,
+`rwdir`, `link -> rw.txt` y `trunc.txt` vacío; ya no existen `rw.txt`, `rm.txt`
+ni `rmdir`. No necesita `mkfs`, loop ni root; crea y borra el share temporal y
+las variables OVMF. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
+(90 s por defecto para la sesión completa), `ACCEL` y `SERIAL_LOG` (opcional).
+En fallo imprime `9p-smoke: FAILED: ...`; en éxito `9p-smoke: OK`. Se ejecuta
+en la matriz con `NINEP=1` (por defecto), después de `tcp` y antes de `job`, y
+el paso está verde.
+Necesita busybox (al menos `bb` y `bb sh`): si el initramfs no lleva
+`/bin/busybox`, el smoke no se omite y falla. Limitación: no cubre xattrs,
+`mknod` de char/block/socket, `fsync` desde el VFS ni virtio-fs.
 
 `run` hace `fork` y el hijo ejecuta `execve("/bin/echo", ["echo", "hello",
 "from", "exec"], NULL)`, que imprime `hello from exec\n`; el padre espera y
@@ -751,9 +762,10 @@ se omite con un aviso), el smoke de xattrs y `flock`
 mknod (`NET=0` lo omite; si falta `python3` se omite con un aviso; falla si el
 puerto 45678 está ocupado), el smoke TCP `qemu/tcp-smoke.py` después del net
 (`TCP=0` lo omite; si falta `python3` se omite con un aviso; falla si el puerto
-45679 está ocupado), el smoke 9p `qemu/9p-smoke.py` después del tcp
+45679 está ocupado), el smoke 9p RW `qemu/9p-smoke.py` después del tcp
 (`NINEP=0` lo omite; si falta `python3` se omite con un aviso; sin busybox
-falla en `bb stat`), el smoke de stop/continue `qemu/job-smoke.py`
+falla, porque la fase RW usa `bb sh`), el smoke de stop/continue
+`qemu/job-smoke.py`
 después del 9p (`JOB=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke dinámico
 `qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con un
@@ -774,9 +786,10 @@ xattrflock, mknod, net, tcp, 9p, job, dyn, bash, pty, ptyjob y pthread usan
 partición en `/mnt`; se omite con `PARTITION=0` o si faltan
 `sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block
 special file y el montaje por fuente; sin busybox esos checks se omiten. El
-smoke 9p falla si falta `9p-smoke.py` o si el guest no ve el share en `/host`;
-se omite con `NINEP=0` o si falta `python3`. No hace preflight de busybox: el
-paso `bb stat` es obligatorio y, sin `/bin/busybox`, el smoke falla en vez de
+smoke 9p falla si falta `9p-smoke.py` o si el guest no ve el share en `/host`,
+no escribe la fase RW o la verificación del host detecta diferencias; se omite
+con `NINEP=0` o si falta `python3`. No hace preflight de busybox: `bb` y
+`bb sh` son obligatorios y, sin `/bin/busybox`, el smoke falla en vez de
 omitirse. El smoke mknod
 falla si falta `mknod-smoke.py` o si el guest reporta `mknod: fail`; exige
 `mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke net falla si
@@ -856,7 +869,7 @@ python3 repos/kernel-tests/qemu/net-smoke.py
 # 45679 libre en el host)
 python3 repos/kernel-tests/qemu/tcp-smoke.py
 
-# Solo el smoke 9p de solo lectura (F3.3-b; share host0 en /host)
+# Solo el smoke 9p read-write (F3.3-b/F3.3-c; share host0 en /host)
 python3 repos/kernel-tests/qemu/9p-smoke.py
 
 # Solo el smoke interactivo (espera el prompt y ejecuta comandos por serie)
@@ -1001,8 +1014,8 @@ defecto), no necesitan busybox ni `cache/rootfs` y empaquetan siempre `bin/net` 
 user-mode de QEMU con virtio-net legacy.
 `9p-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 90 s por
 defecto en el script (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no
-necesita `mkfs` ni `cache/rootfs` y usa `bb stat`, así que sin busybox falla en
-ese paso.
+necesita `mkfs` ni `cache/rootfs` y usa `bb`/`bb sh`, así que sin busybox falla.
+La fase RW se verifica en el host después de cerrar QEMU.
 `interactive-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola
 serie cruda) y `BUSYBOX` (0 por defecto; 1 ejecuta la secuencia busybox si
 existe `userland/build/busybox`). `ash-smoke.py` acepta las comunes más
@@ -1101,8 +1114,10 @@ mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si falta
 Después del tcp y antes del job se ejecuta `9p-smoke.py` con `ACCEL=tcg` y el
 mismo `TIMEOUT`; `NINEP=0` lo omite con un mensaje y, si falta `python3`, se
 omite con un aviso. El smoke falla si falta `9p-smoke.py`, si el guest no ve
-`/host` o si falta busybox para `bb stat`; exige `hello.txt`,
-`hello from 9p`, `regular file`, `nested` y `9p-ok`.
+`/host`, si falla la fase RW o si falta busybox (`bb`/`bb sh`); exige
+`hello.txt`, `hello from 9p`, `regular file`, `nested`, `9p-ok` y la
+verificación del share en el host (contenido `rw`, modo `600`, mtime
+`1234567890`, `nlink = 2` y ausencia de nombres viejos).
 Después del 9p se ejecuta `job-smoke.py` con
 `ACCEL=tcg` y el mismo `TIMEOUT`; `JOB=0` lo omite con un mensaje y, si falta
 `python3`, se omite con un aviso. El smoke falla si falta `job-smoke.py` y
@@ -1143,7 +1158,7 @@ La matriz F0/L0, los requisitos de OVMF/QEMU, las líneas serie esperadas y el
 workflow de CI están documentados en `ci/README.md`; el boceto ejecutable es
 `ci/github-actions.yml`.
 
-El workspace suma 981 tests de host (403 en `kernel`, 148 en `kernel-fs` y 39
+El workspace suma 989 tests de host (403 en `kernel`, 156 en `kernel-fs` y 39
 en `kernel-drivers`; `kernel-tests` no tiene tests de host propios): las
 pruebas de este repo son los smokes y la matriz.
 

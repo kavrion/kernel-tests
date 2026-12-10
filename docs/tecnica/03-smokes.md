@@ -31,7 +31,7 @@ script; este catálogo resume el contrato y los marcadores.
 | mknod | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre FIFO, EOF y limpieza. | Nada; `bin/mknod` se empaqueta siempre. |
 | net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`. | Servidor UDP en `0.0.0.0:45678` y puerto libre. |
 | tcp | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre. | Servidor TCP en `0.0.0.0:45679` y puerto libre. |
-| 9p | `9p-smoke.py` | `NINEP` | 9p de solo lectura sobre virtio-9p legacy: `ls`/`cat` de `/host`, `subdir/nested.txt`, tipo regular con `bb stat` y marcador `9p-ok`. | QEMU con `virtio-9p-pci`; busybox para `bb stat` (sin él falla). |
+| 9p | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura de `/host`, subdirectorio y `bb stat`; fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate y verificación del share en el host. | QEMU con `virtio-9p-pci`; busybox (`bb` y `bb sh`); sin él falla. |
 | job | `job-smoke.py` | `JOB` | `SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED` y `SIGKILL` por grupo. | Nada. |
 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | Job control de `bash -i` sobre PTY. | `bin/ptyjob` y closure de bash. |
 | dyn | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv y `ld.so`. | Closure dinámica de `cache/rootfs`. |
@@ -769,12 +769,14 @@ se limitan a `/dev/vda1`.
 
 ## 26. 9p (`9p-smoke.py`)
 
-**Qué valida.** El montaje 9p de solo lectura de F3.3-b sobre virtio-9p legacy.
-Crea un share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
+**Qué valida.** El montaje 9p read-write de F3.3-c sobre virtio-9p legacy. Crea
+un share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
 `subdir/nested.txt` (`nested\n`), arranca QEMU/OVMF con
 `-fsdev local,id=fsdev0,path=<share>,security_model=none` y
 `-device virtio-9p-pci,fsdev=fsdev0,mount_tag=host0,disable-legacy=off,disable-modern=on`,
-espera `kernel> ` y comprueba, en orden:
+y espera `kernel> `.
+
+Fase de lectura, en orden:
 
 - `ls /host` (exige `hello.txt`).
 - `cat /host/hello.txt` (exige `hello from 9p`).
@@ -782,11 +784,29 @@ espera `kernel> ` y comprueba, en orden:
 - `cat /host/subdir/nested.txt` (exige `nested`).
 - `echo 9p-ok` (exige `9p-ok`).
 
-**Requisitos.** QEMU con `virtio-9p-pci`, una ESP válida y `python3`. No usa
-`mkfs`, loop ni root. No necesita busybox para `ls`/`cat`, pero `bb stat` es
-obligatorio: si el initramfs no lleva `/bin/busybox`, el smoke falla en ese
-paso; no se omite. El share y las variables OVMF se crean en `TMPDIR` y se
-borran siempre.
+Fase RW en ash (`bb sh`):
+
+- `echo rw > /host/rw.txt`, `mkdir /host/rwdir`, `ln -s rw.txt /host/link`.
+- `mv /host/rw.txt /host/moved.txt`: rename con `Trenameat`.
+- `chmod 600 /host/moved.txt` y `touch -d @1234567890 /host/moved.txt`.
+- `ln /host/moved.txt /host/hard`: hard link con el mismo inodo.
+- `busybox mknod /host/fifo p`: FIFO.
+- `mkdir /host/rmdir` y `rmdir /host/rmdir`.
+- `echo truncated > /host/trunc.txt` y `: > /host/trunc.txt`.
+- `echo gone > /host/rm.txt` y `rm /host/rm.txt`.
+- `cat /host/moved.txt` (`rw`), `ls -l` (`-rw-------`) y `readlink /host/link`
+  (`rw.txt`).
+
+Al cerrar QEMU inspecciona el share en el host: `moved.txt` contiene `rw\n`,
+modo `600`, mtime `1234567890`; `hard` comparte inodo y `nlink = 2`; existe la
+FIFO, `rwdir`, `link -> rw.txt` y `trunc.txt` vacío; ya no existen `rw.txt`,
+`rm.txt` ni `rmdir`. Así se comprueba que 9P2000.L escribió de verdad en el
+export y no solo en una caché del guest.
+
+**Requisitos.** QEMU con `virtio-9p-pci`, una ESP válida, `python3` y busybox
+en el initramfs (`bb` y `bb sh`). No usa `mkfs`, loop ni root. No hace
+preflight de busybox: si falta `/bin/busybox`, el smoke falla; no se omite. El
+share y las variables OVMF se crean en `TMPDIR` y se borran siempre.
 
 **Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` de
 `interactive-smoke.py` con `importlib` y usa solo la biblioteca estándar. Acepta
@@ -795,8 +815,9 @@ completa), `ACCEL` y `SERIAL_LOG` (opcional). En fallo imprime
 `9p-smoke: FAILED: ...`; en éxito anuncia `9p-smoke: OK`. Se ejecuta en la
 matriz con `NINEP=1` (por defecto), después de `tcp` y antes de `job`.
 
-**Limitación.** Solo valida lectura; no cubre escritura, creación, borrado,
-permisos, xattrs ni virtio-fs.
+**Limitación.** No cubre xattrs, `mknod` de char/block/socket, `fsync` desde el
+VFS ni virtio-fs; `UTIME_NOW` fija la época y los wrappers creados antes de un
+rename quedan obsoletos.
 
 ## 27. Screenshot (`cargo xtask screenshot`)
 

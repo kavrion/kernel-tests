@@ -5,7 +5,7 @@
 # virtio, ext4, partition, overlay, interactive, ash (when the fixture exists;
 # includes fd redirection), signal, poll/epoll, timer-preemption, FPU/SSE2,
 # high-user-region, file-backed-mmap/CpioFs, fsmeta, fsat, xattrflock, mknod,
-# net UDP, tcp client, 9p read-only, job-control, dynamic hello-dyn/ld.so,
+# net UDP, tcp client, 9p read-write, job-control, dynamic hello-dyn/ld.so,
 # bash/coreutils, PTY/bash -i and pthread create/join/mutex/cond smokes, and
 # the framebuffer screenshot check. The pthread fixture is built only when
 # gcc/cc and cache/rootfs exist; otherwise matrix-smoke.sh skips it with a

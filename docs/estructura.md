@@ -46,7 +46,7 @@ kernel-tests/
 │   ├── mknod-smoke.py     # F3.1-c: mknod/mknodat, FIFO y nodos regulares
 │   ├── net-smoke.py       # F3.2: UDP socket/sendto/recvfrom sobre virtio-net
 │   ├── tcp-smoke.py       # F3.2: TCP cliente connect/write/read sobre virtio-net
-│   ├── 9p-smoke.py        # F3.3-b: 9p de solo lectura sobre virtio-9p legacy
+│   ├── 9p-smoke.py        # F3.3-c: 9p read-write sobre virtio-9p legacy
 │   ├── job-smoke.py       # SIGSTOP/SIGCONT, WUNTRACED/WUNCONTINUED y SIGKILL
 │   ├── dyn-smoke.py       # Bloque 3: hello-dyn dinámico (PT_INTERP/ld.so)
 │   ├── bash-smoke.py      # Bloque 4: bash y coreutils dinámicos
@@ -136,7 +136,7 @@ kernel-tests/
 | `mknod-smoke.py` | Ejecuta `mknod` y exige `mknod: ok`/`mknod: status=0`; valida `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR` (F3.1-c). No necesita busybox ni `cache/rootfs`. |
 | `net-smoke.py` | Ejecuta `net` y exige `net: ok`/`net: status=0`; valida UDP sobre virtio-net legacy y red user-mode: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong` (F3.2). Requiere el puerto UDP 45678 libre; no necesita busybox ni `cache/rootfs`. |
 | `tcp-smoke.py` | Ejecuta `tcp` y exige `tcp: ok`/`tcp: status=0`; valida TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre (F3.2). Requiere el puerto TCP 45679 libre; no necesita busybox ni `cache/rootfs`. |
-| `9p-smoke.py` | Ejecuta el share 9p de solo lectura: arranca QEMU/OVMF con `virtio-9p-pci` legacy (`mount_tag=host0`, `security_model=none`) y exige `ls /host`, `cat /host/hello.txt`, `bb stat -c %F` (`regular file`), `cat /host/subdir/nested.txt` y `9p-ok` (F3.3-b). No necesita fixture propio, pero `bb stat` exige busybox; sin él falla. |
+| `9p-smoke.py` | Ejecuta el share 9p read-write: arranca QEMU/OVMF con `virtio-9p-pci` legacy (`mount_tag=host0`, `security_model=none`), exige la fase de lectura (`ls /host`, `cat /host/hello.txt`, `bb stat -c %F`, `cat /host/subdir/nested.txt`, `9p-ok`) y la fase RW en ash (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate), y verifica el share en el host al cerrar QEMU (contenido, modo, mtime, `nlink`, ausencia de nombres viejos) (F3.3-c). No necesita fixture propio, pero exige busybox (`bb` y `bb sh`); sin él falla. |
 | `job-smoke.py` | Ejecuta `job` y exige `job: ok`/`job: status=0`; valida `SIGSTOP` con `WUNTRACED`, `SIGCONT` con `WCONTINUED`, segundo stop y `SIGKILL` por grupo; no necesita busybox. |
 | `dyn-smoke.py` | Ejecuta `dyn` y exige `hello dynamic`/`dyn: status=0` y el prompt siguiente; valida `/usr/bin/hello-dyn` (`ET_DYN`, `PT_INTERP` a `/lib64/ld-linux-x86-64.so.2`) a través del loader. Inspecciona el `initramfs.cpio` y falla con un mensaje claro si falta la closure dinámica; no necesita busybox. Se ejecuta por defecto (`DYN=1`) y requiere el loader del Bloque 3. |
 | `bash-smoke.py` | Ejecuta `bash` y exige `bash-ok`, `pipe-ok` y `bash: status=0` y el prompt siguiente; valida `/usr/bin/bash -c` con pipe, `cat` y `ls`/`head`, el loader y las bibliotecas readline/ncurses/libcap. Inspecciona el `initramfs.cpio` y falla claro si falta la closure de bash/coreutils; no necesita busybox. Se ejecuta por defecto (`BASH=1`) y requiere el Bloque 4 integrado. |
@@ -238,8 +238,9 @@ existe y lo exige `pthread-smoke.py` junto con libc y `ld.so`.
    fixture estático propio, builtin que usa `run_fixture_builtin` y sin
    busybox ni `cache/rootfs`; `net-smoke.py` y `tcp-smoke.py` son los ejemplos
    F3.2 que añaden un servidor de host en un puerto fijo y virtio-net legacy;
-   `9p-smoke.py` es el ejemplo F3.3-b que añade un share temporal y
-   `virtio-9p-pci` legacy, y usa busybox solo para `bb stat`.
+   `9p-smoke.py` es el ejemplo F3.3-c que añade un share temporal read-write y
+   `virtio-9p-pci` legacy; usa busybox (`bb` y `bb sh`) y verifica el share en
+   el host al cerrar QEMU.
 5. Si el smoke debe correr en CI, actualiza `ci/github-actions.yml` y el
    criterio de merge de `ci/README.md`.
 

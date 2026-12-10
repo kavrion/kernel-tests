@@ -79,7 +79,8 @@ matriz y el caso especial de `BASH` están en
 - `ext4-smoke.py` y `partition-smoke.py` limpian siempre imagen, árbol temporal
   y variables OVMF, también en fallo; `overlay-smoke.py` limpia el tmpfile de
   variables OVMF.
-- `9p-smoke.py` crea un share temporal en `TMPDIR`, lo borra al terminar y
+- `9p-smoke.py` crea un share temporal en `TMPDIR`, ejecuta la fase de lectura
+  y la fase RW, lo inspecciona en el host al cerrar QEMU, lo borra al terminar y
   limpia el tmpfile de variables OVMF; no usa loop, `mkfs` ni root.
 - `ext4-smoke.py` y `partition-smoke.py` usan `mkfs.ext4`; el segundo usa
   `mkfs.ext4 -E offset` para formatear dentro de la partición sin loop ni root.

@@ -64,9 +64,9 @@ Orden recomendado:
 Corte de diciembre de 2026. La matriz está pensada para ejecutarse en TCG y,
 cuando existe, en KVM; las funcionalidades de F2 y F3 ya están integradas en el
 kernel y sus smokes se ejecutan por defecto. Los pasos con fixture opcional se
-omiten con aviso cuando la matriz detecta que falta, salvo `fsmeta`, que falla
-si no encuentra busybox; los que exigen una closure en la imagen fallan en el
-preflight del cpio con un mensaje claro.
+omiten con aviso cuando la matriz detecta que falta, salvo `fsmeta` y `9p`, que
+fallan si no encuentran busybox; los que exigen una closure en la imagen fallan
+en el preflight del cpio con un mensaje claro.
 
 | Área | Estado | Dónde se prueba |
 |---|---|---|
@@ -94,7 +94,7 @@ preflight del cpio con un mensaje claro.
 | `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); deuda en `O_RDWR` sobre FIFO y nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
 | UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
 | TCP cliente sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`TCP=1`); deuda en `listen`/`accept`, retransmisión y ventana. | `tcp-smoke.py`. |
-| 9p de solo lectura sobre virtio-9p legacy (`/host`) | Integrado (F3.3-b) y smoke en la matriz (`NINEP=1`); deuda en escritura y virtio-fs. | `9p-smoke.py`. |
+| 9p read-write sobre virtio-9p legacy (`/host`) | Integrado (F3.3-c) y smoke en la matriz (`NINEP=1`); deuda en xattrs, `mknod` char/block/socket, `fsync` desde el VFS y virtio-fs. | `9p-smoke.py`. |
 | Framebuffer por píxeles | Integrado. | `cargo xtask screenshot`. |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
@@ -113,15 +113,20 @@ virtual: UDP (`net-smoke.py`: socket, bind efímero, `getsockname`, `sendto` y
 `read`) sobre virtio-net legacy y la red user-mode de QEMU, con ping/pong contra
 `10.0.2.2`. F3.3-a cierra los nodos de bloque: `partition-smoke.py` comprueba
 `/dev/vda1` como block special file y el montaje por fuente en `/mnt2` cuando
-hay busybox, además de la tabla MBR/GPT y `/mnt`. F3.3-b cierra 9p de solo
-lectura: `9p-smoke.py` expone un share `host0` que el kernel monta en `/host`
-sobre virtio-9p legacy, lista y lee `hello.txt`, comprueba
-`subdir/nested.txt` y el tipo regular con `bb stat`. Queda deuda en `O_RDWR` sobre FIFO, nodos de
+hay busybox, además de la tabla MBR/GPT y `/mnt`. F3.3-b cerró 9p de solo
+lectura y F3.3-c lo amplió a read-write: `9p-smoke.py` expone un share `host0`
+que el kernel monta en `/host` sobre virtio-9p legacy, lista y lee `hello.txt`,
+comprueba `subdir/nested.txt` y el tipo regular con `bb stat`, y después crea
+`rw.txt`/`rwdir`/symlink/hard link/FIFO/`trunc.txt`, renombra, aplica `chmod
+600` y `touch -d @1234567890`; al cerrar QEMU verifica el contenido, modo,
+mtime, `nlink` y la ausencia de nombres viejos en el share del host; el paso
+está verde en la matriz. Queda deuda en `O_RDWR` sobre FIFO, nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` con la
 ruta ya borrada o renombrada, `fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT`,
-`listen`/`accept`, retransmisión TCP y red externa. F3.3 sigue abierto:
-siguiente el resto de F3.3 (ext4 RW, virtio-fs y las herramientas de paquetes);
-sus smokes se añadirán cuando exista el soporte y no se simulan aquí.
+`listen`/`accept`, retransmisión TCP y red externa. F3.3-c cierra el 9p RW; el
+siguiente bloque es ext4 RW, virtio-fs, `xpm`/`xpm-aur` y la deuda de
+servidor TCP. Sus smokes se añadirán cuando exista el soporte y no se simulan
+aquí.
 
 ## 3. Inventario de fixtures y smokes
 
@@ -156,7 +161,7 @@ Convención de comandos:
 | `/bin/mknod` | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
 | `/bin/net` | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; exige el origen y que el servidor reciba el datagrama. | Servidor UDP del smoke en `0.0.0.0:45678` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | `/bin/tcp` | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige que el servidor reciba el `ping`. | Servidor TCP del smoke en `0.0.0.0:45679` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
-| Share 9p temporal (`hello.txt`, `subdir/nested.txt`) | `9p-smoke.py` | `NINEP` | 9p de solo lectura sobre virtio-9p legacy: `ls /host`, `cat /host/hello.txt` (`hello from 9p`), `bb stat -c %F` (`regular file`), `cat /host/subdir/nested.txt` (`nested`) y `echo 9p-ok`. | QEMU con `virtio-9p-pci` y busybox para `bb stat`; sin él falla en ese paso. | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
+| Share 9p temporal (`hello.txt`, `subdir/nested.txt`) | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura (`ls`/`cat`/`bb stat`) y fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate; verifica el share en el host (contenido, modo `600`, mtime `1234567890`, `nlink = 2`, ausencia de nombres viejos). | QEMU con `virtio-9p-pci` y busybox (`bb` y `bb sh`); sin él falla. | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
 | `/bin/job` | `job-smoke.py` | `JOB` | `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo. | Nada. | `python3 repos/kernel-tests/qemu/job-smoke.py esp` |
 | builtin `dyn` + `/usr/bin/hello-dyn` + `ld.so` + libc | `dyn-smoke.py` | `DYN` | `ET_DYN`, `PT_INTERP`, auxv, entrada en `ld.so` y salida `hello dynamic`. | Closure dinámica de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/dyn-smoke.py esp` |
 | builtin `bash` + `/usr/bin/bash` + coreutils | `bash-smoke.py` | `BASH` (especial) | bash dinámico, pipe hacia `cat`, `ls`/`head` y salida 0. | Closure de bash/coreutils de `cache/rootfs`; preflight del cpio. | `python3 repos/kernel-tests/qemu/bash-smoke.py esp` |
@@ -200,8 +205,8 @@ Pasos, en orden:
    `xattrflock`, `mknod`, `net`, `tcp` y `9p` van entre `fsmeta` y `job`;
    `net`/`tcp` usan virtio-net legacy, la red user-mode de QEMU y los puertos
    45678/45679 del host, y no necesitan busybox ni `cache/rootfs`. `9p` usa
-   virtio-9p legacy y no hace preflight de busybox: `bb stat` es obligatorio y,
-   sin `/bin/busybox`, falla en ese paso.
+   virtio-9p legacy, ejecuta la fase de lectura y la fase RW y no hace preflight
+   de busybox: `bb` y `bb sh` son obligatorios y, sin `/bin/busybox`, falla.
 5. Screenshot con `cargo xtask screenshot` salvo `SCREENSHOT=0`.
 
 Los logs de boot quedan en `target/kernel-tests/boot-smoke-tcg.log` y
@@ -291,7 +296,7 @@ tests de host, el build UEFI offline y el screenshot.
 | Validar `mknod`/FIFO (F3.1-c) | `tecnica/03-smokes.md` §17 y `qemu/README.md`. | `qemu/mknod-smoke.py` | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
 | Validar UDP (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | Validar TCP cliente (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
-| Validar 9p de solo lectura (F3.3-b) | `tecnica/03-smokes.md` §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
+| Validar 9p read-write (F3.3-c) | `tecnica/03-smokes.md` §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
 | Añadir un smoke | `estructura.md` §3 y `qemu/README.md`. | `qemu/matrix-smoke.sh` y `ci/README.md` | `SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh` |
 | Depurar un fallo en QEMU/TCG | `qemu/README.md` (requisitos) y este documento §4. | Log en `target/kernel-tests/` | `SERIAL_LOG=serial.log ACCEL=tcg TIMEOUT=90 python3 repos/kernel-tests/qemu/<smoke>.py esp` |
 | Preparar la closure dinámica | `userland/README.md`, sección Build. | `userland/build.sh` | `bash repos/kernel-tests/userland/build.sh` y `cargo xtask image` |
@@ -319,8 +324,8 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **981 tests** en el workspace (**403** en `kernel`,
-**148** en `kernel-fs` y **39** en `kernel-drivers`; `kernel-tests` no tiene
+A fecha de este corte suma **989 tests** en el workspace (**403** en `kernel`,
+**156** en `kernel-fs` y **39** en `kernel-drivers`; `kernel-tests` no tiene
 tests de host propios). El recuento cambia con cada bloque y no es un contrato
 de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a
@@ -368,10 +373,12 @@ Límites actuales de la cobertura:
   `MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP, retransmisión
   TCP, temporizadores, ventana dinámica ni red externa; los smokes requieren
   los puertos 45678/45679 libres.
-- 9p es de solo lectura (`9p-smoke.py`); no cubre escritura, creación ni
-  borrado, y virtio-fs sigue pendiente. Los nodos de bloque se cubren con
-  `/dev/vda1` y el montaje por fuente en `partition-smoke.py` (con busybox);
-  no hay nodos de carácter/socket ni `dev_t` reales.
+- 9p es read-write (`9p-smoke.py`): cubre create/mkdir/symlink/hard link/FIFO/
+  rename/chmod/truncate y verifica el share en el host. Siguen fuera los xattrs,
+  `mknod` de char/block/socket, `fsync` desde el VFS y virtio-fs. Los nodos de
+  bloque se cubren con `/dev/vda1` y el montaje por fuente en
+  `partition-smoke.py` (con busybox); no hay nodos de carácter/socket ni `dev_t`
+  reales.
 - Los fixtures opcionales (busybox, `pthread.elf`) reducen la cobertura cuando
   faltan y la matriz los omite con un aviso, salvo `fsmeta` y `9p`, que fallan
   si falta busybox. La closure dinámica de `cache/rootfs` no es opcional para
@@ -381,12 +388,12 @@ Deuda y próximos pasos, en orden:
 
 1. F2 restante: `/dev/tty` por PTY y detalles de `rseq`/`pselect`; la page
    cache compartida y el job control de PTY de F2.1 ya están cubiertos.
-2. F3.3 en curso: F3.3-a (nodos de bloque, `partition-smoke.py`) y F3.3-b
-   (9p de solo lectura, `9p-smoke.py`) están cerrados. Siguiente: el resto de
-   F3.3 (ext4 RW, virtio-fs y las herramientas de paquetes). En metadatos
-   queda `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de
-   directorios sobre overlay, `dirfd` con ruta obsoleta y `fcntl` locks; en
-   red, `O_NONBLOCK`, `listen`/`accept`, retransmisión y red externa.
+2. F3.3-a/b/c cerrados: nodos de bloque (`partition-smoke.py`), 9p RO y 9p RW
+   (`9p-smoke.py`). Siguiente: ext4 RW, virtio-fs, `xpm`/`xpm-aur` y la deuda de
+   servidor TCP. En metadatos queda `O_RDWR` sobre FIFO, nodos de
+   carácter/bloque/socket, rename de directorios sobre overlay, `dirfd` con ruta
+   obsoleta y `fcntl` locks; en red, `O_NONBLOCK`, `listen`/`accept`,
+   retransmisión y red externa.
 3. Aparcado de F1: SMP, higher-half y crecimiento del heap por frames.
 4. Añadir LTP subset, `strace` diff, syzkaller y la matriz ampliada (SMP, RAM,
    NVMe, UKI) en nightly, según `ci/README.md`.
