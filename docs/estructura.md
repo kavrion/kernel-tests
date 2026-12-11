@@ -9,7 +9,7 @@ duplicar drivers, no romper la matriz y no versionar artefactos.
 ```text
 kernel-tests/
 ├── README.md              # Uso, estado, variables y comandos de los smokes
-├── LICENSE                # GPL-3.0-or-later
+├── LICENSE                # Doble licencia GPL-3.0-or-later/comercial
 ├── NOTICE                 # Copyright y atribución
 ├── rust-toolchain.toml    # Toolchain 1.100.0 y targets del workspace
 ├── .gitignore             # Ignora target/, logs, userland/build/ y __pycache__/
@@ -112,7 +112,7 @@ kernel-tests/
 | `docs/estructura.md` | Árbol, responsabilidades, puntos de extensión, tests y límites de este repo. |
 | `rust-toolchain.toml` | Fija Rust 1.100.0 y los targets `x86_64-unknown-none`/`x86_64-unknown-uefi`. |
 | `.gitignore` | Evita versionar `target/`, `*.log`, `userland/build/` y `__pycache__/`. |
-| `LICENSE`, `NOTICE` | Licencia GPL-3.0-or-later y atribución. |
+| `LICENSE`, `NOTICE` | Licencia dual GPL-3.0-or-later/comercial y atribución. |
 
 ### `ci/`
 
