@@ -100,6 +100,10 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Sincronización y búsqueda HTTP de la base de datos de `xpm` | Integrado (F3.2-a) y smoke en la matriz (`XPMNET=1`); servidor HTTP local en `0.0.0.0:45680`, red user-mode de QEMU y virtio-net legacy. La descarga/instalación de paquetes por HTTP, TLS y GPG siguen pendientes. | `xpm-net-smoke.py`. |
 | Overlay persistente `/persist` sobre 9p (dos arranques) | Integrado (F3.4) y smoke en la matriz (`PERSIST=1`); requiere busybox. | `persist-smoke.py`. |
 | Framebuffer por píxeles | Integrado. | `cargo xtask screenshot`. |
+| DRM de memoria, `/dev/dri/card0` y dumb buffers | Integrado (F4.1) y smoke en la matriz (`DRM=1`). | `drm-smoke.py`. |
+| virtio-gpu moderno sobre `/dev/dri/card0` | Integrado (F4.1b) y smoke en la matriz (`GPU=1`); se omite si QEMU no anuncia `virtio-gpu-pci`. | `gpu-smoke.py`. |
+| virtio-input y `/dev/input/event0` con lectura, `poll` e ioctls evdev | Integrado (F4.2b) y smoke en la matriz (`INPUT=1`); se omite si QEMU no anuncia `virtio-keyboard-pci`. | `input-smoke.py`. |
+| Compositor de usuario y presentación por DRM dumb buffer | Integrado (F4.3) y smoke en la matriz (`COMPOSITOR=1`); enlaza el rlib de `kernel-gfx`, compone 640x400 y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`; se omite sin `virtio-gpu-pci`, `python3` o `bin/compositor`. | `compositor-smoke.py`. |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
 PTY (`SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED`, `SIGWINCH`, `jobs`, `bg`,
@@ -373,7 +377,7 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **1006 tests** en el workspace (**420** en `kernel`;
+A fecha de este corte suma **1363 tests** en el workspace (**498** en `kernel`;
 `kernel-tests` no tiene tests de host propios). El recuento cambia con cada
 bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a

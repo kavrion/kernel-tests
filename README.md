@@ -35,11 +35,12 @@ ejecuta con scripts de `qemu/` y `python3`.
 
 **F0 completo, aceptación F1, F2.1 cerrado (page cache compartida y job
 control de PTY), tests e2e de los Bloques 3, 4, 6 y 7 integrados, F3.1-a,
-F3.1-b, F3.1-c, F3.2 (red virtual), F3.2-a (sincronización y búsqueda HTTP de
+F3.1-b, F3.1-c, F3.2 (red virtual), F3.2-a/b (sincronización, búsqueda e instalación HTTP de
 la base de datos de `xpm`), F3.3-a (nodos de bloque), F3.3-b (9p RO), F3.3-c
 (9p RW) y F3.4 (instalación local de `xpm` y overlay persistente sobre 9p)
-cerrados (siguiente: ext4 RW, virtio-fs, descarga/instalación de paquetes
-`xpm` por HTTP, TLS/GPG, `xpm-aur` y servidor de red/DHCP) y F3 en curso**:
+cerrados; ext4 RW acotado integrado (siguiente: journal replay de ext4,
+virtio-fs, descarga/instalación de paquetes `xpm` por HTTP, TLS/GPG,
+`xpm-aur` y servidor de red/DHCP) y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
@@ -58,8 +59,8 @@ PTY para el Bloque 6 (`/dev/ptmx`, `TIOCGPTN`/`TIOCSPTLCK`/`TIOCSCTTY`,
 `/dev/pts/N` y `bash -i`) y de job control sobre PTY (`/bin/ptyjob`: `trap`
 `SIGWINCH`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill` y `exit`); fixture C y smoke de
 pthread para el Bloque 7 (create/join, mutex y variable de condición; se omite
-si el build no pudo compilar el fixture), ext4 read-only sobre virtio-blk,
-smoke MBR/GPT de la primera partición (incluye `/dev/vda1` como block special
+si el build no pudo compilar el fixture), ext4 read-only y read-write sobre
+virtio-blk, smoke MBR/GPT de la primera partición (incluye `/dev/vda1` como block special
 file y montaje por fuente en `/mnt2` cuando hay busybox), smoke 9p read-write
 sobre virtio-9p legacy (`9p-smoke.py`: share `host0` en `/host`, fase de
 lectura y fase RW con verificación en el host), demo
@@ -69,14 +70,63 @@ metadatos locales F3.1-a (`fsmeta-smoke.py`: symlink, hard link, rename, chmod,
 chown y utimensat con `stat`/`readlink`), smokes de F3.1-b (`fsat-smoke.py`:
 `*at` con un `dirfd` real; `xattrflock-smoke.py`: xattrs y `flock`), smoke de
 F3.1-c (`mknod-smoke.py`: FIFO y nodos regulares con `mknodat`/`mknod`) y
-smokes de F3.2 (`net-smoke.py`: UDP con `socket`/`bind`/`sendto`/`recvfrom`;
-`tcp-smoke.py`: TCP cliente con `connect`/`write`/`read`), ambos sobre
+smokes de F3.2 (`dhcp-smoke.py`: lease del DHCP integrado de QEMU y
+`/etc/resolv.conf`, con camino de fallback estático; `net-smoke.py`: UDP con
+`socket`/`bind`/`sendto`/`recvfrom`; `tcp-smoke.py`: TCP cliente con
+`connect`/`write`/`read`; `tcp-server-smoke.py`: TCP servidor pasivo con
+`bind`/`listen`/`accept` y `hostfwd`), todos sobre
 virtio-net legacy y la red user-mode de QEMU; F3.3-b añade `9p-smoke.py`
 (9p RO en `/host`) y F3.3-c la fase RW con verificación del share en el host.
 El smoke de arranque
 `qemu/boot-smoke.sh` arranca `esp/` con OVMF y verifica arranque, framebuffer,
 memoria, paging, ACPI, APIC/timer, entrada a ring 3 y una shell interactiva con
-prompt `kernel> ` en serie. Verde en QEMU/OVMF.
+prompt `kernel> ` en serie. Verde en QEMU/OVMF. `qemu/fbcon-smoke.py` añade la
+vista previa F4.0: exige `kernel: fbcon ok`, espera el prompt, ejecuta `clear`
+y `echo FBCON_PROBE_12345` y comprueba el marcador de salida; los píxeles de la
+banda quedan cubiertos por los tests de host de `kernel-gfx` y la línea media
+por `cargo xtask screenshot`.
+
+F4.1 añade el fixture `userland/drm.rs` y el smoke `qemu/drm-smoke.py`. El
+backend DRM de memoria registra `/dev/dri/card0` de forma incondicional en el
+arranque (`kernel: drm ok`); el smoke comprueba que `ls /dev/dri` lista
+`card0`, ejecuta el builtin `drm` y exige en orden `drm: version ok`,
+`drm: dumb ok`, `drm: map ok`, `drm: flip ok` y `drm: ok`. El fixture crea un
+dumb buffer 256x128, lo mapea `MAP_SHARED` con `PROT_READ|PROT_WRITE`, escribe
+un patrón, hace `ADDFB2`/`SETCRTC`/`PAGE_FLIP` síncrono y limpia con
+`RMFB`/`munmap`/`DESTROY_DUMB`. La matriz lo controla con `DRM` (1 por
+defecto). F4.1b añade `qemu/gpu-smoke.py`: arranca con
+`virtio-gpu-pci,disable-legacy=on`, exige `kernel: virtio-gpu ok
+width=... height=...` y `kernel: drm backend=virtio-gpu`, y vuelve a ejecutar
+el mismo fixture `drm` sobre el backend virtio-gpu; sin el dispositivo en QEMU
+se omite y la matriz lo controla con `GPU` (1 por defecto). Los tests de host cubren el registro de caracteres, el routing de
+descriptores, los ioctls con `EFAULT`/`ENOTTY`, la vida de handles y dumb
+buffers y el recuento de mappings de una VMA de dispositivo.
+
+F4.2b añade el fixture `userland/input.rs` y `qemu/input-smoke.py`. El kernel
+sondea el teclado moderno `1af4:1052`, registra `/dev/input/event0` (major 13,
+minor 64, modo `0600`) y publica `kernel: virtio-input name=<nombre>`; sin
+dispositivo registra `kernel: virtio-input none` o `error`. El fixture verifica
+`EVIOCGVERSION`, `EVIOCGID`, `EVIOCGNAME(256)`, `EVIOCGBIT(EV_SYN,4)` y
+`EVIOCGBIT(EV_KEY,96)`, se bloquea en `poll(POLLIN)` y espera un `EV_KEY`/
+`KEY_A`/press inyectado con `sendkey a` por el monitor de QEMU. Marcadores
+obligatorios: `input: name=...`, `input: bits ok`, `input: key ok`, `input: ok`
+e `input: status=0`. La matriz lo controla con `INPUT` (1 por defecto) y lo
+omite si QEMU no anuncia `virtio-keyboard-pci`.
+
+F4.3 añade el fixture `userland/compositor.rs`, `userland/user-compositor.ld`
+y `qemu/compositor-smoke.py`. El fixture enlaza el rlib real de `kernel-gfx`
+para `x86_64-unknown-none` y presenta una escena determinista de terminal,
+editor y monitor: `Compositor` compone la superficie de 640x400,
+`copy_screen_to` la copia al dumb buffer con `pitch / 4`, y
+`ADDFB2`/`SETCRTC`/`PAGE_FLIP` publican el framebuffer. Después relee píxeles
+del mapping y exige bordes, títulos y texto no-fondo; marcadores
+`compositor: drm ok`, `compositor: render ok`, `compositor: flip ok`,
+`compositor: ok` y `compositor: status=0`. El smoke arranca con
+`virtio-gpu-pci,disable-legacy=on`, exige `kernel: drm backend=virtio-gpu` y se
+omite con `COMPOSITOR=0`, sin `python3`/ESP, sin `virtio-gpu-pci` o si el cpio
+no lleva `bin/compositor`. El arena de 16 MiB es una sección NOBITS en la
+ventana alta (`PT_NULL` en el ELF, materializada con `mmap(MAP_FIXED)`) porque
+la ventana estática baja del kernel es de 4 MiB.
 
 F3.4 añade dos smokes integrados en la matriz: `qemu/xpm-smoke.py` instala
 localmente un paquete `.xp` con el binario dinámico de `xpm` y
@@ -85,12 +135,12 @@ un overlay respaldado por 9p. La instalación local de `xpm` está verde tras lo
 cambios del kernel en el cargador high-PIE grande, `fsync`/`fdatasync`,
 `futimens` vía `utimensat` con `UTIME_NULL`, los flags de `getrandom` y la
 corrección de la carrera de colocación concurrente de `mmap`. `qemu/xpm-net-smoke.py`
-añade F3.2-a: sincronización y búsqueda de la base de datos de `xpm` por HTTP
+añade F3.2-a/b: sincronización, búsqueda e instalación de paquetes de `xpm` por HTTP
 sobre la red user-mode de QEMU y virtio-net legacy. La descarga e instalación de
 paquetes por HTTP siguen pendientes (el camino actual falla después de extraer
 el paquete), igual que TLS, la verificación GPG y `xpm-aur`. En el corte actual
-la matriz funcional está verde (incluidos XPMNET, XPM, PERSIST, NET, TCP, NINEP
-y el boot KVM); el screenshot se ejecutó aparte y también pasó.
+la matriz funcional está verde (incluidos XPMNET, XPM, PERSIST, DHCP, NET, TCP,
+TCPSRV, NINEP y el boot KVM); el screenshot se ejecutó aparte y también pasó.
 
 `qemu/interactive-smoke.py` amplía el smoke por la consola serie: espera el
 prompt `kernel> `, ejecuta `ls`, `cat /hello.txt`, `pid`, `fork`, `run` y `exit`,
@@ -512,6 +562,25 @@ la biblioteca estándar. Variables: las comunes más `SERIAL_LOG` y `TIMEOUT`.
 Limitación: valida lectura y montaje, no escritura, journal replay ni page
 cache; el overlay se prueba aparte en `overlay-smoke.py`.
 
+`qemu/ext4-rw-smoke.py` es el smoke e2e del camino de escritura de ext4. Crea
+la misma imagen real de 16 MiB con `hello.txt`, arranca QEMU/OVMF con un único
+virtio-blk legacy y ejecuta el fixture estático `/bin/ext4rw` (sin busybox):
+comprueba que el montaje de arranque es de solo lectura (`O_CREAT` devuelve
+`EROFS`), hace `umount2("/mnt")`, `mount("/dev/vda", "/mnt", "ext4", 0)` sin
+`MS_RDONLY`, comprueba `hello.txt`, crea `new.txt`, `mkdir newdir`, escribe
+`child.txt`, renombra a `renamed.txt`, añade con `O_APPEND`, trunca `child.txt`
+con `O_TRUNC`, crea hard link y symlink, lee el symlink, hace `unlink` de
+`gone.txt` y `rmdir` de `emptydir`. El host verifica con `debugfs` el contenido
+exacto de `/hello.txt`, `/renamed.txt`, `/hard` y `/newdir/child.txt`, que
+`/renamed.txt` tenga `Links: 2`, que `/link` apunte a `/mnt/renamed.txt` y que
+`/gone.txt`, `/emptydir` y `/new.txt` ya no existan; después exige
+`e2fsck -fn` con código 0. Si falta `userland/build/ext4rw.elf` ejecuta
+`userland/build.sh` y refresca el initramfs de la ESP cuando el cpio de
+userland es más nuevo. Se omite con aviso y código 0 si falta `mkfs.ext4`; los
+checks de host se omiten si faltan `debugfs`/`e2fsck`. Limitaciones: sin
+journal ni consistencia ante caídas, htree rechazado, escrituras offset como
+lectura+splice+reescritura y `flush` no-op en virtio-blk legacy.
+
 `qemu/partition-smoke.py` es el smoke e2e de F3.3-a para la tabla de
 particiones MBR/GPT, el montaje de la primera partición y los nodos de bloque.
 Crea dos imágenes temporales de 32 MiB: una MBR con `sfdisk --label dos`
@@ -664,6 +733,19 @@ Limitaciones: solo cubre FIFO y nodos regulares; no valida `O_RDWR` sobre FIFO,
 nodos de carácter/bloque/socket, `dev_t`, apertura bloqueante ni permisos
 efectivos.
 
+`qemu/dhcp-smoke.py` es el smoke e2e del cliente DHCP del arranque. Arranca la
+ESP con `-netdev user,id=net0` y el virtio-net legacy, espera `kernel> ` y
+exige en el log `kernel: dhcp lease ip=10.0.2.15 gw=<no vacío> dns=<IPv4 no
+vacía>`; después ejecuta `cat /etc/resolv.conf` y exige una línea `nameserver`
+si el fichero existe (el kernel lo escribe en tmpfs con el DNS del lease). Con
+`DHCP_FALLBACK=1` usa `-netdev user,id=net0,ipv4=off` para que el DHCP de QEMU
+no responda, y exige `kernel: dhcp fallback static` tras el timeout acotado de
+la sonda. La captura serie va a un temporal (o a `SERIAL_LOG`) para parsear la
+línea sin depender del filtro ANSI. Variables: las comunes más
+`DHCP_EXPECT_IP` (por defecto `10.0.2.15`) y `DHCP_FALLBACK` (`0`/`1`). En
+éxito imprime `dhcp-smoke: OK`. Limitaciones: la sonda aplica un solo DNS (el
+primer servidor del ACK) y no hace renovación ni rebinding tras el arranque.
+
 `qemu/net-smoke.py` es el smoke e2e de F3.2 para UDP sobre la red user-mode de
 QEMU. Arranca la ESP con `-netdev user,id=net0` y
 `-device virtio-net-pci,netdev=net0,disable-legacy=off,disable-modern=on`,
@@ -695,8 +777,24 @@ lee `pong` con `read` bloqueante y cierra. El smoke comprueba que el servidor
 recibió el `ping`. Variables y limpieza: las mismas que `net-smoke.py`, con
 `TIMEOUT` de 90 s por defecto en el script y `SERIAL_LOG` opcional; en éxito
 imprime `tcp-smoke: OK`. Limitaciones: solo cubre el cliente TCP; no hay
-`listen`/`accept`, retransmisión, temporizadores ni ventana dinámica, y la
-configuración de red sigue siendo estática.
+retransmisión, temporizadores ni ventana dinámica, y la configuración de red
+sigue siendo estática.
+
+`qemu/tcp-server-smoke.py` es el smoke e2e del servidor TCP pasivo. Arranca la
+misma ESP y virtio-net legacy con `-netdev user,id=net0,hostfwd=tcp::45679-:45679`
+(no levanta un servidor en el host), espera `kernel> ` y envía `tcp-server`.
+El builtin hace `fork` + `execve("/bin/tcp-server")`; el fixture hace
+`bind(0.0.0.0:45679)`, `listen(8)` y bloquea en `accept` con
+`Pending::NetAccept`. Un hilo cliente del host reintenta `127.0.0.1:45679`
+porque QEMU acepta el puerto antes de que el guest escuche; cuando el fixture
+está listo envía `hello\n` y exige `tcp-server: hello\n`. El smoke exige
+`tcp-server: ok`, `tcp-server: status=0` y el prompt siguiente, comprueba que
+el puerto 45679 está libre antes de arrancar y limpia QEMU, el socket y el
+tmpfile de OVMF en cualquier caso. Variables: las mismas que `tcp-smoke.py`.
+En la matriz el paso es `TCPSRV=1` por defecto y se omite si falta `python3` o
+`userland/build/tcp-server.elf`. Limitaciones: no cubre retransmisión/RTO,
+temporizadores ni ventana dinámica; el `SOCK_NONBLOCK` de `accept4` se guarda
+en el descriptor aceptado pero las lecturas siguen bloqueando.
 
 `qemu/9p-smoke.py` es el smoke e2e de F3.3-b/F3.3-c para 9p read-write. Crea
 un share temporal con `hello.txt` (`hello from 9p\n`), `subdir/` y
@@ -742,7 +840,7 @@ más `SERIAL_LOG` (opcional); `TIMEOUT` es de 240 s por defecto. No cubre
 la sincronización y búsqueda de la base de datos HTTP se cubren en
 `xpm-net-smoke.py`.
 
-`qemu/xpm-net-smoke.py` es el smoke e2e de F3.2-a para la sincronización y
+`qemu/xpm-net-smoke.py` es el smoke e2e de F3.2-a/b para la sincronización,
 búsqueda de la base de datos de `xpm` por HTTP. Genera un repositorio `xaudit` a
 partir del paquete externo
 `cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`: escribe `xaudit.db`
@@ -779,7 +877,7 @@ cambiado. El segundo arranque reutiliza el share y lee el archivo por
 `persist-smoke: OK`. Requiere busybox (`bb sh`): la matriz lo omite si falta
 `userland/build/busybox` o `python3`; el smoke individual se omite con código 0
 si falta el fixture. `TIMEOUT` es por arranque (60 s por defecto) y
-`SERIAL_LOG` acumula los dos flujos serie. No cubre ext4 RW ni virtio-fs.
+`SERIAL_LOG` acumula los dos flujos serie. No cubre el camino ext4 RW (lo cubre `ext4-rw-smoke.py`) ni virtio-fs.
 
 `run` hace `fork` y el hijo ejecuta `execve("/bin/echo", ["echo", "hello",
 "from", "exec"], NULL)`, que imprime `hello from exec\n`; el padre espera y
@@ -810,9 +908,11 @@ pgrp de consola existen y `kill`/`tgkill` entregan señales básicas (`SIGUSR1`,
 `job-smoke.py` y `ptyjob-smoke.py`; ash activa job control y sale con 0.
 
 `qemu/matrix-smoke.sh` ejecuta el smoke con TCG y, si existe y es accesible
-`/dev/kvm`, también con KVM; después corre el smoke virtio (blk + rng)
+`/dev/kvm`, también con KVM; después corre el smoke de fbcon (`FBCON=0` lo
+omite; también se omite si falta `python3` o si la entrada no es una ESP),
+el smoke virtio (blk + rng)
 (`VIRTIO=0` lo omite; si falta `python3` se omite con un aviso), el smoke ext4
-(`EXT4=0` lo omite), el smoke MBR/GPT de particiones (`PARTITION=0` lo omite;
+(`EXT4=0` lo omite), el smoke ext4 RW (`EXT4RW=0` lo omite), el smoke MBR/GPT de particiones (`PARTITION=0` lo omite;
 si falta `python3`, `sfdisk`, `sgdisk` o `mkfs.ext4` se omite con un aviso),
 el smoke overlay (`OVERLAY=0` lo omite; si falta
 `python3` o el fixture busybox se omite con un aviso), el smoke interactivo
@@ -833,11 +933,18 @@ se omite con un aviso), el smoke de xattrs y `flock`
 `qemu/xattrflock-smoke.py` después del fsat (`XATTRFLOCK=0` lo omite; si falta
 `python3` se omite con un aviso), el smoke de `mknod`/FIFO
 `qemu/mknod-smoke.py` después del xattrflock (`MKNOD=0` lo omite; si falta
-`python3` se omite con un aviso), el smoke UDP `qemu/net-smoke.py` después del
-mknod (`NET=0` lo omite; si falta `python3` se omite con un aviso; falla si el
-puerto 45678 está ocupado), el smoke TCP `qemu/tcp-smoke.py` después del net
+`python3` se omite con un aviso), el smoke DHCP del arranque
+`qemu/dhcp-smoke.py` después del mknod (`DHCP=0` lo omite; si falta `python3`
+se omite con un aviso; `DHCP_FALLBACK=1` exige el camino estático), el smoke
+UDP `qemu/net-smoke.py` después del dhcp (`NET=0` lo omite; si falta `python3`
+se omite con un aviso; falla si el puerto 45678 está ocupado), el smoke TCP
+`qemu/tcp-smoke.py` después del net
 (`TCP=0` lo omite; si falta `python3` se omite con un aviso; falla si el puerto
-45679 está ocupado), el smoke 9p RW `qemu/9p-smoke.py` después del tcp
+45679 está ocupado), el smoke del servidor TCP pasivo
+`qemu/tcp-server-smoke.py` después del tcp (`TCPSRV=0` lo omite; si falta
+`python3` o el fixture `userland/build/tcp-server.elf` se omite con un aviso;
+falla si el puerto 45679 está ocupado o si el guest no acepta/contesta), el
+smoke 9p RW `qemu/9p-smoke.py` después del tcp-server
 (`NINEP=0` lo omite; si falta `python3` se omite con un aviso; sin busybox
 falla, porque la fase RW usa `bb sh`), el smoke de overlay persistente
 `qemu/persist-smoke.py` después del 9p (`PERSIST=0` lo omite; si falta
@@ -861,10 +968,10 @@ omite con un aviso), el smoke de job control sobre PTY
 `qemu/pthread-smoke.py` después del ptyjob (`PTHREAD=0` lo omite; si falta
 `python3` se omite con un aviso; si el fixture no se compiló por falta de
 `gcc`/`cc` o `cache/rootfs`, se omite con un aviso) y `cargo xtask screenshot`
-(`SCREENSHOT=0` lo omite). Los smokes virtio, ext4, partition, overlay,
-interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
-xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty,
-ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke partition falla si falta
+(`SCREENSHOT=0` lo omite). Los smokes fbcon, virtio, ext4, ext4 rw, partition,
+overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
+xattrflock, mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, job,
+dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`. El smoke partition falla si falta
 `partition-smoke.py` o si el kernel aún no lee la tabla y monta la primera
 partición en `/mnt`; se omite con `PARTITION=0` o si faltan
 `sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block
@@ -887,13 +994,20 @@ la cache o el fixture busybox, el script se omite. Exige
 `xpm-net-smoke: OK`. No instala paquetes: solo sincroniza y busca en la base de
 datos HTTP. El smoke mknod
 falla si falta `mknod-smoke.py` o si el guest reporta `mknod: fail`; exige
-`mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke net falla si
+`mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke dhcp falla si
+falta `dhcp-smoke.py`, si no aparece `kernel: dhcp lease ip=10.0.2.15` con DNS
+no vacío, si falta `/etc/resolv.conf` teniendo DNS, o si en modo fallback no
+aparece `kernel: dhcp fallback static`; se omite con `DHCP=0` o si falta
+`python3`. El smoke net falla si
 falta `net-smoke.py`, si el puerto UDP 45678 está ocupado, si el guest no
 recibe `pong` o si el servidor no recibe el datagrama; exige `net: ok`,
 `net: status=0` y el prompt siguiente. El smoke tcp falla si falta
 `tcp-smoke.py`, si el puerto TCP 45679 está ocupado o si el guest no completa
 el `connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. El
-smoke dyn falla si
+smoke tcp-server falla si falta `tcp-server-smoke.py`, si el puerto TCP 45679
+está ocupado o si el host no recibe `tcp-server: hello`; exige
+`tcp-server: ok`, `tcp-server: status=0` y el prompt siguiente. El smoke dyn
+falla si
 falta `dyn-smoke.py`; exige el loader de `PT_INTERP`, el auxv y
 `ld.so` integrados. El smoke bash falla si falta `bash-smoke.py` o
 si la imagen no lleva la closure de bash/coreutils; con un kernel que aún no
@@ -921,20 +1035,30 @@ La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
 cargo xtask image
 cargo xtask screenshot
 
-# Matriz: TCG + KVM (si /dev/kvm) + virtio + ext4 + partition + overlay +
-# interactivo + ash + signal + poll + preempt + fpu + high + filemap + fsmeta +
-# fsat + xattrflock + mknod + net + tcp + 9p + persist + xpm + xpm-net + job +
-# dyn + bash + pty + ptyjob + pthread + screenshot
+# Matriz: TCG + KVM (si /dev/kvm) + fbcon + virtio + ext4 + ext4 rw +
+# partition + overlay + interactivo + ash + signal + poll + preempt + fpu +
+# fbcon + drm + gpu + compositor + input + high + filemap + fsmeta + fsat +
+# xattrflock + mknod + net + tcp + 9p + persist + xpm + xpm-net + job + dyn +
+# bash + pty + ptyjob + pthread + screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Solo el smoke de la consola de framebuffer (F4.0 preview)
+python3 repos/kernel-tests/qemu/fbcon-smoke.py
+
+# Solo el compositor F4.3 (kernel-gfx sobre dumb buffer + ADDFB2/SETCRTC/flip)
+python3 repos/kernel-tests/qemu/compositor-smoke.py
 
 # Solo el smoke virtio legacy (disco temporal de 1 MiB + virtio-rng)
 python3 repos/kernel-tests/qemu/virtio-smoke.py
 
 # Solo el smoke ext4 read-only (imagen real de 16 MiB con mkfs.ext4)
 python3 repos/kernel-tests/qemu/ext4-smoke.py
+
+# Solo el smoke ext4 read-write (fixture ext4rw + verificación con debugfs/e2fsck)
+python3 repos/kernel-tests/qemu/ext4-rw-smoke.py
 
 # Solo el smoke MBR/GPT de la primera partición (imágenes de 32 MiB sin loop)
 python3 repos/kernel-tests/qemu/partition-smoke.py
@@ -956,6 +1080,12 @@ python3 repos/kernel-tests/qemu/xattrflock-smoke.py
 # Solo el smoke de mknod/FIFO (F3.1-c)
 python3 repos/kernel-tests/qemu/mknod-smoke.py
 
+# Solo el smoke DHCP del arranque (lease de QEMU user-mode y resolv.conf)
+python3 repos/kernel-tests/qemu/dhcp-smoke.py
+
+# Fallback estático forzado (sin DHCP; exige kernel: dhcp fallback static)
+DHCP_FALLBACK=1 python3 repos/kernel-tests/qemu/dhcp-smoke.py
+
 # Solo el smoke UDP (F3.2; socket, bind, sendto/recvfrom ping/pong; puerto
 # 45678 libre en el host)
 python3 repos/kernel-tests/qemu/net-smoke.py
@@ -963,6 +1093,10 @@ python3 repos/kernel-tests/qemu/net-smoke.py
 # Solo el smoke TCP cliente (F3.2; connect, write/read ping/pong; puerto
 # 45679 libre en el host)
 python3 repos/kernel-tests/qemu/tcp-smoke.py
+
+# Solo el smoke TCP servidor pasivo (bind/listen/accept y hostfwd; puerto
+# 45679 libre en el host)
+python3 repos/kernel-tests/qemu/tcp-server-smoke.py
 
 # Solo el smoke 9p read-write (F3.3-b/F3.3-c; share host0 en /host)
 python3 repos/kernel-tests/qemu/9p-smoke.py
@@ -974,7 +1108,7 @@ python3 repos/kernel-tests/qemu/persist-smoke.py
 python3 repos/kernel-tests/qemu/xpm-smoke.py
 
 # Solo el smoke de sincronización/búsqueda HTTP de la base de datos de xpm
-# (F3.2-a; requiere cache/xpm/xpm-local, busybox y el puerto 45680 libre)
+# (instalación HTTP; requiere cache/xpm/xpm-local, busybox y el puerto 45680 libre)
 python3 repos/kernel-tests/qemu/xpm-net-smoke.py
 
 # Solo el smoke interactivo (espera el prompt y ejecuta comandos por serie)
@@ -1023,11 +1157,13 @@ python3 repos/kernel-tests/qemu/ptyjob-smoke.py
 # Solo el smoke de pthread (requiere el Bloque 7 integrado)
 python3 repos/kernel-tests/qemu/pthread-smoke.py
 
-# Matriz sin smoke virtio, ext4, partition, overlay, interactivo, ash, signal,
-# poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp,
-# 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob o pthread
+# Matriz sin smoke fbcon, virtio, ext4, partition, overlay, interactivo, ash,
+# signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod,
+# net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob o pthread
+FBCON=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+EXT4RW=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PARTITION=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 INTERACTIVE=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -1042,6 +1178,7 @@ FSMETA=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 FSAT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 XATTRFLOCK=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 MKNOD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+DHCP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 NET=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 TCP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 NINEP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -1058,6 +1195,7 @@ PTHREAD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 # Desde kernel-tests, con una ESP concreta
 ./qemu/boot-smoke.sh ../../esp
 bash qemu/matrix-smoke.sh ../../esp
+python3 qemu/fbcon-smoke.py ../../esp
 python3 qemu/virtio-smoke.py ../../esp
 python3 qemu/ext4-smoke.py ../../esp
 python3 qemu/partition-smoke.py ../../esp
@@ -1074,6 +1212,7 @@ python3 qemu/fsmeta-smoke.py ../../esp
 python3 qemu/fsat-smoke.py ../../esp
 python3 qemu/xattrflock-smoke.py ../../esp
 python3 qemu/mknod-smoke.py ../../esp
+python3 qemu/dhcp-smoke.py ../../esp
 python3 qemu/net-smoke.py ../../esp
 python3 qemu/tcp-smoke.py ../../esp
 python3 qemu/9p-smoke.py ../../esp
@@ -1096,15 +1235,17 @@ Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `boot-smoke.sh` usa además `OVMF_VARS_TMP` y `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
 `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
-`FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`, `PERSIST`,
-`XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `VIRTIO`,
-`EXT4`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
+`FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
+`XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `VIRTIO`,
+`EXT4`, `EXT4RW`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
 `CARGO` para el screenshot).
 `BASH` se recupera del entorno original porque bash la sobrescribe con la ruta
 del shell.
 `virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
 cruda). `ext4-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta
-`mkfs.ext4`. `partition-smoke.py` acepta las comunes más `SERIAL_LOG`
+`mkfs.ext4`. `ext4-rw-smoke.py` acepta lo mismo y además `TIMEOUT` (90 s
+recomendados); los checks de host con `debugfs`/`e2fsck` se omiten si faltan.
+`partition-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional; escribe los dos arranques en orden), usa `TIMEOUT` por arranque y se
 omite si falta `sfdisk`, `sgdisk` o `mkfs.ext4`.
 `overlay-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta el
@@ -1119,11 +1260,20 @@ sus fixtures se empaquetan siempre como `bin/fsat` y `bin/xattrflock`.
 `mknod-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 60 s por
 defecto y tampoco necesita busybox ni `cache/rootfs`: `bin/mknod` se empaqueta
 siempre.
-`net-smoke.py` y `tcp-smoke.py` aceptan las comunes más `SERIAL_LOG` (opcional),
-usan 90 s por defecto en el script (la matriz les pasa su `TIMEOUT`, 60 s por
-defecto), no necesitan busybox ni `cache/rootfs` y empaquetan siempre `bin/net` y
-`bin/tcp`. Requieren los puertos UDP 45678 y TCP 45679 libres en el host y la red
-user-mode de QEMU con virtio-net legacy.
+`dhcp-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 90 s por
+defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no necesita
+busybox ni `cache/rootfs` y parsea la captura serie para exigir
+`kernel: dhcp lease ip=10.0.2.15 ... dns=<no vacío>` y una línea `nameserver`
+en `/etc/resolv.conf`. `DHCP_EXPECT_IP` cambia la IP esperada y
+`DHCP_FALLBACK=1` arranca con `ipv4=off` para forzar el timeout y exigir
+`kernel: dhcp fallback static`.
+`net-smoke.py`, `tcp-smoke.py` y `tcp-server-smoke.py` aceptan las comunes más
+`SERIAL_LOG` (opcional), usan 90 s por defecto en el script (la matriz les pasa
+su `TIMEOUT`, 60 s por defecto), no necesitan busybox ni `cache/rootfs` y
+empaquetan siempre `bin/net`, `bin/tcp` y `bin/tcp-server`. Requieren los
+puertos UDP 45678 y TCP 45679 libres en el host y la red user-mode de QEMU con
+virtio-net legacy. La matriz omite `tcp-server-smoke.py` si falta el fixture
+`userland/build/tcp-server.elf`.
 `9p-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 90 s por
 defecto en el script (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no
 necesita `mkfs` ni `cache/rootfs` y usa `bb`/`bb sh`, así que sin busybox falla.
@@ -1235,8 +1385,14 @@ el prompt siguiente. Después del net y antes del job se ejecuta
 `tcp-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `TCP=0` lo omite con un
 mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si falta
 `tcp-smoke.py`, si el puerto TCP 45679 está ocupado o si el guest no completa
-`connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente.
-Después del tcp y antes del job se ejecuta `9p-smoke.py` con `ACCEL=tcg` y el
+`connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. Después
+del tcp y antes del job se ejecuta `tcp-server-smoke.py` con `ACCEL=tcg` y el
+mismo `TIMEOUT`; `TCPSRV=0` lo omite con un mensaje y, si falta `python3` o el
+fixture `userland/build/tcp-server.elf`, se omite con un aviso. El smoke falla
+si falta `tcp-server-smoke.py`, si el puerto TCP 45679 está ocupado o si el
+host no recibe `tcp-server: hello`; exige `tcp-server: ok`,
+`tcp-server: status=0` y el prompt siguiente.
+Después del tcp-server y antes del job se ejecuta `9p-smoke.py` con `ACCEL=tcg` y el
 mismo `TIMEOUT`; `NINEP=0` lo omite con un mensaje y, si falta `python3`, se
 omite con un aviso. El smoke falla si falta `9p-smoke.py`, si el guest no ve
 `/host`, si falla la fase RW o si falta busybox (`bb`/`bb sh`); exige
@@ -1299,7 +1455,7 @@ La matriz F0/L0, los requisitos de OVMF/QEMU, las líneas serie esperadas y el
 workflow de CI están documentados en `ci/README.md`; el boceto ejecutable es
 `ci/github-actions.yml`.
 
-El workspace suma 1006 tests de host (420 en `kernel`; `kernel-tests` no tiene
+El workspace suma 1363 tests de host (498 en `kernel`; `kernel-tests` no tiene
 tests de host propios): las pruebas de este repo son los smokes y la matriz.
 
 ## Reglas

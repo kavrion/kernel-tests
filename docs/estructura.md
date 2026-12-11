@@ -32,6 +32,7 @@ kernel-tests/
 │   ├── README.md          # Requisitos de QEMU/OVMF y detalle de los smokes
 │   ├── boot-smoke.sh      # Arranque UEFI y patrones serie mínimos
 │   ├── matrix-smoke.sh    # Orquestador de todos los smokes + screenshot
+│   ├── compositor-smoke.py # F4.3: escena kernel-gfx presentada por DRM
 │   ├── interactive-smoke.py # Driver serie QemuSession/AnsiFilter + smoke de shell
 │   ├── ash-smoke.py       # Aceptación F1/F2 con ash interactiva de busybox
 │   ├── signal-smoke.py    # Señales básicas y Ctrl-C (necesita busybox)
@@ -65,6 +66,7 @@ kernel-tests/
     ├── README.md          # Fixtures, ELF, ABI, build.sh y stack SysV
     ├── build.sh           # Compila los .rs, crea el cpio y lo verifica
     ├── user.ld            # Linker script: entry 0x400000, R-X y RW, .bss
+    ├── user-compositor.ld # Linker script F4.3: + arena NOBITS en ventana alta
     ├── hello.rs           # Fixture de compatibilidad con int 0x80
     ├── shell.rs           # init interactivo; builtins y lanzadores
     ├── echo.rs            # /bin/echo con argc/argv en el stack inicial
@@ -77,6 +79,7 @@ kernel-tests/
     ├── fsat.rs            # /bin/fsat: *at con dirfd real
     ├── xattrflock.rs      # /bin/xattrflock: xattrs y flock
     ├── mknod.rs           # /bin/mknod: mknod/mknodat, FIFO y regulares
+    ├── compositor.rs      # /bin/compositor: escena kernel-gfx + dumb/ADDFB2
     ├── net.rs             # /bin/net: UDP ping/pong contra QEMU user-mode
     ├── tcp.rs             # /bin/tcp: TCP cliente ping/pong contra QEMU user-mode
     ├── job.rs             # /bin/job: SIGSTOP/SIGCONT/WUNTRACED/WCONTINUED
@@ -126,7 +129,8 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, fbcon, drm, gpu, compositor, input, virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`FBCON=0`, `DRM=0`, `GPU=0`, `COMPOSITOR=0`, `INPUT=0`, `EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `compositor-smoke.py` | F4.3: arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: drm backend=virtio-gpu` y ejecuta `compositor`; verifica `compositor: drm ok`/`render ok`/`flip ok`/`ok`/`status=0`. El fixture enlaza `kernel-gfx`, compone terminal/editor/monitor 640x400, copia con `pitch / 4` y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`. Se omite con `COMPOSITOR=0`, sin `python3`, sin `virtio-gpu-pci` o si el cpio no lleva `bin/compositor`. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
 | `signal-smoke.py` | Verifica `sig` (`rt_sigaction`, `rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (byte 0x03) sobre ash; necesita busybox en la imagen. |
@@ -167,7 +171,7 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | Archivo | Responsabilidad |
 |---|---|
 | `hello.rs` | Fixture mínimo con `int 0x80` (ABI i386): valida carga de `.data`/`.bss` y la gate de compatibilidad. |
-| `shell.rs` | `init` interactivo con ABI `syscall` x86_64. Implementa builtins de consola, archivos, procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job`, `dyn`, `bash`, `pty`, `ptyjob`, `pthread`) y busybox (`bb`, `bsh`). Los builtins `fsat`, `xattrflock`, `mknod`, `net` y `tcp` usan el helper `run_fixture_builtin`. |
+| `shell.rs` | `init` interactivo con ABI `syscall` x86_64. Implementa builtins de consola, archivos, procesos (`fork`, `run`, `spin`, `fpu`, `sig`, `poll`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `drm`, `compositor`, `input`, `job`, `dyn`, `bash`, `pty`, `ptyjob`, `pthread`) y busybox (`bb`, `bsh`). Los builtins `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `drm`, `compositor` e `input` usan el helper `run_fixture_builtin`. |
 | `echo.rs` | `/bin/echo`: `_start` naked, lee `argc`/`argv` del stack inicial SysV y usa `write`/`exit`. |
 | `spin.rs` | `/bin/spin`: bucle de usuario de 300M iteraciones sin syscalls; al terminar escribe `spin done`. |
 | `fpu.rs` | `/bin/fpu`: carga XMM0..XMM7 con SSE2, los conserva durante 1000 `sched_yield` y un spin, y verifica la copia. |
@@ -178,6 +182,8 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | `fsat.rs` | `/bin/fsat`: abre `/tmp` con `openat(AT_FDCWD, O_DIRECTORY)` y usa ese `dirfd` para `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; comprueba `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; imprime `fsat: ok` o `fsat: fail`. |
 | `xattrflock.rs` | `/bin/xattrflock`: xattrs por fd (`fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr`) y por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` compartiendo OFD y bloqueo real con `fork`+`pipe`; imprime `xattrflock: ok` o `xattrflock: fail`. |
 | `mknod.rs` | `/bin/mknod`: `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` con ruta absoluta, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`; imprime `mknod: ok` o `mknod: fail`. |
+| `compositor.rs` | `/bin/compositor` (F4.3): bump allocator `no_std` de 16 MiB, `Compositor` de `kernel-gfx`, escena terminal/editor/monitor 640x400, copia al dumb buffer con `pitch / 4`, `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y verificación de bordes/títulos/texto desde el mapping; imprime `compositor: drm ok`/`render ok`/`flip ok`/`ok` o `fail step=<n>`. |
+| `user-compositor.ld` | Linker script del compositor: layout de `user.ld` más `.arena` NOBITS de 16 MiB en `0x0000001006000000`, asignada a `PT_NULL` para que el cargador no la mapee; el fixture la materializa con `mmap(MAP_FIXED)`. |
 | `net.rs` | `/bin/net`: UDP sobre `10.0.2.2:45678` (QEMU user-mode): `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` de `ping` y `recvfrom` bloqueante de `pong`; imprime `net: ok` o `net: fail`. |
 | `tcp.rs` | `/bin/tcp`: TCP cliente contra `10.0.2.2:45679`: `socket(AF_INET, SOCK_STREAM)`, `connect` con reintento `EAGAIN`, `write` de `ping`, `read` bloqueante de `pong` y cierre; imprime `tcp: ok` o `tcp: fail`. |
 | `job.rs` | `/bin/job`: hijo en spin, `setpgid`, `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo; imprime `job: ok` o `job: fail`. |
@@ -187,8 +193,8 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | `xpm-local.sh` | Script guest versionado de F3.4: escribe la configuración de `xpm`, ejecuta `xpm --version`, instala el paquete `.xp` en una raíz temporal (`/tmp/xpmsmoke/root`), comprueba el symlink y el payload e imprime `XPM-SMOKE-DONE`. `build.sh` lo copia a `/usr/opt/xpm` cuando existe el bundle externo. |
 | `xpm-net.sh` | Script guest versionado de F3.2-a: configura la raíz temporal `/tmp/xpmnet`, el repositorio `xaudit` en `http://10.0.2.2:45680` y `sig_level`/`database_sig_level = "never"`, ejecuta `xpm -Sy` y `xpm -Ss xaudit-hello`, imprime `XPM-NET-SYNC=<code>`, `XPM-NET-SEARCH=<code>` y `XPM-NET-SMOKE-DONE`, y no instala paquetes. `xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs; `build.sh` no lo empaqueta. |
 | `user.ld` | Script de enlace: base `0x400000`, `ENTRY(_start)`, `PT_LOAD` R-X y RW, `.bss` al final del segmento RW. |
-| `build.sh` | Compila `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `job`, `pty` y `ptyjob`; si hay `gcc`/`cc` y `cache/rootfs`, compila `pthread.c -O2 -pthread`, lo empaqueta como `usr/bin/pthread` y valida su intérprete/`NEEDED`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; si existe `cache/xpm/xpm-local`, copia el binario, las bibliotecas, el `.xp` y `xpm-local.sh` a `/usr/opt/xpm` (no copia `xpm-net.sh`, que inyecta su smoke); crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido, incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net` y `bin/tcp`. |
-| `build/` | Salida generada: `.elf` (incluidos `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf`, `job.elf` y `ptyjob.elf`), `initramfs.cpio`, `initramfs-root/`, la closure de `cache/rootfs` (hello-dyn y bash/coreutils), el bundle `cache/xpm/xpm-local` en `usr/opt/xpm` y, si existe, `busybox`. Ignorado por git. |
+| `build.sh` | Compila `kernel-gfx` como rlib no_std y los fixtures `hello`, `shell`, `echo`, `spin`, `fpu`, `sig`, `polltest`, `highmem`, `filemap`, `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `drm`, `input` y `compositor` (este último si hay rlib); si hay `gcc`/`cc` y `cache/rootfs`, compila `pthread.c -O2 -pthread`, lo empaqueta como `usr/bin/pthread` y valida su intérprete/`NEEDED`; copia la closure dinámica mínima de `cache/rootfs` (hello-dyn y bash/coreutils) si existe; si existe `cache/xpm/xpm-local`, copia el binario, las bibliotecas, el `.xp` y `xpm-local.sh` a `/usr/opt/xpm` (no copia `xpm-net.sh`, que inyecta su smoke); crea el staging, empaqueta `newc` con `bsdcpio`/`cpio` y verifica entry, segmentos y contenido, incluidos `bin/fsat`, `bin/xattrflock`, `bin/mknod`, `bin/net`, `bin/tcp`, `bin/drm`, `bin/input` y `bin/compositor` cuando hay rlib. |
+| `build/` | Salida generada: `.elf` (incluidos `fsat.elf`, `xattrflock.elf`, `mknod.elf`, `net.elf`, `tcp.elf`, `drm.elf`, `input.elf`, `compositor.elf`, `job.elf` y `ptyjob.elf`), `initramfs.cpio`, `initramfs-root/`, la closure de `cache/rootfs` (hello-dyn y bash/coreutils), el bundle `cache/xpm/xpm-local` en `usr/opt/xpm` y, si existe, `busybox`. Ignorado por git. |
 | `README.md` | Contrato de los fixtures: layout ELF, ABI de syscalls, builtins, stack inicial y verificación manual. |
 
 `build/busybox` es un fixture opcional que el usuario deja manualmente. No se

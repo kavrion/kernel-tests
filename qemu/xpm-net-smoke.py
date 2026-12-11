@@ -6,8 +6,8 @@ QEMU user-mode networking. The host fixture builds a tiny xpm repository from
 the external ``cache/xpm/xpm-local`` bundle, serves it over plain HTTP on
 ``0.0.0.0:45680`` and the guest runs the pristine ``/usr/opt/xpm/bin/xpm``
 against ``http://10.0.2.2:45680``. The guest exercises ``-Sy``,
-``-Ss xaudit-hello``, then checks that the repository database lists the
-package entry. Package download/install over HTTP is a later phase.
+``-Ss xaudit-hello``, installs ``xaudit-hello`` over HTTP and checks the
+payload, symlink and local package database.
 
 The guest script ``userland/xpm-net.sh`` is injected into a temporary copy of
 the ESP initramfs before boot; the tracked ESP is never modified. The serial
@@ -69,6 +69,11 @@ CPIO_TRAILER = "TRAILER!!!"
 
 SYNC_OK = b"XPM-NET-SYNC=0"
 SEARCH_OK = b"XPM-NET-SEARCH=0"
+INSTALL_OK = b"XPM-NET-INSTALL=0"
+BIN_OK = b"XPM-NET-BIN=0"
+LINK_OK = b"XPM-NET-LINK=0"
+PAYLOAD_OK = b"XPM-NET-PAYLOAD=0"
+DB_OK = b"XPM-NET-DB=0"
 PACKAGE_MARKER = b"xaudit/xaudit-hello 1.0.0-1"
 DONE = b"XPM-NET-SMOKE-DONE"
 
@@ -475,7 +480,7 @@ def run_smoke(
             "-m",
             "2G",
             "-smp",
-            "2",
+            "1",
             "-accel",
             accel,
             "-drive",
@@ -541,6 +546,11 @@ def run_smoke(
             (SYNC_OK, "xpm -Sy exit"),
             (SEARCH_OK, "xpm -Ss exit"),
             (PACKAGE_MARKER, "repository package entry"),
+            (INSTALL_OK, "xpm -S HTTP install"),
+            (BIN_OK, "installed binary"),
+            (LINK_OK, "installed symlink"),
+            (PAYLOAD_OK, "installed payload"),
+            (DB_OK, "local package database"),
             (DONE, "smoke done marker"),
         ):
             if text.find(marker, 0) < 0:

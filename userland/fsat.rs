@@ -15,9 +15,13 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
     fail()
 }
 
+const SYS_READ: u64 = 0;
 const SYS_WRITE: u64 = 1;
 const SYS_CLOSE: u64 = 3;
+const SYS_MMAP: u64 = 9;
+const SYS_MUNMAP: u64 = 11;
 const SYS_EXIT: u64 = 60;
+const SYS_CHDIR: u64 = 80;
 const SYS_OPENAT: u64 = 257;
 const SYS_MKDIRAT: u64 = 258;
 const SYS_FCHOWNAT: u64 = 260;
@@ -36,6 +40,9 @@ const O_RDONLY: u64 = 0;
 const O_RDWR: u64 = 2;
 const O_CREAT: u64 = 0o100;
 const O_DIRECTORY: u64 = 0o200000;
+const PROT_READ_WRITE: u64 = 3;
+const MAP_PRIVATE_ANON: u64 = 0x22;
+const PAGE_SIZE: u64 = 4096;
 
 const EBADF: i64 = 9;
 const ENOTDIR: i64 = 20;
@@ -60,6 +67,103 @@ pub extern "C" fn _start() -> ! {
     let _ = sys_unlinkat(dir, b"fsat/a\0", 0);
     let _ = sys_unlinkat(dir, b"fsat/sub\0", AT_REMOVEDIR);
     let _ = sys_unlinkat(dir, b"fsat\0", AT_REMOVEDIR);
+
+    // Page-crossing pathnames: a user string that starts near the end of one
+    // page and ends in the next one must be copied whole, not truncated to the
+    // chunk that contains the NUL.
+    let mapping = sys_mmap(
+        0,
+        3 * PAGE_SIZE,
+        PROT_READ_WRITE,
+        MAP_PRIVATE_ANON,
+        -1,
+        0,
+    );
+    if mapping < 0 {
+        fail();
+    }
+    let mapping_base = mapping as u64;
+    let crossing = mapping_base + PAGE_SIZE - 8;
+    let crossing_dir = mapping_base + PAGE_SIZE - 7;
+    let crossing_next = mapping_base + 2 * PAGE_SIZE - 8;
+
+    let _ = sys_unlinkat(AT_FDCWD, b"/tmp/uc/a\0", 0);
+    let _ = sys_unlinkat(AT_FDCWD, b"/tmp/uc/b\0", 0);
+    let _ = sys_unlinkat(AT_FDCWD, b"/tmp/uc\0", AT_REMOVEDIR);
+
+    put(crossing_dir, b"/tmp/uc\0");
+    if sys_mkdirat_raw(AT_FDCWD, crossing_dir, 0o755) != 0 {
+        fail();
+    }
+    put(crossing, b"/tmp/uc/a\0");
+    let file = sys_openat_raw(AT_FDCWD, crossing, O_CREAT | O_RDWR, 0o644);
+    if file < 0 {
+        fail();
+    }
+    if write_to(file, b"cross\n") != 6 {
+        fail();
+    }
+    if sys_close(file) != 0 {
+        fail();
+    }
+    // A full-path stat proves the kernel did not act on the truncated suffix
+    // (for example the relative path "a" resolved to "/a").
+    let mut crossing_stat = [0u64; 18];
+    if sys_newfstatat(
+        AT_FDCWD,
+        b"/tmp/uc/a\0",
+        crossing_stat.as_mut_ptr() as u64,
+        0,
+    ) != 0
+    {
+        fail();
+    }
+    put(crossing_next, b"/tmp/uc/b\0");
+    if sys_renameat_raw(AT_FDCWD, crossing, AT_FDCWD, crossing_next) != 0 {
+        fail();
+    }
+    put(crossing, b"/tmp/uc/b\0");
+    let file = sys_openat_raw(AT_FDCWD, crossing, O_RDONLY, 0);
+    if file < 0 {
+        fail();
+    }
+    let mut readback = [0u8; 8];
+    if read_from(file, &mut readback) != 6 {
+        fail();
+    }
+    if sys_close(file) != 0 {
+        fail();
+    }
+    for (index, byte) in b"cross\n".iter().enumerate() {
+        if readback[index] != *byte {
+            fail();
+        }
+    }
+    put(crossing_dir, b"/tmp/uc\0");
+    if sys_chdir_raw(crossing_dir) != 0 {
+        fail();
+    }
+    let relative = sys_openat(AT_FDCWD, b"b\0", O_RDONLY, 0);
+    if relative < 0 {
+        fail();
+    }
+    if sys_close(relative) != 0 {
+        fail();
+    }
+    if sys_chdir(b"/\0") != 0 {
+        fail();
+    }
+    put(crossing, b"/tmp/uc/b\0");
+    if sys_unlinkat_raw(AT_FDCWD, crossing, 0) != 0 {
+        fail();
+    }
+    put(crossing_dir, b"/tmp/uc\0");
+    if sys_unlinkat_raw(AT_FDCWD, crossing_dir, AT_REMOVEDIR) != 0 {
+        fail();
+    }
+    if sys_munmap(mapping_base, 3 * PAGE_SIZE) != 0 {
+        fail();
+    }
 
     if sys_mkdirat(dir, b"fsat\0", 0o755) != 0 {
         fail();
@@ -189,6 +293,50 @@ fn write_to(fd: i64, bytes: &[u8]) -> i64 {
     ) as i64
 }
 
+fn read_from(fd: i64, buffer: &mut [u8]) -> i64 {
+    syscall6(
+        SYS_READ,
+        fd as u64,
+        buffer.as_mut_ptr() as u64,
+        buffer.len() as u64,
+        0,
+        0,
+        0,
+    ) as i64
+}
+
+fn put(address: u64, bytes: &[u8]) {
+    // SAFETY: `address` points inside the anonymous mapping created in
+    // `_start` and `bytes` is copied into it before any syscall uses it.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            address as *mut u8,
+            bytes.len(),
+        );
+    }
+}
+
+fn sys_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, offset: u64) -> i64 {
+    syscall6(
+        SYS_MMAP,
+        addr,
+        len,
+        prot,
+        flags,
+        fd as u64,
+        offset,
+    ) as i64
+}
+
+fn sys_munmap(addr: u64, len: u64) -> i64 {
+    syscall6(SYS_MUNMAP, addr, len, 0, 0, 0, 0) as i64
+}
+
+fn sys_chdir(path: &[u8]) -> i64 {
+    syscall6(SYS_CHDIR, path.as_ptr() as u64, 0, 0, 0, 0, 0) as i64
+}
+
 fn sys_openat(dirfd: i64, path: &[u8], flags: u64, mode: u64) -> i64 {
     syscall6(
         SYS_OPENAT,
@@ -199,6 +347,34 @@ fn sys_openat(dirfd: i64, path: &[u8], flags: u64, mode: u64) -> i64 {
         0,
         0,
     ) as i64
+}
+
+fn sys_openat_raw(dirfd: i64, path: u64, flags: u64, mode: u64) -> i64 {
+    syscall6(SYS_OPENAT, dirfd as u64, path, flags, mode, 0, 0) as i64
+}
+
+fn sys_mkdirat_raw(dirfd: i64, path: u64, mode: u64) -> i64 {
+    syscall6(SYS_MKDIRAT, dirfd as u64, path, mode, 0, 0, 0) as i64
+}
+
+fn sys_unlinkat_raw(dirfd: i64, path: u64, flags: u64) -> i64 {
+    syscall6(SYS_UNLINKAT, dirfd as u64, path, flags, 0, 0, 0) as i64
+}
+
+fn sys_renameat_raw(olddirfd: i64, oldpath: u64, newdirfd: i64, newpath: u64) -> i64 {
+    syscall6(
+        SYS_RENAMEAT,
+        olddirfd as u64,
+        oldpath,
+        newdirfd as u64,
+        newpath,
+        0,
+        0,
+    ) as i64
+}
+
+fn sys_chdir_raw(path: u64) -> i64 {
+    syscall6(SYS_CHDIR, path, 0, 0, 0, 0, 0) as i64
 }
 
 fn sys_close(fd: i64) -> i64 {

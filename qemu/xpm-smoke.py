@@ -90,7 +90,7 @@ def run_smoke(driver, esp, ovmf_code, ovmf_vars, qemu, accel, timeout, serial_lo
             "-m",
             "2048",
             "-smp",
-            "2",
+            "1",
             "-drive",
             "if=pflash,format=raw,readonly=on,file={}".format(ovmf_code),
             "-drive",

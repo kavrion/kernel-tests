@@ -16,8 +16,14 @@ Pasos, en orden:
 |---|---|---|---|---|
 | 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`. |
 | 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar. |
+| 2b | fbcon | `fbcon-smoke.py` | `FBCON` | `FBCON=0` lo omite; se omite si falta `python3` o la imagen no es una ESP. |
+| 2c | DRM | `drm-smoke.py` | `DRM` | `DRM=0` lo omite; se omite si falta `python3` o la imagen no es una ESP; exige `kernel: drm ok`, `card0` en `/dev/dri` y los marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. Sin `virtio-gpu-pci` arranca con el backend de memoria. |
+| 2d | GPU | `gpu-smoke.py` | `GPU` | `GPU=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-gpu-pci`; añade `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los marcadores del fixture `drm`. |
+| 2e | input | `input-smoke.py` | `INPUT` | `INPUT=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-keyboard-pci`; añade `virtio-keyboard-pci,disable-legacy=on` y un socket de monitor, exige `kernel: virtio-input name=...`, ejecuta el builtin `input`, inyecta `sendkey a` y exige `input: name=`, `input: bits ok`, `input: key ok`, `input: ok` e `input: status=0`. |
+| 2f | compositor | `compositor-smoke.py` | `COMPOSITOR` | `COMPOSITOR=0` lo omite; se omite si falta `python3`, la imagen no es una ESP, `QEMU -device help` no anuncia `virtio-gpu-pci` o el cpio no lleva `bin/compositor`. Arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y ejecuta el builtin `compositor`; marcadores `compositor: drm ok`, `render ok`, `flip ok`, `ok` y `status=0`. El fixture compone terminal/editor/monitor, copia con `pitch / 4` y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`. |
 | 3 | virtio | `virtio-smoke.py` | `VIRTIO` | `VIRTIO=0` lo omite; si falta `python3`, se omite con aviso. |
 | 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
+| 4b | ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | `EXT4RW=0` lo omite; se omite si falta `mkfs.ext4` o `python3`; el fixture `ext4rw` se compila/empaqueta siempre y los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
 | 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. Con busybox exige además `/dev/vda1` como block special file y el montaje por fuente; sin busybox esos checks se omiten. |
 | 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
@@ -46,7 +52,13 @@ Pasos, en orden:
 | 30 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
 | 31 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
 
-Los smokes virtio, ext4, partition, overlay, interactivo, ash, signal, poll,
+Los smokes fbcon, drm, gpu y compositor también usan la ESP y `ACCEL=tcg` en la matriz;
+`compositor` necesita además el rlib de `kernel-gfx` en `build.sh` y el
+`bin/compositor` empaquetado; si el cpio no lo lleva, el smoke imprime
+`skipped (fixture bin/compositor missing)` y sale con 0.
+`drm` depende de que el kernel registre `/dev/dri/card0` y de que el fixture
+`bin/drm` esté en el initramfs; `gpu` añade `virtio-gpu-pci,disable-legacy=on`
+y comprueba que el backend seleccionado es virtio-gpu. Los smokes virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll,
 preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
 persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y
 heredan `TIMEOUT`; partition usa un `TIMEOUT` por arranque MBR/GPT, persist lo
@@ -85,7 +97,7 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `VIRTIO`, `EXT4`, `PARTITION`,
+La matriz añade las variables de omisión `KVM`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`,
 `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
@@ -153,8 +165,9 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
   `tcp-smoke: OK`, `9p-smoke: OK`, `persist-smoke: OK`, `xpm-smoke: OK`,
   `xpm-net-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`, `bash-smoke: OK`,
   `pty-smoke: OK`, `ptyjob-smoke: OK`, `pthread-smoke: OK`
-- `virtio-smoke: OK`, `ext4-smoke: OK`, `partition-smoke: OK`,
-  `overlay-smoke: OK`
+- `virtio-smoke: OK`, `ext4-smoke: OK`, `ext4-rw-smoke: OK`,
+  `partition-smoke: OK`,
+  `overlay-smoke: OK`, `compositor-smoke: OK`
 - `screenshot: OK`
 - `matrix-smoke: OK` para la matriz completa.
 

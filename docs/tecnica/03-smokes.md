@@ -14,8 +14,14 @@ script; este catálogo resume el contrato y los marcadores.
 | Smoke | Script | Variable de matriz | Qué valida | Requisitos |
 |---|---|---|---|---|
 | boot | `boot-smoke.sh` | `KVM` solo para el paso KVM | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, ring 3 y prompt `kernel> `. | ESP o imagen, OVMF, `bash`, `timeout`, `grep`. |
+| fbcon | `fbcon-smoke.py` | `FBCON` | Vista previa de la consola de framebuffer F4.0: `kernel: fbcon ok`, `clear` y `echo FBCON_PROBE_12345`. | Nada; requiere ESP. |
+| drm | `drm-smoke.py` | `DRM` | Registro de `/dev/dri/card0`, fixture `drm`: VERSION, dumb 256x128, `mmap` compartido con patrón, ADDFB2/SETCRTC/PAGE_FLIP y teardown; marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. | Nada; sin un dispositivo moderno se usa el backend de memoria. |
+| gpu | `gpu-smoke.py` | `GPU` | Arranque con `virtio-gpu-pci,disable-legacy=on`, sondeo moderno, `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y el mismo fixture `drm` (CREATE_DUMB/mmap/ADDFB2/SETCRTC/PAGE_FLIP/RMFB/DESTROY_DUMB) sobre el backend virtio-gpu. | ESP, OVMF, QEMU con `virtio-gpu-pci` y `python3`; si el binario no anuncia el dispositivo, el smoke se omite. |
+| input | `input-smoke.py` | `INPUT` | Arranque con `virtio-keyboard-pci,disable-legacy=on` y monitor HMP, `kernel: virtio-input name=...`, fixture `input`: VERSION/GID/NAME, bitmaps `EV_SYN`/`EV_KEY`, `poll(POLLIN)` y `KEY_A` inyectado con `sendkey a`; marcadores `input: name=...`, `input: bits ok`, `input: key ok`, `input: ok` e `input: status=0`. | ESP, OVMF, QEMU con `virtio-keyboard-pci` y `python3`; sin el dispositivo el smoke se omite. |
+| compositor | `compositor-smoke.py` | `COMPOSITOR` | Presentación F4.3: arranque con `virtio-gpu-pci,disable-legacy=on`, `kernel: drm backend=virtio-gpu`, fixture `compositor` que enlaza `kernel-gfx`, compone terminal/editor/monitor 640x400, copia al dumb buffer con `pitch / 4`, presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y relee píxeles; marcadores `compositor: drm ok`, `render ok`, `flip ok`, `ok` y `status=0`. | ESP con `bin/compositor`, OVMF, QEMU con `virtio-gpu-pci` y `python3`; sin dispositivo o fixture se omite. |
 | virtio | `virtio-smoke.py` | `VIRTIO` | virtio-blk legacy de lectura y virtio-rng. | Nada; crea su disco. |
 | ext4 | `ext4-smoke.py` | `EXT4` | ext4 read-only sobre virtio-blk. | `mkfs.ext4`; si falta, se omite. |
+| ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | ext4 read-write sobre virtio-blk: create, write, mkdir, rename, append, `O_TRUNC`, hard link, symlink/readlink, unlink y rmdir; verificación de la imagen con `debugfs` y `e2fsck -fn`. | `mkfs.ext4`; `debugfs`/`e2fsck` son opcionales. El fixture `bin/ext4rw` se empaqueta siempre. |
 | overlay | `overlay-smoke.py` | `OVERLAY` | Demo `/overlay`: lower, copy-up, whiteout, copy-up de metadatos (symlink, chmod, chown y utimensat), hard link, rename de ficheros y set/remove de xattrs. | Fixture busybox (`bb sh` y `setfattr`). |
 | interactive | `interactive-smoke.py` | `INTERACTIVE` | Shell, VFS, `fork`/`wait4` y `execve`. | Nada; `BUSYBOX=1` es opcional. |
 | ash | `ash-smoke.py` | `ASH` | ash interactiva, job control, pipes, redirecciones y procfs. | Fixture busybox. |
@@ -57,6 +63,130 @@ ACPI/APIC, timer, entrada a ring 3, procesos y prompt `kernel> `. Exige
 
 **Salida.** `boot-smoke: OK`.
 
+## 3bis. DRM y dumb buffers (`drm-smoke.py`)
+
+**Qué valida.** El camino completo de F4.1 sobre el backend DRM de memoria:
+el arranque registra `kernel: drm ok` y `/dev/dri/card0` aparece en devtmpfs
+sólo después de esa llamada. El smoke espera el prompt, ejecuta
+`ls /dev/dri` (debe listar `card0`) y el builtin `drm`, que abre el nodo,
+consulta VERSION/GET_CAP/GETRESOURCES/GETCONNECTOR, crea un dumb buffer
+256x128 `XRGB8888` (`pitch=1024`, `size=131072`), resuelve `MAP_DUMB`, mapea
+las páginas con `MAP_SHARED | PROT_READ | PROT_WRITE`, escribe un patrón y lo
+relee, añade `ADDFB2`, habilita el CRTC con `SETCRTC` 256x128, hace un
+`PAGE_FLIP` síncrono, deshabilita el CRTC, hace `RMFB`, `munmap` y
+`DESTROY_DUMB`. Marcadores obligatorios, en orden:
+
+- `drm: version ok`
+- `drm: dumb ok`
+- `drm: map ok`
+- `drm: flip ok`
+- `drm: ok`
+
+Un fallo del fixture imprime `drm: fail step=<n>` y sale con 1; el smoke
+muestra las últimas líneas de serie. El orden de teardown importa:
+`DESTROY_DUMB` devuelve `EBUSY` si el framebuffer sigue en scanout o si queda
+algún mapping, así que el fixture deshabilita el CRTC y hace `RMFB`/`munmap`
+antes.
+
+**Requisitos.** ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`,
+`qemu-system-x86_64`, OVMF y `python3`. No necesita busybox ni red. Con
+`DRM=0` el script imprime `drm-smoke: skipped (DRM=0)` y sale con 0; la matriz
+lo omite con la misma variable. Acepta `ACCEL`, `TIMEOUT`, `SERIAL_LOG`,
+`OVMF_CODE`, `OVMF_VARS` y `QEMU`.
+
+**Limitaciones.** Sin `virtio-gpu-pci` este smoke cubre el backend de memoria;
+con el dispositivo, `gpu-smoke.py` cubre el backend virtio-gpu. Ambos ejercen
+solo el subconjunto uAPI dumb-scanout: no hay PRIME/dma-buf, leases, atomic
+modesetting, eventos de page flip ni cursor. `SETCRTC` acepta cualquier modo
+cuya geometría coincida con el framebuffer (backend headless), a diferencia
+del mock fijo 1024x768 de `kernel-gfx`. El smoke no comprueba píxeles en el
+framebuffer de QEMU: valida que el patrón viaja por el mmap y que el escaneo
+se configura.
+
+## 3ter. Virtio-gpu moderno (`gpu-smoke.py`)
+
+**Qué valida.** El camino F4.1b completo: QEMU arranca con
+`-device virtio-gpu-pci,disable-legacy=on` (PCI `1af4:1050`) y el kernel
+sondea el transporte moderno, mapea sus BAR (incluido el BAR de 64 bits) en la
+ventana MMIO reservada, negocia `VIRTIO_F_VERSION_1`, publica una cola de
+control split con DMA contiguo y crea un recurso 2D por cada dumb buffer. El
+smoke espera, en orden:
+
+- `kernel: virtio-gpu ok width=<w> height=<h>`;
+- `kernel: drm backend=virtio-gpu`;
+- `kernel: drm ok`;
+- el prompt y `card0` en `/dev/dri`;
+- los marcadores del fixture `drm` (`version ok`, `dumb ok`, `map ok`,
+  `flip ok`, `ok`).
+
+El backend virtio-gpu conserva la semántica del backend de memoria para
+handles, framebuffers, `MAP_DUMB` y contabilidad de mappings; añade
+`RESOURCE_CREATE_2D`/`ATTACH_BACKING` en `CREATE_DUMB`, `SET_SCANOUT` en
+`SETCRTC`, `RESOURCE_FLUSH` en `PAGE_FLIP` y `RESOURCE_UNREF` en `RMFB`/
+`DESTROY_DUMB`. Los frames del dumb buffer son los mismos que ve el usuario por
+`mmap`.
+
+**Requisitos.** ESP, OVMF, `qemu-system-x86_64` con `virtio-gpu-pci` y
+`python3`. Acepta `ACCEL`, `TIMEOUT` (90 s por defecto), `SERIAL_LOG`,
+`OVMF_CODE`, `OVMF_VARS` y `QEMU`. Con `GPU=0` imprime
+`gpu-smoke: skipped (GPU=0)`; si `QEMU -device help` no anuncia
+`virtio-gpu-pci`, imprime `gpu-smoke: skipped (QEMU has no virtio-gpu-pci)` y
+sale con 0. La matriz lo omite con la misma variable y también si `python3`
+falta o la imagen no es una ESP.
+
+**Limitaciones.** Un solo scanout, polling síncrono sin IRQ/MSI-X ni IOMMU,
+anillos split únicamente, sin 3D/virgl/EDID/blobs ni cursor. El pitch DMA se
+crea con el ancho alineado del recurso (`pitch / 4`), de modo que anchos no
+múltiplos de 16 pueden mostrar hasta 15 píxeles de relleno a la derecha. El DMA
+de la cola y los frames de los dumb buffers no se liberan al terminar el
+proceso: `DmaBuffer` no tiene aún ruta de liberación y `DUMB` los devuelve al
+frame allocator sólo al hacer `DESTROY_DUMB`.
+
+## 3quater. Compositor de usuario (`compositor-smoke.py`)
+
+**Qué valida.** El camino F4.3 completo de presentación. QEMU arranca con
+`-device virtio-gpu-pci,disable-legacy=on`; el smoke espera
+`kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`,
+`kernel: drm ok` y el prompt. Después ejecuta el builtin `compositor`, que
+enlaza el rlib real de `kernel-gfx` para `x86_64-unknown-none` y:
+
+1. crea un dumb buffer de 640x400 `XRGB8888` (`pitch = 2560`), lo mapea
+   `MAP_SHARED` con `PROT_READ|PROT_WRITE`, hace `ADDFB2` y `SETCRTC`;
+2. compone una escena determinista con `Compositor`: ventana `terminal` con
+   `kavrion compositor` / `hello from userland`, ventana `editor` con código
+   y ventana `monitor` con contadores;
+3. copia la superficie al mapping con `copy_screen_to(..., pitch / 4)` y
+   comprueba píxel a píxel que la copia coincide; además exige píxeles de
+   borde, título y texto de terminal distintos del fondo;
+4. hace `PAGE_FLIP` (el backend virtio-gpu ejecuta `RESOURCE_FLUSH`) y
+   desmonta en orden `SETCRTC` disable, `RMFB`, `munmap` y `DESTROY_DUMB`.
+
+Marcadores obligatorios, en orden:
+
+- `compositor: drm ok`
+- `compositor: render ok`
+- `compositor: flip ok`
+- `compositor: ok`
+- `compositor: status=0`
+
+Un fallo imprime `compositor: fail step=<n>` y sale con 1.
+
+**Requisitos.** ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` que incluya
+`bin/compositor` (lo genera `userland/build.sh` si cargo puede compilar el rlib
+de `kernel-gfx`), `qemu-system-x86_64` con `virtio-gpu-pci`, OVMF y `python3`.
+Acepta `ACCEL`, `TIMEOUT` (90 s por defecto), `SERIAL_LOG`, `OVMF_CODE`,
+`OVMF_VARS` y `QEMU`. Con `COMPOSITOR=0` imprime
+`compositor-smoke: skipped (COMPOSITOR=0)`; sin `virtio-gpu-pci` o sin
+`bin/compositor` en el cpio también sale con 0 y un motivo claro.
+
+**Limitaciones.** No hay daño incremental real ni composición por GPU: el
+`Compositor` copia la superficie completa y el kernel hace un `RESOURCE_FLUSH`
+síncrono. El camino cubre un solo scanout y el subconjunto dumb/legacy de DRM;
+no hay eventos de page flip, cursor, atomic modesetting ni PRIME. El arena de
+bump de 16 MiB vive en la ventana alta como sección `NOBITS` (`PT_NULL`) porque
+la ventana estática baja del kernel mide 4 MiB; el fixture la materializa con
+`mmap(MAP_FIXED)` y no libera bloques (`dealloc` es no-op).
+
 ## 3. Virtio (`virtio-smoke.py`)
 
 **Qué valida.** El self-test de lectura de virtio-blk legacy y la inicialización
@@ -86,6 +216,47 @@ inicialización del RNG; `write_sectors` y `fill_random` están cubiertos por
 tests de host sin I/O real, pero no se ejercitan en el arranque. El disco no
 contiene ext4, así que el boot registra `kernel: ext4 none`.
 
+## 3d. Virtio-input evdev (`input-smoke.py`)
+
+**Qué valida.** El camino F4.2b: QEMU arranca con
+`-device virtio-keyboard-pci,disable-legacy=on` (PCI `1af4:1052`) y un socket
+de monitor HMP; el kernel sondea el transporte moderno, mapea sus BAR en la
+ventana MMIO, negocia `VIRTIO_F_VERSION_1`, programa la cola de eventos con
+DMA contiguo y lee `ID_NAME`, `EV_BITS(0)`, `EV_BITS(EV_KEY)` e `ID_DEVIDS`
+del capability de configuración. Si el dispositivo existe, registra
+`/dev/input/event0` (major 13, minor 64, modo `0600`) y publica
+`kernel: virtio-input name=<nombre>`; si no, registra `none`/`error` y no crea
+el nodo.
+
+El fixture `input` abre el nodo, comprueba `EVIOCGVERSION` (`0x00010001`),
+`EVIOCGID`, `EVIOCGNAME(256)`, `EVIOCGBIT(0,4)` (bits `EV_SYN` y `EV_KEY`) y
+`EVIOCGBIT(EV_KEY,96)` (bit de `KEY_A`), imprime `input: name=...` y
+`input: bits ok`, y se bloquea en `poll(POLLIN)` con timeout acotado. El smoke
+espera ambos marcadores, envía `sendkey a` por el monitor y exige:
+
+- `input: key ok` cuando lee un `EV_KEY`/`KEY_A`/valor 1 en un registro de
+  24 bytes;
+- `input: ok`;
+- `input: status=0` al recoger el shell el estado del fixture.
+
+**Requisitos.** ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (con
+`bin/input`), `qemu-system-x86_64` que anuncie `virtio-keyboard-pci` en
+`-device help`, OVMF y `python3`. Acepta `ACCEL`, `TIMEOUT` (90 s por defecto),
+`SERIAL_LOG`, `OVMF_CODE`, `OVMF_VARS` y `QEMU`. Con `INPUT=0` imprime
+`input-smoke: skipped (INPUT=0)`; si QEMU no tiene el dispositivo imprime
+`input-smoke: skipped (QEMU lacks virtio-keyboard-pci)` y sale con 0. La matriz
+lo omite con la misma variable y también si `python3` falta o la imagen no es
+una ESP.
+
+**Limitaciones.** Un solo nodo (`event0`) y un solo teclado: no hay ratón,
+ejes absolutos, `EV_ABS`, timer de repetición, cola de estado/LED,
+`EVIOCGRAB`, `EVIOCSCLOCKID`, `EVIOCGMTSLOTS` ni enumeración multi-nodo. El
+transporte es polling puro (sin MSI-X/IRQ ni IOMMU), la cola es split y el DMA
+no se libera (`DmaBuffer` no tiene ruta de liberación). `read` bloqueante usa
+una espera acotada por tick (5 s) en la capa de descriptores, no un
+`Pending` dedicado; los eventos se despiertan al drenar el dispositivo desde
+el hook de timer/syscall o desde el propio `read`/`poll`.
+
 ## 4. ext4 (`ext4-smoke.py`)
 
 **Qué valida.** El filesystem ext4 read-only de F3. Crea una imagen real de
@@ -104,6 +275,41 @@ con `importlib` y acepta `SERIAL_LOG`.
 
 **Limitaciones.** Valida montaje y lectura, no escritura, journal ni page cache;
 el overlay se prueba aparte en `overlay-smoke.py`.
+
+## 4b. ext4 read-write (`ext4-rw-smoke.py`)
+
+**Qué valida.** El camino de escritura de ext4 a través del VFS. Crea la misma
+imagen real de 16 MiB con `hello.txt`, arranca QEMU/OVMF con un único
+virtio-blk legacy y ejecuta el fixture estático `ext4rw` desde el initramfs.
+El fixture comprueba primero que el montaje de arranque sigue siendo de solo
+lectura (`O_CREAT` en `/mnt` devuelve `EROFS`), hace `umount2("/mnt")`,
+`mount("/dev/vda", "/mnt", "ext4", 0)`
+(sin `MS_RDONLY`), comprueba que `hello.txt` sigue intacto, crea
+`/mnt/new.txt`, `mkdir /mnt/newdir`, escribe `child.txt`, renombra
+`new.txt` a `renamed.txt`, añade con `O_APPEND`, trunca `child.txt` con
+`O_TRUNC`, crea un hard link y un symlink, lee el symlink, hace `unlink` de
+`gone.txt` y `rmdir` de `emptydir`.
+
+**Verificación de host.** Tras terminar QEMU, `debugfs` comprueba el contenido
+exacto de `/hello.txt`, `/renamed.txt`, `/hard` y `/newdir/child.txt`, que
+`/renamed.txt` tenga `Links: 2`, que `/link` apunte a `/mnt/renamed.txt` y que
+`/gone.txt`, `/emptydir` y `/new.txt` ya no existan. Después ejecuta
+`e2fsck -fn` y exige código 0 (imagen limpia). Los checks con `debugfs` o
+`e2fsck` se omiten con aviso si falta el binario.
+
+**Requisitos y limpieza.** Si falta `mkfs.ext4`, imprime
+`ext4-rw-smoke: skipped (mkfs.ext4 not found...)` y sale con 0. Si falta
+`userland/build/ext4rw.elf`, ejecuta `userland/build.sh`; si el
+`initramfs.cpio` de userland es más nuevo que el de la ESP, lo copia antes de
+arrancar. Limpia siempre imagen, árbol temporal y variables OVMF. Acepta
+`SERIAL_LOG`, `ACCEL` y `TIMEOUT` (90 s en la ejecución recomendada).
+
+**Limitaciones.** No hay journal ni consistencia ante caídas: la librería
+`ext4-ro` escribe metadatos y datos sin transacciones, no replica el journal y
+rechaza directorios htree. El `barrier` del bloque es un no-op porque el
+driver legacy no negocia `VIRTIO_BLK_F_FLUSH`; la imagen se valida tras el
+cierre ordenado de QEMU. Las escrituras offset se implementan como
+lectura+splice+reescritura completa del fichero.
 
 ## 5. Overlay (`overlay-smoke.py`)
 

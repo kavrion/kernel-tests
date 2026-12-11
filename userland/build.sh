@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # build.sh — compila hello/shell/echo/spin/fpu/sig/polltest/highmem/filemap/job/
-# pty/ptyjob y pthread (C), y genera build/initramfs.cpio.
+# pty/ptyjob/fsat/xattrflock/mknod/ext4rw/net/tcp/tcp-server/drm/input/compositor
+# y pthread (C), y genera build/initramfs.cpio.
+#
+# El fixture compositor enlaza el rlib real de kernel-gfx para
+# x86_64-unknown-none (cargo build -p kernel-gfx --target x86_64-unknown-none
+# --release --offline). Si cargo o el rlib no están disponibles, el fixture se
+# omite con un aviso documentado; el resto del initramfs sigue siendo válido.
 #
 # Uso:
 #   bash build.sh          # o ./build.sh
@@ -18,12 +24,18 @@
 #   build/job.elf          ELF estático x86_64 con entry en 0x400000
 #   build/pty.elf          ELF estático x86_64 con entry en 0x400000
 #   build/ptyjob.elf       ELF estático x86_64 con entry en 0x400000
+#   build/ext4rw.elf       ELF estático x86_64 con entry en 0x400000
+#   build/drm.elf          ELF estático x86_64 con entry en 0x400000
+#   build/input.elf        ELF estático x86_64 con entry en 0x400000
+#   build/compositor.elf   ELF estático con kernel-gfx (F4.3), si hay rlib
 #   build/pthread.elf      ELF dinámico glibc (gcc -O2 -pthread), si hay
 #                          gcc/cc y cache/rootfs; interpreter
 #                          /lib64/ld-linux-x86-64.so.2
 #   build/initramfs.cpio   archivo newc con init, bin/echo, bin/spin, bin/fpu,
 #                          bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/job,
-#                          bin/pty, bin/ptyjob y usr/bin/pthread
+#                          bin/pty, bin/ptyjob, bin/ext4rw, bin/tcp-server,
+#                          bin/drm, bin/input, bin/compositor (si se compiló)
+#                          y usr/bin/pthread
 #                          (y bin/busybox más los symlinks bin/<applet> ->
 #                          busybox si existe build/busybox; y la closure
 #                          dinámica mínima de cache/rootfs, si existe)
@@ -79,14 +91,44 @@ else
     LINKER_ARG=()
 fi
 
+# --- kernel-gfx rlib ---------------------------------------------------------
+# El compositor de usuario no reimplementa la librería: enlaza el mismo rlib
+# no_std que usan el kernel y los tests de host. El perfil release del
+# workspace compila sin std para x86_64-unknown-none.
+compositor_included=0
+kernel_gfx_rlib="$workspace_root/target/x86_64-unknown-none/release/libkernel_gfx.rlib"
+kernel_gfx_deps="$workspace_root/target/x86_64-unknown-none/release/deps"
+CARGO_BIN="${CARGO:-}"
+if [[ -z "$CARGO_BIN" ]]; then
+    if [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+        CARGO_BIN="$HOME/.cargo/bin/cargo"
+    else
+        CARGO_BIN="$(command -v cargo || true)"
+    fi
+fi
+echo
+echo "== kernel-gfx (rlib no_std) =="
+if [[ -z "$CARGO_BIN" ]]; then
+    echo "aviso: cargo no encontrado; compositor omitido" >&2
+elif (cd "$workspace_root" && "$CARGO_BIN" build -p kernel-gfx --target x86_64-unknown-none --release --offline); then
+    if [[ -f "$kernel_gfx_rlib" ]]; then
+        compositor_included=1
+        echo "kernel-gfx: $kernel_gfx_rlib"
+    else
+        echo "aviso: cargo terminó pero falta $kernel_gfx_rlib; compositor omitido" >&2
+    fi
+else
+    echo "aviso: no se pudo compilar kernel-gfx; compositor omitido" >&2
+fi
+
 # --- Compilación -------------------------------------------------------------
 mkdir -p build
-rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/net.elf build/tcp.elf build/pthread.elf build/initramfs.cpio
+rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/ext4rw.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf build/compositor.elf build/pthread.elf build/initramfs.cpio
 
 echo
 echo "== rustc =="
 set -x
-for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod net tcp; do
+for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod ext4rw net tcp tcp-server drm input; do
     "$RUSTC" \
         --edition 2024 \
         --target x86_64-unknown-none \
@@ -101,6 +143,31 @@ for program in hello shell echo spin fpu sig polltest highmem filemap job pty pt
         "$program.rs"
 done
 set +x
+
+if [[ "$compositor_included" == "1" ]]; then
+    echo
+    echo "== compositor (kernel-gfx) =="
+    set -x
+    "$RUSTC" \
+        --edition 2024 \
+        --target x86_64-unknown-none \
+        -C panic=abort \
+        -C relocation-model=static \
+        -C code-model=large \
+        -C strip=symbols \
+        "${LINKER_ARG[@]}" \
+        -C link-arg=-nostdlib \
+        -C link-arg=-Tuser-compositor.ld \
+        -C link-arg=--build-id=none \
+        -L "dependency=$kernel_gfx_deps" \
+        --extern "kernel_gfx=$kernel_gfx_rlib" \
+        -o build/compositor.elf \
+        compositor.rs
+    set +x
+else
+    echo
+    echo "compositor: fixture omitido (kernel-gfx rlib no disponible)"
+fi
 
 # --- Initramfs ---------------------------------------------------------------
 # init at the root; echo, spin, fpu, sig, polltest, highmem, filemap and pty
@@ -135,10 +202,22 @@ cp build/xattrflock.elf build/initramfs-root/bin/xattrflock
 chmod 0755 build/initramfs-root/bin/xattrflock
 cp build/mknod.elf build/initramfs-root/bin/mknod
 chmod 0755 build/initramfs-root/bin/mknod
+cp build/ext4rw.elf build/initramfs-root/bin/ext4rw
+chmod 0755 build/initramfs-root/bin/ext4rw
 cp build/net.elf build/initramfs-root/bin/net
 chmod 0755 build/initramfs-root/bin/net
 cp build/tcp.elf build/initramfs-root/bin/tcp
 chmod 0755 build/initramfs-root/bin/tcp
+cp build/tcp-server.elf build/initramfs-root/bin/tcp-server
+chmod 0755 build/initramfs-root/bin/tcp-server
+cp build/drm.elf build/initramfs-root/bin/drm
+chmod 0755 build/initramfs-root/bin/drm
+cp build/input.elf build/initramfs-root/bin/input
+chmod 0755 build/initramfs-root/bin/input
+if [[ "$compositor_included" == "1" ]]; then
+    cp build/compositor.elf build/initramfs-root/bin/compositor
+    chmod 0755 build/initramfs-root/bin/compositor
+fi
 
 # Optional dynamic closure: when cache/rootfs exists in the workspace, copy
 # only the files hello-dyn needs so the kernel can mount the initramfs as
@@ -328,7 +407,10 @@ echo
 echo "== verificación =="
 
 CPIO_FILE="build/initramfs.cpio"
-ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/net.elf build/tcp.elf)
+ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf)
+if [[ "$compositor_included" == "1" ]]; then
+    ELF_FILES+=(build/compositor.elf)
+fi
 
 if command -v file >/dev/null 2>&1; then
     file "${ELF_FILES[@]}"
@@ -407,7 +489,7 @@ if [[ "$pthread_included" == "1" ]]; then
 fi
 
 # Sanidad: el initramfs contiene init, bin, bin/echo, bin/spin, bin/fpu,
-# bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/job, bin/pty, bin/ptyjob, bin/fsat, bin/xattrflock, bin/mknod, bin/net, bin/tcp y, si se compiló,
+# bin/sig, bin/polltest, bin/highmem, bin/filemap, bin/job, bin/pty, bin/ptyjob, bin/fsat, bin/xattrflock, bin/mknod, bin/net, bin/tcp, bin/tcp-server y, si se compiló,
 # usr/bin/pthread (y bin/busybox más los symlinks de applets si se copió; y
 # usr/bin/hello-dyn + usr/lib/libc.so.6 cuando cache/rootfs está presente, más
 # usr/bin/bash y usr/lib/libreadline.so.8 si la cache los trae).
@@ -430,7 +512,10 @@ echo
 echo "contenido del initramfs:"
 printf '%s\n' "$CPIO_ENTRIES"
 
-required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod bin/net bin/tcp)
+required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod bin/net bin/tcp bin/tcp-server bin/drm bin/input)
+if [[ "$compositor_included" == "1" ]]; then
+    required_entries+=(bin/compositor)
+fi
 if [[ "$xpm_included" == "1" ]]; then
     required_entries+=(usr/opt/xpm/bin/xpm usr/opt/xpm/xpm-local.sh usr/opt/xpm/share/xaudit-hello-1.0.0-1-x86_64.xp)
 fi
@@ -483,6 +568,9 @@ ls -l "${ELF_FILES[@]}" "$CPIO_FILE"
 if [[ "$pthread_included" == "1" ]]; then
     ls -l build/pthread.elf build/initramfs-root/usr/bin/pthread
 fi
+if [[ "$compositor_included" == "1" ]]; then
+    ls -l build/compositor.elf build/initramfs-root/bin/compositor
+fi
 if [[ "$busybox_included" == "1" ]]; then
     ls -l build/initramfs-root/bin/busybox
 fi
@@ -504,4 +592,4 @@ fi
 printf '%-20s %s bytes\n' "$CPIO_FILE" "$(stat -c %s "$CPIO_FILE")"
 
 echo
-echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/job.elf, build/pty.elf, build/ptyjob.elf, build/fsat.elf, build/xattrflock.elf, build/mknod.elf, build/net.elf, build/tcp.elf, build/pthread.elf (si gcc y cache/rootfs) y build/initramfs.cpio generados"
+echo "OK: build/hello.elf, build/shell.elf, build/echo.elf, build/spin.elf, build/fpu.elf, build/sig.elf, build/polltest.elf, build/highmem.elf, build/filemap.elf, build/job.elf, build/pty.elf, build/ptyjob.elf, build/fsat.elf, build/xattrflock.elf, build/mknod.elf, build/ext4rw.elf, build/net.elf, build/tcp.elf, build/tcp-server.elf, build/drm.elf, build/input.elf, build/compositor.elf (si hay kernel-gfx rlib), build/pthread.elf (si gcc y cache/rootfs) y build/initramfs.cpio generados (incluye bin/drm, bin/input y bin/compositor cuando se compiló)"

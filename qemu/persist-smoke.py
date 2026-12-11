@@ -82,7 +82,7 @@ def qemu_command(qemu_path, ovmf_code, vars_tmp, esp, share, accel):
         "-m",
         "2048",
         "-smp",
-        "2",
+        "1",
         "-drive",
         "if=pflash,format=raw,readonly=on,file={}".format(ovmf_code),
         "-drive",

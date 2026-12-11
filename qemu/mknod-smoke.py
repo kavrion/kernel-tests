@@ -136,7 +136,7 @@ def run_smoke(
             "-m",
             "2G",
             "-smp",
-            "2",
+            "1",
             "-accel",
             accel,
             "-drive",

@@ -11,6 +11,20 @@
 #
 # Env:
 #   SCREENSHOT  (default 1; 0 skips cargo xtask screenshot)
+#   FBCON       (default 1; 0 skips the framebuffer console smoke; it is also
+#                skipped when python3 is missing or the image is not an ESP
+#                directory)
+#   DRM         (default 1; 0 skips the /dev/dri/card0 + dumb-buffer mmap
+#                smoke; when python3 is missing it is skipped)
+#   GPU         (default 1; 0 skips the modern virtio-gpu + DRM smoke; when
+#                python3 is missing or QEMU lacks virtio-gpu-pci it is skipped)
+#   COMPOSITOR  (default 1; 0 skips the F4.3 userland compositor presentation
+#                smoke; when python3 is missing, the image is not an ESP,
+#                QEMU lacks virtio-gpu-pci or the bin/compositor fixture is
+#                missing, it is skipped with a message)
+#   INPUT       (default 1; 0 skips the virtio-input/evdev keyboard smoke; when
+#                python3 is missing, the image is not an ESP, or QEMU lacks
+#                virtio-keyboard-pci it is skipped)
 #   OVERLAY     (default 1; 0 skips the overlay demo smoke; it is also skipped
 #                when python3 or the busybox fixture is missing)
 #   INTERACTIVE (default 1; 0 skips the serial interactive smoke; when python3
@@ -39,10 +53,15 @@
 #                missing it is skipped)
 #   MKNOD       (default 1; 0 skips the mknod/FIFO smoke; when python3 is
 #                missing it is skipped)
+#   DHCP        (default 1; 0 skips the boot DHCP lease/fallback smoke; when
+#                python3 is missing it is skipped)
 #   NET         (default 1; 0 skips the UDP/virtio-net smoke; when python3 is
 #                missing it is skipped)
 #   TCP         (default 1; 0 skips the TCP client/virtio-net smoke; when
 #                python3 is missing it is skipped)
+#   TCPSRV      (default 1; 0 skips the passive TCP server/hostfwd smoke; it
+#                is also skipped when python3 or the tcp-server fixture is
+#                missing)
 #   NINEP       (default 1; 0 skips the virtio-9p read-write mount smoke; when
 #                python3 is missing it is skipped)
 #   XPM         (default 1; 0 skips the local xpm install smoke; when python3
@@ -50,6 +69,16 @@
 #   XPMNET      (default 1; 0 skips the HTTP xpm database sync/search smoke;
 #                when python3, busybox or the cache/xpm bundle is missing it is
 #                skipped)
+#   XPMAUR      (default 1; 0 skips the dynamic xpm-aur binary smoke; when
+#                python3, busybox or the cache/xpm/xpm-aur fixture is missing
+#                it is skipped)
+#   GPG         (default 1; 0 skips the GPG detached-signature verification
+#                smoke; when python3, host gpg, cache/rootfs gpg, ldd or the
+#                busybox fixture is missing it is skipped)
+#   TLS         (default 1; 0 skips the verified-TLS smoke; when python3, host
+#                openssl, busybox or a hermetic guest client (cache/rootfs
+#                openssl/gnutls-cli/python or a C toolchain with OpenSSL
+#                headers/libraries) is missing it is skipped)
 #   PERSIST     (default 1; 0 skips the persistent 9p overlay reboot smoke; it
 #                is also skipped when python3 or the busybox fixture is missing)
 #   DYN         (default 1; 0 skips the dynamic hello-dyn/ld.so smoke; when
@@ -76,17 +105,23 @@
 #                is missing it is skipped)
 #   EXT4        (default 1; 0 skips the read-only ext4 smoke; it is also
 #                skipped when python3 or mkfs.ext4 is missing)
+#   EXT4RW      (default 1; 0 skips the read-write ext4 smoke; it is also
+#                skipped when python3 or mkfs.ext4 is missing)
 #   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
 #                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
 #   KVM         (default 1; 0 skips KVM even if /dev/kvm exists)
-#   TIMEOUT     (default 60; forwarded to boot-smoke.sh, virtio-smoke.py,
+#   TIMEOUT     (default 60; forwarded to boot-smoke.sh, fbcon-smoke.py,
+#                virtio-smoke.py,
 #                ext4-smoke.py, partition-smoke.py, overlay-smoke.py,
 #                interactive-smoke.py, ash-smoke.py, signal-smoke.py,
 #                poll-smoke.py, preempt-smoke.py, fpu-smoke.py, high-smoke.py,
 #                filemap-smoke.py, fsmeta-smoke.py, fsat-smoke.py,
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
 #                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py,
-#                pthread-smoke.py, xpm-smoke.py and xpm-net-smoke.py;
+#                pthread-smoke.py, dhcp-smoke.py, xpm-smoke.py,
+#                compositor-smoke.py, gpu-smoke.py,
+#                xpm-net-smoke.py, xpm-aur-smoke.py, gpg-smoke.py,
+#                tls-smoke.py, drm-smoke.py and input-smoke.py;
 #                persist-smoke.py applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
@@ -117,11 +152,16 @@ FSMETA="${FSMETA:-1}"
 FSAT="${FSAT:-1}"
 XATTRFLOCK="${XATTRFLOCK:-1}"
 MKNOD="${MKNOD:-1}"
+DHCP="${DHCP:-1}"
 NET="${NET:-1}"
 TCP="${TCP:-1}"
+TCPSRV="${TCPSRV:-1}"
 NINEP="${NINEP:-1}"
 XPM="${XPM:-1}"
 XPMNET="${XPMNET:-1}"
+XPMAUR="${XPMAUR:-1}"
+GPG="${GPG:-1}"
+TLS="${TLS:-1}"
 PERSIST="${PERSIST:-1}"
 DYN="${DYN:-1}"
 PTY="${PTY:-1}"
@@ -137,8 +177,14 @@ if [[ -r "/proc/$$/environ" ]]; then
     bash_toggle="$bash_env"
   fi
 fi
+FBCON="${FBCON:-1}"
+DRM="${DRM:-1}"
+GPU="${GPU:-1}"
+COMPOSITOR="${COMPOSITOR:-1}"
+INPUT="${INPUT:-1}"
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
+EXT4RW="${EXT4RW:-1}"
 PARTITION="${PARTITION:-1}"
 TIMEOUT="${TIMEOUT:-60}"
 
@@ -173,6 +219,46 @@ case "$INTERACTIVE" in
     ;;
 esac
 
+case "$FBCON" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid FBCON=$FBCON (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$DRM" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid DRM=$DRM (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$GPU" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid GPU=$GPU (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$COMPOSITOR" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid COMPOSITOR=$COMPOSITOR (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$INPUT" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid INPUT=$INPUT (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
 log_dir="$workspace_root/target/kernel-tests"
 mkdir -p "$log_dir"
 
@@ -203,6 +289,121 @@ else
     exit 1
   fi
   run_boot kvm
+fi
+
+if [[ "$FBCON" == "0" ]]; then
+  echo "matrix-smoke: fbcon smoke skipped (FBCON=0)"
+else
+  fbcon_smoke="$script_dir/fbcon-smoke.py"
+  if [[ ! -f "$fbcon_smoke" ]]; then
+    echo "matrix-smoke: missing fbcon-smoke.py at $fbcon_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: fbcon smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: fbcon smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: fbcon smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/fbcon-smoke.log" \
+      python3 "$fbcon_smoke" "$image"; then
+      echo "matrix-smoke: fbcon smoke failed; serial log: $log_dir/fbcon-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: fbcon smoke OK"
+  fi
+fi
+
+if [[ "$DRM" == "0" ]]; then
+  echo "matrix-smoke: drm smoke skipped (DRM=0)"
+else
+  drm_smoke="$script_dir/drm-smoke.py"
+  if [[ ! -f "$drm_smoke" ]]; then
+    echo "matrix-smoke: missing drm-smoke.py at $drm_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: drm smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: drm smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: drm smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/drm-smoke.log" \
+      python3 "$drm_smoke" "$image"; then
+      echo "matrix-smoke: drm smoke failed; serial log: $log_dir/drm-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: drm smoke OK"
+  fi
+fi
+
+if [[ "$GPU" == "0" ]]; then
+  echo "matrix-smoke: gpu smoke skipped (GPU=0)"
+else
+  gpu_smoke="$script_dir/gpu-smoke.py"
+  if [[ ! -f "$gpu_smoke" ]]; then
+    echo "matrix-smoke: missing gpu-smoke.py at $gpu_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: gpu smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: gpu smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: gpu smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/gpu-smoke.log" \
+      python3 "$gpu_smoke" "$image"; then
+      echo "matrix-smoke: gpu smoke failed; serial log: $log_dir/gpu-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: gpu smoke OK"
+  fi
+fi
+
+if [[ "$COMPOSITOR" == "0" ]]; then
+  echo "matrix-smoke: compositor smoke skipped (COMPOSITOR=0)"
+else
+  compositor_smoke="$script_dir/compositor-smoke.py"
+  if [[ ! -f "$compositor_smoke" ]]; then
+    echo "matrix-smoke: missing compositor-smoke.py at $compositor_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: compositor smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: compositor smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: compositor smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/compositor-smoke.log" \
+      python3 "$compositor_smoke" "$image"; then
+      echo "matrix-smoke: compositor smoke failed; serial log: $log_dir/compositor-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: compositor smoke OK"
+  fi
+fi
+
+if [[ "$INPUT" == "0" ]]; then
+  echo "matrix-smoke: input smoke skipped (INPUT=0)"
+else
+  input_smoke="$script_dir/input-smoke.py"
+  if [[ ! -f "$input_smoke" ]]; then
+    echo "matrix-smoke: missing input-smoke.py at $input_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: input smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: input smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: input smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/input-smoke.log" \
+      python3 "$input_smoke" "$image"; then
+      echo "matrix-smoke: input smoke failed; serial log: $log_dir/input-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: input smoke OK"
+  fi
 fi
 
 if [[ "$VIRTIO" == "0" ]]; then
@@ -246,6 +447,29 @@ else
       exit 1
     fi
     echo "matrix-smoke: ext4 smoke OK"
+  fi
+fi
+
+if [[ "$EXT4RW" == "0" ]]; then
+  echo "matrix-smoke: ext4 rw smoke skipped (EXT4RW=0)"
+else
+  ext4_rw_smoke="$script_dir/ext4-rw-smoke.py"
+  if [[ ! -f "$ext4_rw_smoke" ]]; then
+    echo "matrix-smoke: missing ext4-rw-smoke.py at $ext4_rw_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: ext4 rw smoke skipped (python3 not found)"
+  elif ! command -v mkfs.ext4 >/dev/null 2>&1; then
+    echo "matrix-smoke: ext4 rw smoke skipped (mkfs.ext4 not found)"
+  else
+    echo "matrix-smoke: ext4 rw smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$ext4_rw_smoke" "$image"; then
+      echo "matrix-smoke: ext4 rw smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: ext4 rw smoke OK"
   fi
 fi
 
@@ -547,6 +771,26 @@ else
   fi
 fi
 
+if [[ "$DHCP" == "0" ]]; then
+  echo "matrix-smoke: dhcp smoke skipped (DHCP=0)"
+else
+  dhcp_smoke="$script_dir/dhcp-smoke.py"
+  if [[ ! -f "$dhcp_smoke" ]]; then
+    echo "matrix-smoke: missing dhcp-smoke.py at $dhcp_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: dhcp smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: dhcp smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$dhcp_smoke" "$image"; then
+      echo "matrix-smoke: dhcp smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: dhcp smoke OK"
+  fi
+fi
+
 if [[ "$NET" == "0" ]]; then
   echo "matrix-smoke: net smoke skipped (NET=0)"
 else
@@ -584,6 +828,29 @@ else
       exit 1
     fi
     echo "matrix-smoke: tcp smoke OK"
+  fi
+fi
+
+if [[ "$TCPSRV" == "0" ]]; then
+  echo "matrix-smoke: tcp-server smoke skipped (TCPSRV=0)"
+else
+  tcpsrv_smoke="$script_dir/tcp-server-smoke.py"
+  tcpsrv_fixture="$script_dir/../userland/build/tcp-server.elf"
+  if [[ ! -f "$tcpsrv_fixture" ]]; then
+    echo "matrix-smoke: tcp-server smoke skipped (tcp-server fixture missing: $tcpsrv_fixture; rebuild it with userland/build.sh)"
+  elif [[ ! -f "$tcpsrv_smoke" ]]; then
+    echo "matrix-smoke: missing tcp-server-smoke.py at $tcpsrv_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: tcp-server smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: tcp-server smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$tcpsrv_smoke" "$image"; then
+      echo "matrix-smoke: tcp-server smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: tcp-server smoke OK"
   fi
 fi
 
@@ -672,6 +939,97 @@ else
       exit 1
     fi
     echo "matrix-smoke: xpm-net smoke OK"
+  fi
+fi
+
+if [[ "$XPMAUR" == "0" ]]; then
+  echo "matrix-smoke: xpm-aur smoke skipped (XPMAUR=0)"
+else
+  xpmaur_smoke="$script_dir/xpm-aur-smoke.py"
+  xpmaur_bin="$script_dir/../../../cache/xpm/xpm-aur/bin/xpm-aur"
+  xpmaur_lib="$script_dir/../../../cache/xpm/xpm-local/lib"
+  xpmaur_alt_lib="$script_dir/../../../cache/xpm/bundle/lib"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  xpmaur_libs_ok=0
+  if [[ -f "$xpmaur_lib/liblzma.so.5" && -f "$xpmaur_lib/libgcc_s.so.1" ]]; then
+    xpmaur_libs_ok=1
+  elif [[ -f "$xpmaur_alt_lib/liblzma.so.5" && -f "$xpmaur_alt_lib/libgcc_s.so.1" ]]; then
+    xpmaur_libs_ok=1
+  fi
+  if [[ ! -f "$xpmaur_smoke" ]]; then
+    echo "matrix-smoke: missing xpm-aur-smoke.py at $xpmaur_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: xpm-aur smoke skipped (python3 not found)"
+  elif [[ ! -f "$xpmaur_bin" ]]; then
+    echo "matrix-smoke: xpm-aur smoke skipped (cache/xpm/xpm-aur/bin/xpm-aur missing)"
+  elif [[ "$xpmaur_libs_ok" == "0" ]]; then
+    echo "matrix-smoke: xpm-aur smoke skipped (xpm runtime libraries missing)"
+  elif [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: xpm-aur smoke skipped (busybox fixture missing: $busybox_fixture)"
+  else
+    echo "matrix-smoke: xpm-aur smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$xpmaur_smoke" "$image"; then
+      echo "matrix-smoke: xpm-aur smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: xpm-aur smoke OK"
+  fi
+fi
+
+if [[ "$GPG" == "0" ]]; then
+  echo "matrix-smoke: gpg smoke skipped (GPG=0)"
+else
+  gpg_smoke="$script_dir/gpg-smoke.py"
+  cache_gpg="$script_dir/../../../cache/rootfs/usr/bin/gpg"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  if [[ ! -f "$gpg_smoke" ]]; then
+    echo "matrix-smoke: missing gpg-smoke.py at $gpg_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: gpg smoke skipped (python3 not found)"
+  elif ! command -v gpg >/dev/null 2>&1; then
+    echo "matrix-smoke: gpg smoke skipped (host gpg not found)"
+  elif ! command -v ldd >/dev/null 2>&1; then
+    echo "matrix-smoke: gpg smoke skipped (ldd not found)"
+  elif [[ ! -f "$cache_gpg" ]]; then
+    echo "matrix-smoke: gpg smoke skipped (cache/rootfs gpg missing)"
+  elif [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: gpg smoke skipped (busybox fixture missing: $busybox_fixture)"
+  else
+    echo "matrix-smoke: gpg smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$gpg_smoke" "$image"; then
+      echo "matrix-smoke: gpg smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: gpg smoke OK"
+  fi
+fi
+
+if [[ "$TLS" == "0" ]]; then
+  echo "matrix-smoke: tls smoke skipped (TLS=0)"
+else
+  tls_smoke="$script_dir/tls-smoke.py"
+  busybox_fixture="$script_dir/../userland/build/busybox"
+  if [[ ! -f "$tls_smoke" ]]; then
+    echo "matrix-smoke: missing tls-smoke.py at $tls_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: tls smoke skipped (python3 not found)"
+  elif ! command -v openssl >/dev/null 2>&1; then
+    echo "matrix-smoke: tls smoke skipped (host openssl not found)"
+  elif [[ ! -f "$busybox_fixture" ]]; then
+    echo "matrix-smoke: tls smoke skipped (busybox fixture missing: $busybox_fixture)"
+  else
+    echo "matrix-smoke: tls smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$tls_smoke" "$image"; then
+      echo "matrix-smoke: tls smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: tls smoke OK"
   fi
 fi
 

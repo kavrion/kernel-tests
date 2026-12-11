@@ -391,7 +391,7 @@ def boot_layout(
             "-m",
             "2G",
             "-smp",
-            "2",
+            "1",
             "-accel",
             accel,
             "-drive",
