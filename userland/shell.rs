@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, sync, write, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, sync, write, clear, poweroff, reboot, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -99,6 +99,20 @@ fn run(line: &[u8]) {
         b"umount" => umount_builtin(rest),
         b"sync" => sync_builtin(),
         b"write" => write_builtin(rest),
+        b"poweroff" => {
+            let result = syscall4(169, 0xfee1dead, 0x28121969, 0x4321fedc, 0) as i64;
+            if result < 0 {
+                print_error(b"poweroff: ", result);
+            }
+            sys_exit(1);
+        }
+        b"reboot" => {
+            let result = syscall4(169, 0xfee1dead, 0x28121969, 0x01234567, 0) as i64;
+            if result < 0 {
+                print_error(b"reboot: ", result);
+            }
+            sys_exit(1);
+        }
         b"exit" => sys_exit(0),
         _ => {
             write(b"unknown command: ");

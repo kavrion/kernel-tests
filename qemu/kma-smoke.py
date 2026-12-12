@@ -49,6 +49,8 @@ REQUIRED = (
     b"kernel: boot ok",
     b"kernel: kma init=0x4b4d41",
     b"kernel: kma exit=ok",
+    b"kernel: kma tampered=rejected",
+    b"kernel: kma imports=ok",
 )
 FORBIDDEN = (b"kernel: kma error",)
 

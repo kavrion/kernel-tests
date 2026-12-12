@@ -60,6 +60,8 @@ MAX_DATAGRAM = 2048
 NET_OK = b"net: ok"
 NET_STATUS_OK = b"net: status=0"
 
+MSIX_MARKER = b"kernel: e1000e msix=1"
+IRQ_PATTERN = re.compile(rb"kernel: e1000e irq=([0-9]+)")
 E1000E_PATTERN = re.compile(
     rb"kernel: e1000e mac=([0-9a-f]{2}(?::[0-9a-f]{2}){5}) link=(up|down)"
 )
@@ -177,6 +179,13 @@ def check_device(raw, failure_type):
         raise failure_type("the kernel reported 'kernel: e1000e error'")
     if NET_DEVICE not in raw:
         raise failure_type("missing 'kernel: net device=e1000e' line")
+    if MSIX_MARKER not in raw:
+        raise failure_type("MSI-X was not enabled on the e1000e device")
+    irq_matches = IRQ_PATTERN.findall(raw)
+    if not irq_matches:
+        raise failure_type("missing 'kernel: e1000e irq=N' line")
+    if int(irq_matches[-1]) == 0:
+        raise failure_type("the e1000e device did not deliver any MSI-X interrupt")
 
     matches = E1000E_PATTERN.findall(raw)
     if not matches:
@@ -326,7 +335,7 @@ def run_smoke(
             "-m",
             "2G",
             "-smp",
-            "1",
+            os.environ.get("CPUS", "1"),
             "-accel",
             accel,
             "-drive",

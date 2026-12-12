@@ -211,9 +211,11 @@ EXT4="${EXT4:-1}"
 EXT4RW="${EXT4RW:-1}"
 NVME="${NVME:-0}"
 IOMMU="${IOMMU:-0}"
+IOMMU_IR="${IOMMU_IR:-1}"
 PARTITION="${PARTITION:-1}"
 SMP="${SMP:-1}"
 KMA="${KMA:-0}"
+AML="${AML:-1}"
 TIMEOUT="${TIMEOUT:-60}"
 
 if [[ ! -f "$boot_smoke" ]]; then
@@ -303,6 +305,14 @@ case "$IOMMU" in
     ;;
 esac
 
+case "$IOMMU_IR" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid IOMMU_IR=$IOMMU_IR (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
 case "$XHCI" in
   0|1) ;;
   *)
@@ -331,6 +341,14 @@ case "$KMA" in
   0|1) ;;
   *)
     echo "matrix-smoke: invalid KMA=$KMA (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$AML" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid AML=$AML (use 0 or 1)" >&2
     exit 1
     ;;
 esac
@@ -656,6 +674,27 @@ else
   fi
 fi
 
+if [[ "$AML" == "0" ]]; then
+  echo "matrix-smoke: aml poweroff smoke skipped (AML=0)"
+else
+  aml_smoke="$script_dir/aml-poweroff-smoke.py"
+  if [[ ! -f "$aml_smoke" ]]; then
+    echo "matrix-smoke: missing aml-poweroff-smoke.py at $aml_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: aml poweroff smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: aml poweroff smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/aml-poweroff-smoke.log" \
+      python3 "$aml_smoke" "$image"; then
+      echo "matrix-smoke: aml poweroff smoke failed; serial log: $log_dir/aml-poweroff-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: aml poweroff smoke OK"
+  fi
+fi
+
 if [[ "$NVME" == "0" ]]; then
   echo "matrix-smoke: nvme smoke skipped (NVME=0)"
 else
@@ -701,6 +740,41 @@ else
       exit 1
     fi
     echo "matrix-smoke: iommu smoke OK"
+  fi
+fi
+
+if [[ "$NVME" == "1" && "$IOMMU" == "1" ]]; then
+  nvme_smoke="$script_dir/nvme-smoke.py"
+  if command -v python3 >/dev/null 2>&1 && command -v mkfs.ext4 >/dev/null 2>&1 \
+    && "$qemu_bin" -device help 2>/dev/null | grep -q 'name "intel-iommu"'; then
+    echo "matrix-smoke: nvme+iommu smoke with tcg"
+    if ! IOMMU_DEV=1 ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/nvme-iommu-smoke.log" \
+      python3 "$nvme_smoke" "$image"; then
+      echo "matrix-smoke: nvme+iommu smoke failed; serial log: $log_dir/nvme-iommu-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: nvme+iommu smoke OK"
+  else
+    echo "matrix-smoke: nvme+iommu smoke skipped (missing tools/device)"
+  fi
+fi
+
+if [[ "$IOMMU" == "1" && "$IOMMU_IR" == "1" ]]; then
+  iommu_ir_smoke="$script_dir/iommu-ir-smoke.py"
+  if [[ ! -f "$iommu_ir_smoke" ]]; then
+    echo "matrix-smoke: missing iommu-ir-smoke.py at $iommu_ir_smoke" >&2
+    exit 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: iommu interrupt-remapping smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/iommu-ir-smoke.log" \
+      python3 "$iommu_ir_smoke" "$image"; then
+      echo "matrix-smoke: iommu ir smoke failed; serial log: $log_dir/iommu-ir-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: iommu ir smoke OK"
+  else
+    echo "matrix-smoke: iommu ir smoke skipped (python3 not found)"
   fi
 fi
 

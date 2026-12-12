@@ -37,6 +37,7 @@ Environment:
 
 import importlib.util
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -57,6 +58,8 @@ MARKER_READY = b"kernel: nvme ready"
 MARKER_CAPACITY = b"kernel: nvme capacity="
 MARKER_DEVICE = b"kernel: nvme block devices nvme0n1"
 MARKER_EXIT = b"kernel: userland exit status=0"
+MSIX_PATTERN = re.compile(rb"kernel: nvme msix=([01])")
+IRQ_PATTERN = re.compile(rb"kernel: nvme irq=([0-9]+)")
 
 HELLO = b"hello from ext4\n"
 NEW_FILE = "/nvme-smoke.txt"
@@ -206,6 +209,43 @@ def verify_image(driver, image):
     print("nvme-smoke: e2fsck -fn clean ok", flush=True)
 
 
+def log_bytes(session):
+    """Return the filtered serial stream as bytes for regex parsing."""
+    return "\n".join(session.text.tail_lines(100000)).encode(
+        "utf-8", "replace"
+    )
+
+
+def check_msix(driver, session):
+    """Require the MSI-X status line and an interrupt after the block I/O."""
+    raw = log_bytes(session)
+    matches = MSIX_PATTERN.findall(raw)
+    if not matches:
+        raise driver.Failure(
+            "missing 'kernel: nvme msix=N' line (init must log the MSI-X state)"
+        )
+    if matches[-1] != b"1":
+        print(
+            "nvme-smoke: warning: NVMe MSI-X is not enabled; "
+            "the polling fallback remains active",
+            flush=True,
+        )
+        return
+    irqs = IRQ_PATTERN.findall(raw)
+    if not irqs:
+        raise driver.Failure(
+            "MSI-X is enabled but 'kernel: nvme irq=N' is missing"
+        )
+    if int(irqs[-1]) == 0:
+        raise driver.Failure(
+            "MSI-X is enabled but no NVMe interrupt was delivered "
+            "after mount/cat/write"
+        )
+    print(
+        "nvme-smoke: msix irq={} ok".format(int(irqs[-1])), flush=True
+    )
+
+
 def run_smoke(
     driver,
     esp,
@@ -305,6 +345,7 @@ def run_smoke(
             "if=none,id=nvmeblk,file={},format=raw".format(image),
             "-device",
             "nvme,serial={},drive=nvmeblk".format(NVME_SERIAL),
+            *(["-device", "intel-iommu"] if os.environ.get("IOMMU_DEV", "0") == "1" else []),
             "-serial",
             "stdio",
             "-display",
@@ -412,6 +453,13 @@ def run_smoke(
         print("nvme-smoke: exit", flush=True)
         session.send("exit", "exit")
         session.wait_for(MARKER_EXIT, position, "userland exit status line")
+        check_msix(driver, session)
+        if os.environ.get("IOMMU_DEV", "0") == "1":
+            if session.text.find(b"kernel: iommu remap ok", 0) < 0:
+                raise driver.Failure(
+                    "IOMMU_DEV=1 but the kernel did not enable VT-d translation",
+                    session.text,
+                )
 
         driver.stop_qemu(proc)
         proc = None

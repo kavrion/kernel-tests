@@ -196,11 +196,29 @@ def run_smoke(
             position,
             "parked AP count ('kernel: ap parked={}')".format(expected),
         )
+        online_marker = ("kernel: ap online=%d\n" % expected).encode("ascii")
+        position = session.wait_for(
+            online_marker,
+            position,
+            "online AP count ('kernel: ap online={}')".format(expected),
+        )
+        if expected > 0:
+            position = session.wait_for(
+                b"kernel: ap ipi ok\n", position, "IPI self-test"
+            )
+            position = session.wait_for(
+                b"kernel: tlb shootdown ok\n", position, "TLB shootdown self-test"
+            )
         position = session.wait_for(
             KERNEL_PROMPT, position, "kernel prompt ('kernel> ')"
         )
 
-        for marker in (b"kernel: ap error", b"kernel: ap timeout"):
+        for marker in (
+            b"kernel: ap error",
+            b"kernel: ap timeout",
+            b"kernel: ap ipi fail",
+            b"kernel: tlb shootdown fail",
+        ):
             if session.text.find(marker, 0) >= 0:
                 raise driver.Failure(
                     "kernel reported {}".format(marker.decode("ascii")),
