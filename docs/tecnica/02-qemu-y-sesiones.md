@@ -41,6 +41,11 @@ están en [04-matriz-y-variables.md](04-matriz-y-variables.md).
   `kernel: ap parked=` (0 con `CPUS=1`),
   entrada a ring 3, procesos y el prompt `kernel> `. `boot-smoke.sh` exige
   `kernel: boot ok` y los patrones de arranque antes del timeout.
+- `iommu-smoke.py` reutiliza la misma máquina `q35` y arranca dos veces: con
+  `-device intel-iommu` exige `kernel: acpi tables=N dsdt=yes|no ssdt=N` y
+  `kernel: iommu dmar units=N` con `N>0`; sin el dispositivo acepta
+  `kernel: iommu dmar none` o la ausencia de la línea. No añade NIC ni discos
+  extra y no programa el IOMMU.
 - `INITRD_MODE=embedded` exige además `initrd: embedded size=` y
   `kernel: initrd len=`; `INITRD_MODE=file` exige `initrd: file size=` y
   `kernel: initrd len=`. Vacío (por defecto) no valida el origen del

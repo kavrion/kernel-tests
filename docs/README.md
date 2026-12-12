@@ -93,6 +93,7 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Arranque UEFI, memoria, paging, ACPI/APIC y shell | Integrado. | `boot-smoke.sh`, `interactive-smoke.py`. |
 | Initramfs embebido en el KBI (`.kavrion`) y fallback al fichero | Integrado; ESP solo-KBI y `INITRD_MODE=embedded`, fallback con `INITRD_MODE=file`. | `build-kbi.sh`, `boot-smoke.sh`. |
 | Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG/KVM. | `smp-park-smoke.py`. |
+| Inventario ACPI/DMAR (F5) | Integrado; `AcpiTables` (FACP/DSDT/SSDT) y `Dmar` (DRHD/RMRR/ATSR) se publican en serie y el smoke arranca con y sin `-device intel-iommu` (`IOMMU=1`, por defecto 0). Sin programar el IOMMU. | `iommu-smoke.py`. |
 | Módulo de demostración KMA-M0 | Integrado; el kernel embebe el fixture y ejecuta `init`/`exit` con W^X. | `kma-smoke.py` (`KMA=1` en la matriz). |
 | Shell, VFS tmpfs, `fork`/`wait4` y `execve` | Integrado. | `interactive-smoke.py`. |
 | ash interactiva, job control, pipes y redirecciones | Integrado. | `ash-smoke.py`. |
@@ -117,6 +118,7 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); deuda en `O_RDWR` sobre FIFO y nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
 | UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
 | TCP cliente y servidor sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smokes en la matriz (`TCP=1`, `TCPSRV=1`); deuda en retransmisión y ventana. | `tcp-smoke.py`, `tcp-server-smoke.py`. |
+| e1000e (Intel 82574L) sin virtio-net | Integrado (F5) y smoke opcional en la matriz (`E1000E=1`, por defecto 0); exige MAC/link/DHCP, `/etc/resolv.conf` y UDP echo sobre `-device e1000e`. Polling sin MSI-X/IOMMU/offloads. | `e1000e-smoke.py`. |
 | 9p read-write sobre virtio-9p legacy (`/host`) | Integrado (F3.3-c) y smoke en la matriz (`NINEP=1`); deuda en xattrs, `mknod` char/block/socket, `fsync` desde el VFS y virtio-fs. | `9p-smoke.py`. |
 | Instalación local de `xpm` (binario dinámico, `.xp`, symlink y payload) | Integrado (F3.4) y smoke en la matriz (`XPM=1`); usa `cache/xpm/xpm-local` y `/usr/opt/xpm`. | `xpm-smoke.py`. |
 | Sincronización y búsqueda HTTP de la base de datos de `xpm` | Integrado (F3.2-a) y smoke en la matriz (`XPMNET=1`); servidor HTTP local en `0.0.0.0:45680`, red user-mode de QEMU y virtio-net legacy. La descarga/instalación de paquetes por HTTP está integrada (F3.2-b); TLS/GPG se validan con smokes locales. | `xpm-net-smoke.py`, `tls-smoke.py`, `gpg-smoke.py`. |
@@ -141,7 +143,9 @@ ficheros y set/remove de xattrs sobre el archivo copiado. F3.2 cierra la red
 virtual: UDP (`net-smoke.py`: socket, bind efímero, `getsockname`, `sendto` y
 `recvfrom` bloqueante) y TCP cliente (`tcp-smoke.py`: `connect`, `write` y
 `read`) sobre virtio-net legacy y la red user-mode de QEMU, con ping/pong contra
-`10.0.2.2`. F3.3-a cierra los nodos de bloque: `partition-smoke.py` comprueba
+`10.0.2.2`. F5 añade `e1000e-smoke.py`: el mismo DHCP/UDP sin virtio-net, con
+`-device e1000e`, MAC/link y `/etc/resolv.conf` (matriz `E1000E=1`). F3.3-a
+cierra los nodos de bloque: `partition-smoke.py` comprueba
 `/dev/vda1` como block special file y el montaje por fuente en `/mnt2` cuando
 hay busybox, además de la tabla MBR/GPT y `/mnt`. F3.3-b cerró 9p de solo
 lectura y F3.3-c lo amplió a read-write: `9p-smoke.py` expone un share `host0`
@@ -213,6 +217,8 @@ Convención de comandos:
 | `/bin/xattrflock` | `xattrflock-smoke.py` | `XATTRFLOCK` | `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta; `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |
 | `/bin/mknod` | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
 | `/bin/net` | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; exige el origen y que el servidor reciba el datagrama. | Servidor UDP del smoke en `0.0.0.0:45678` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
+| `/bin/net` (sin virtio-net) | `e1000e-smoke.py` | `E1000E` | Fallback e1000e: exige `kernel: virtio-net none`, `kernel: e1000e mac=... link=up`, `kernel: dhcp lease ip=10.0.2.15`, `kernel: net device=e1000e`, `cat /etc/resolv.conf` con el nameserver y el UDP echo del builtin `net`. | Puerto UDP 45678 libre; `QEMU` con `-device e1000e`; sin busybox. | `python3 repos/kernel-tests/qemu/e1000e-smoke.py esp` |
+| ESP sin dispositivos extra (dos arranques) | `iommu-smoke.py` | `IOMMU` (0 por defecto) | Inventario ACPI/DMAR: con `-device intel-iommu` exige `kernel: acpi tables=N dsdt=yes|no ssdt=N` y `kernel: iommu dmar units=N` con `N>0`; sin el dispositivo acepta `iommu dmar none` o ausencia. Rechaza `acpi error`, `iommu error`, `boot error` y `panic`. No programa el IOMMU. | `QEMU` con `q35` e `intel-iommu`; sin busybox. | `python3 repos/kernel-tests/qemu/iommu-smoke.py esp` |
 | `/bin/tcp` | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige que el servidor reciba el `ping`. | Servidor TCP del smoke en `0.0.0.0:45679` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | Share 9p temporal (`hello.txt`, `subdir/nested.txt`) | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura (`ls`/`cat`/`bb stat`) y fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate; verifica el share en el host (contenido, modo `600`, mtime `1234567890`, `nlink = 2`, ausencia de nombres viejos). | QEMU con `virtio-9p-pci` y busybox (`bb` y `bb sh`); sin él falla. | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
 | Share 9p temporal con `root/{lower,upper,work}` y la ESP | `persist-smoke.py` | `PERSIST` | Overlay persistente `/persist` sobre 9p: primer arranque escribe `/persist/file.txt`, el host comprueba `root/upper/file.txt` y que `root/lower` no cambia; segundo arranque lee el archivo. Exige `kernel: persist overlay ok` en ambos arranques. | Busybox (`bb sh`); la matriz omite el paso si falta el fixture o `python3`. | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
@@ -289,9 +295,14 @@ Variables de control:
   `PTYJOB`, `PTHREAD`, `VIRTIO`, `EXT4`, `PARTITION`: `1` por defecto; `0`
   omite el paso.
 - `KVM`: `1` por defecto; `0` evita el boot KVM aunque exista `/dev/kvm`.
+- `KMA`, `XHCI`, `NVME`, `IOMMU`, `E1000E`: `0` por defecto; `1` añade el
+  smoke correspondiente (el de IOMMU arranca dos veces, con y sin
+  `-device intel-iommu`).
 - `TIMEOUT`: segundos por sesión (60 por defecto; `fsmeta-smoke.py`,
-  `net-smoke.py`, `tcp-smoke.py` y `9p-smoke.py` usan 90 si no se define;
-  `persist-smoke.py` lo aplica por arranque y `xpm-smoke.py`/`xpm-net-smoke.py`
+  `net-smoke.py`, `tcp-smoke.py`, `e1000e-smoke.py`, `nvme-smoke.py` y
+  `iommu-smoke.py` usan 90 si no se define; `iommu-smoke.py` lo aplica por
+  arranque y `persist-smoke.py` también por arranque, mientras que
+  `xpm-smoke.py`/`xpm-net-smoke.py`
   usan 240 cuando no se define, aunque la matriz les pasa su `TIMEOUT`).
 - `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`: binario y firmware alternativos.
 
@@ -319,7 +330,8 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
 - `interactive-smoke: OK`, `ash-smoke: OK`, `signal-smoke: OK`, `poll-smoke: OK`,
   `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`, `filemap-smoke: OK`,
   `fsmeta-smoke: OK`, `fsat-smoke: OK`, `xattrflock-smoke: OK`,
-  `mknod-smoke: OK`, `net-smoke: OK`, `tcp-smoke: OK`, `9p-smoke: OK`,
+  `mknod-smoke: OK`, `net-smoke: OK`, `tcp-smoke: OK`, `e1000e-smoke: OK`,
+  `iommu-smoke: OK`, `9p-smoke: OK`,
   `persist-smoke: OK`, `xpm-smoke: OK`, `xpm-net-smoke: OK`, `job-smoke: OK`,
   `dyn-smoke: OK`, `bash-smoke: OK`, `pty-smoke: OK`, `ptyjob-smoke: OK`,
   `pthread-smoke: OK`
@@ -371,6 +383,8 @@ tests de host, el build UEFI offline y el screenshot.
 | Validar `mknod`/FIFO (F3.1-c) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §17 y `qemu/README.md`. | `qemu/mknod-smoke.py` | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
 | Validar UDP (F3.2) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | Validar TCP cliente (F3.2) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
+| Validar el fallback e1000e sin virtio-net (F5) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §18bis y `qemu/README.md`. | `qemu/e1000e-smoke.py` | `python3 repos/kernel-tests/qemu/e1000e-smoke.py esp` |
+| Validar el inventario ACPI/DMAR (F5) | [`tecnica/03-smokes/01-arranque-y-shell.md`](tecnica/03-smokes/01-arranque-y-shell.md) §2quinquies y `qemu/README.md`. | `qemu/iommu-smoke.py` | `python3 repos/kernel-tests/qemu/iommu-smoke.py esp` |
 | Validar 9p read-write (F3.3-c) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
 | Validar la instalación local de `xpm` (F3.4) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §27 y `qemu/README.md`. | `qemu/xpm-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-smoke.py esp` |
 | Validar la sincronización/búsqueda HTTP de la base de datos de `xpm` (F3.2-a) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §28 y `qemu/README.md`. | `qemu/xpm-net-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-net-smoke.py esp` |
@@ -402,7 +416,7 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **1460 tests** en el workspace (**503** en `kernel`;
+A fecha de este corte suma **1516 tests** en el workspace (**503** en `kernel`;
 `kernel-tests` no tiene tests de host propios). El recuento cambia con cada
 bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a

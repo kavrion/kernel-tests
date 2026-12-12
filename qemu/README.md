@@ -16,13 +16,15 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   la ESP normal en `esp/` y `build-kbi.sh` construye el KBI.
 - `python3` para los smokes interactivos, kmod KMA, fbcon, drm, gpu, compositor, virtio, ext4, nvme, partition,
   overlay, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock,
-  mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg,
-  tls, job, dyn, bash, pty, ptyjob y pthread. `matrix-smoke.sh` los omite con
+  mknod, dhcp, net, tcp, e1000e, tcp-server, 9p, persist, xpm, xpm-net,
+  xpm-aur, gpg, tls, job, dyn, bash, pty, ptyjob y pthread. `matrix-smoke.sh` los omite con
   un aviso si falta, salvo que se haya pedido explícitamente el paso
   interactivo.
 - Red user-mode de QEMU y los puertos 45678 (UDP), 45679 (TCP), 45680 (HTTP)
   y 45681 (HTTPS) libres en el host para `net-smoke.py`, `tcp-smoke.py`,
-  `tcp-server-smoke.py`, `xpm-net-smoke.py` y `tls-smoke.py`. No hace falta
+  `e1000e-smoke.py`, `tcp-server-smoke.py`, `xpm-net-smoke.py` y
+  `tls-smoke.py`. `e1000e-smoke.py` usa el dispositivo `e1000e` estándar de
+  QEMU y no necesita virtio-net. No hace falta
   conexión externa: el DHCP integrado de QEMU asigna `10.0.2.15/24` al guest y
   publica la puerta de enlace `10.0.2.2` y el DNS `10.0.2.3`; el kernel aplica
   el lease al arrancar y conserva esa configuración estática como fallback si
@@ -116,6 +118,10 @@ aparcadas.
 python3 repos/kernel-tests/qemu/kma-smoke.py esp
 CPUS=4 TIMEOUT=40 python3 repos/kernel-tests/qemu/kma-smoke.py esp
 KMA=1 SMP=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
+# Matriz con el fallback e1000e (sin virtio-net)
+SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
+# Matriz focalizada con inventario ACPI/DMAR
+SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 SCREENSHOT=0 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
 ```
 
 ## KBI: initramfs embebido
@@ -169,6 +175,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `gpu-smoke.py` | F4.1b moderno: arranca con `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los mismos marcadores del fixture `drm`; con `GPU=0` o sin `virtio-gpu-pci` en QEMU se omite con código 0. | No |
 | `compositor-smoke.py` | F4.3 presentación: arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: virtio-gpu ok`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y ejecuta el builtin `compositor`. El fixture enlaza el rlib real de `kernel-gfx`, compone terminal/editor/monitor en 640x400, copia la superficie al dumb buffer con `pitch / 4`, presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y relee píxeles del mapping. Marcadores: `compositor: drm ok`, `render ok`, `flip ok`, `ok` y `status=0`. Se omite con `COMPOSITOR=0`, sin `virtio-gpu-pci`, sin `python3` o si el cpio no lleva `bin/compositor`. | No |
 | `input-smoke.py` | F4.2b virtio-input: arranca con `virtio-keyboard-pci,disable-legacy=on` y monitor HMP, exige `kernel: virtio-input name=...`, ejecuta el builtin `input`, espera `input: name=`/`input: bits ok`, inyecta `sendkey a` y exige `input: key ok`, `input: ok` e `input: status=0`; con `INPUT=0` o sin `virtio-keyboard-pci` en QEMU se omite con código 0. | No |
+| `xhci-input-smoke.py` | F5 fallback xHCI: arranca con `qemu-xhci` + `usb-kbd` (sin virtio), exige `kernel: virtio-input none` y `kernel: xhci ready`, ejecuta el builtin `input` con `input: name=xhci-kbd`, inyecta `sendkey a` y exige `input: key ok`, `input: ok` e `input: status=0`; rechaza `kernel: xhci error`/`input: fail`. Con `XHCI=0` (por defecto), sin `python3`, sin ESP o sin `qemu-xhci`/`usb-kbd` se omite con código 0. | No |
 | `interactive-smoke.py` | Shell interactiva: `ls`, `cat`, `pid`, `fork`, `run`, `exit`; con `BUSYBOX=1`, `bb`, applets y `bsh`. | Opcional |
 | `ash-smoke.py` | Aceptación F1/F2: ash interactiva, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Sí (si falta, se omite con código 0) |
 | `signal-smoke.py` | `sig` (`rt_sigaction`/`rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (0x03) sobre ash. | Sí |
@@ -184,6 +191,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `dhcp-smoke.py` | Cliente DHCP del arranque sobre virtio-net legacy y el DHCP integrado de QEMU user-mode: espera el prompt y exige `kernel: dhcp lease ip=10.0.2.15 gw=... dns=<no vacío>`; después ejecuta `cat /etc/resolv.conf` y exige `nameserver` si el fichero existe. Con `DHCP_FALLBACK=1` arranca con `ipv4=off`, fuerza el timeout de la sonda y exige `kernel: dhcp fallback static`. | No |
 | `net-smoke.py` | UDP sobre virtio-net legacy y red user-mode (F3.2): `socket`, `bind` efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con ping/pong; exige `net: ok` y `net: status=0` y que el servidor reciba el datagrama. Requiere el puerto UDP 45678 libre. | No |
 | `tcp-smoke.py` | TCP cliente sobre virtio-net legacy y red user-mode (F3.2): `socket`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige `tcp: ok` y `tcp: status=0` y que el servidor reciba el `ping`. Requiere el puerto TCP 45679 libre. | No |
+| `e1000e-smoke.py` | Fallback e1000e (F5) sin virtio-net: arranca con `-netdev user,id=n0 -device e1000e,netdev=n0`, exige `kernel: virtio-net none`, `kernel: e1000e mac=... link=up`, `kernel: net device=e1000e`, lease DHCP `10.0.2.15`, `cat /etc/resolv.conf` con nameserver y el UDP echo del builtin `net`; rechaza `e1000e none/error`. Requiere el puerto UDP 45678 libre. La matriz lo activa con `E1000E=1` (por defecto 0). | No |
 | `tcp-server-smoke.py` | TCP servidor pasivo sobre virtio-net legacy y `hostfwd` de QEMU: el guest ejecuta `tcp-server` (`bind`/`listen`/`accept` bloqueante en `0.0.0.0:45679`), el host conecta a `127.0.0.1:45682` (hostfwd `45682->45679`), envía `hello\n` y exige `tcp-server: hello\n`; exige además `tcp-server: ok` y `tcp-server: status=0`. Requiere el puerto TCP 45682 libre. El puerto 45679 del guest es independiente del 45679 del host que usa `tcp-smoke.py`. | No |
 | `9p-smoke.py` | 9p read-write sobre virtio-9p legacy (F3.3-c): share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`, `bb stat -c %F` (`regular file`), fase RW (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate) y verificación del share en el host. | Sí (`bb` y `bb sh`; sin busybox falla) |
 | `persist-smoke.py` | Overlay persistente `/persist` sobre 9p (F3.4): dos arranques sobre el mismo share `host0`, escritura de `/persist/file.txt`, comprobación de `root/upper/file.txt` y `root/lower` en el host y lectura tras el reinicio; exige `kernel: persist overlay ok` en ambos arranques. | Sí (`bb sh`; la matriz lo omite si falta el fixture o `python3`) |
@@ -202,15 +210,18 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
 | `ext4-rw-smoke.py` | ext4 read-write sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, el fixture estático `ext4rw` hace umount/remount RW, crea/escribe, `mkdir`, rename, append, `O_TRUNC`, hard link, symlink/readlink, unlink y rmdir; el host verifica con `debugfs` y `e2fsck -fn`. | No (fixture estático incluido en el initramfs; `debugfs`/`e2fsck` son opcionales para los checks de host) |
 | `nvme-smoke.py` | F5 NVMe real sobre QEMU: imagen ext4 de 16 MiB (`mkfs.ext4 -d`) como namespace de `-device nvme,serial=deadbeef,drive=...`; exige `kernel: nvme ready`, capacidad y `/dev/nvme0n1`, monta en `/mnt` con el builtin `mount`, hace `ls`/`cat`, `write` de un fichero nuevo, `sync`, `umount` y salida; el host valida el fichero con `debugfs` y `e2fsck -fn`. | No; se omite si falta `mkfs.ext4` o QEMU no tiene `nvme`; `debugfs`/`e2fsck` opcionales |
+| `iommu-smoke.py` | F5 inventario ACPI/DMAR: arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`; repite sin `intel-iommu` y acepta `iommu dmar none` o la ausencia de la línea. No programa el IOMMU: solo comprueba el parseo de DRHD/RMRR/ATSR. Con `IOMMU=0` (por defecto), sin `python3` o sin `intel-iommu` en QEMU se omite. | No |
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
 
 `matrix-smoke.sh` ejecuta, en este orden: boot TCG, boot KVM si `/dev/kvm` está
-disponible, fbcon, drm, gpu, compositor, input, virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll,
+disponible, KBI, KMA (con `KMA=1`), smp-park, fbcon, drm, gpu, compositor, input,
+xhci (con `XHCI=1`), virtio, ext4, ext4 rw, nvme (con `NVME=1`), iommu (con
+`IOMMU=1`), partition, overlay, interactivo, ash, signal, poll,
 preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, dhcp, net, tcp,
-tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg, tls, job, dyn, bash, pty,
-ptyjob, pthread y screenshot. El paso fbcon va después de los dos arranques y antes de virtio: se ejecuta por
+e1000e (con `E1000E=1`), tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg,
+tls, job, dyn, bash, pty, ptyjob, pthread y screenshot. El paso fbcon va después de los dos arranques y antes de virtio: se ejecuta por
 defecto (`FBCON=1`), se omite con `FBCON=0`, si falta `python3` o si la entrada
 no es una ESP, y usa `ACCEL=tcg` y el mismo `TIMEOUT`. El paso fsmeta va después
 del filemap y antes de fsat: se
@@ -315,6 +326,7 @@ python3 repos/kernel-tests/qemu/mknod-smoke.py
 python3 repos/kernel-tests/qemu/dhcp-smoke.py
 python3 repos/kernel-tests/qemu/net-smoke.py
 python3 repos/kernel-tests/qemu/tcp-smoke.py
+python3 repos/kernel-tests/qemu/e1000e-smoke.py
 python3 repos/kernel-tests/qemu/tcp-server-smoke.py
 python3 repos/kernel-tests/qemu/9p-smoke.py
 python3 repos/kernel-tests/qemu/persist-smoke.py
@@ -364,6 +376,7 @@ python3 mknod-smoke.py ../esp
 python3 dhcp-smoke.py ../esp
 python3 net-smoke.py ../esp
 python3 tcp-smoke.py ../esp
+python3 e1000e-smoke.py ../esp
 python3 tcp-server-smoke.py ../esp
 python3 9p-smoke.py ../esp
 python3 persist-smoke.py ../esp

@@ -14,7 +14,10 @@ el smoke virtio (blk + rng)
 (`VIRTIO=0` lo omite; si falta `python3` se omite con un aviso), el smoke ext4
 (`EXT4=0` lo omite), el smoke ext4 RW (`EXT4RW=0` lo omite), el smoke NVMe
 (`NVME=0` lo omite por defecto; con `NVME=1` exige `python3`, `mkfs.ext4` y el
-dispositivo `nvme` de QEMU, y se omite si falta alguno), el smoke MBR/GPT de
+dispositivo `nvme` de QEMU, y se omite si falta alguno), el smoke de inventario
+ACPI/DMAR `qemu/iommu-smoke.py` (`IOMMU=0` lo omite por defecto; con `IOMMU=1`
+exige `python3` y el dispositivo `intel-iommu` de QEMU, arranca dos veces —
+con y sin IOMMU— y se omite si falta alguno), el smoke MBR/GPT de
 particiones (`PARTITION=0` lo omite; si falta `python3`, `sfdisk`, `sgdisk` o
 `mkfs.ext4` se omite con un aviso),
 el smoke overlay (`OVERLAY=0` lo omite; si falta
@@ -43,7 +46,11 @@ UDP `qemu/net-smoke.py` después del dhcp (`NET=0` lo omite; si falta `python3`
 se omite con un aviso; falla si el puerto 45678 está ocupado), el smoke TCP
 `qemu/tcp-smoke.py` después del net
 (`TCP=0` lo omite; si falta `python3` se omite con un aviso; falla si el puerto
-45679 está ocupado), el smoke del servidor TCP pasivo
+45679 está ocupado), el smoke e1000e sin virtio-net
+`qemu/e1000e-smoke.py` después del tcp (`E1000E=0` lo omite por defecto;
+`E1000E=1` exige MAC/link/DHCP, `/etc/resolv.conf` y el UDP echo con
+`-device e1000e`; si falta `python3` se omite con un aviso), el smoke del
+servidor TCP pasivo
 `qemu/tcp-server-smoke.py` después del tcp (`TCPSRV=0` lo omite; si falta
 `python3` o el fixture `userland/build/tcp-server.elf` se omite con un aviso;
 falla si el puerto 45679 está ocupado o si el guest no acepta/contesta), el
@@ -73,8 +80,9 @@ omite con un aviso), el smoke de job control sobre PTY
 `gcc`/`cc` o `cache/rootfs`, se omite con un aviso) y `cargo xtask screenshot`
 (`SCREENSHOT=0` lo omite). Los smokes fbcon, virtio, ext4, ext4 rw, partition,
 overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
-xattrflock, mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, job,
-dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`.
+xattrflock, mknod, dhcp, net, tcp, e1000e, tcp-server, 9p, persist, xpm,
+xpm-net, job, dyn, bash, pty, ptyjob, pthread, nvme e iommu usan `ACCEL=tcg` y heredan
+`TIMEOUT`.
 
 ## Criterios de fallo
 
@@ -111,7 +119,14 @@ recibe `pong` o si el servidor no recibe el datagrama; exige `net: ok`,
 `net: status=0` y el prompt siguiente. El smoke tcp falla si falta
 `tcp-smoke.py`, si el puerto TCP 45679 está ocupado o si el guest no completa
 el `connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. El
-smoke tcp-server falla si falta `tcp-server-smoke.py`, si el puerto TCP 45679
+smoke e1000e falla si falta `e1000e-smoke.py`, si el puerto UDP 45678 está
+ocupado, si no aparece `kernel: e1000e mac=... link=up`, si se detecta
+virtio-net, si no hay lease DHCP/resolv.conf o si el UDP echo no recibe
+`pong`; exige `e1000e-smoke: OK`. El smoke iommu falla si falta
+`iommu-smoke.py`, si QEMU no tiene `intel-iommu`, si con el dispositivo no
+aparecen `kernel: acpi tables=` y `kernel: iommu dmar units=N` con `N>0`, si el
+segundo arranque detecta unidades DMAR sin IOMMU, o si hay
+`kernel: acpi error`/`kernel: iommu error`; exige `iommu-smoke: OK`. El smoke tcp-server falla si falta `tcp-server-smoke.py`, si el puerto TCP 45679
 está ocupado o si el host no recibe `tcp-server: hello`; exige
 `tcp-server: ok`, `tcp-server: status=0` y el prompt siguiente. El smoke dyn
 falla si
@@ -148,7 +163,7 @@ defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
 `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
 `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
 `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `VIRTIO`,
-`EXT4`, `EXT4RW`, `NVME`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
+`EXT4`, `EXT4RW`, `NVME`, `IOMMU`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
 `CARGO` para el screenshot).
 `BASH` se recupera del entorno original porque bash la sobrescribe con la ruta
 del shell.
@@ -159,6 +174,11 @@ recomendados); los checks de host con `debugfs`/`e2fsck` se omiten si faltan.
 `nvme-smoke.py` acepta las comunes más `SERIAL_LOG` y `TIMEOUT` (90 s
 recomendados), requiere `mkfs.ext4` y se omite si falta; los checks de host con
 `debugfs`/`e2fsck` se omiten si faltan. La matriz lo ejecuta solo con `NVME=1`.
+`iommu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional; el segundo
+arranque se escribe en `<SERIAL_LOG>.noiommu`), usa `TIMEOUT` por arranque
+(90 s por defecto), exige QEMU con `intel-iommu` y se omite si falta `python3`
+o el dispositivo. La matriz lo ejecuta solo con `IOMMU=1`; no toca `mkfs` ni
+busybox.
 `partition-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional; escribe los dos arranques en orden), usa `TIMEOUT` por arranque y se
 omite si falta `sfdisk`, `sgdisk` o `mkfs.ext4`.

@@ -7,8 +7,11 @@ scripts de `qemu/` y `python3`.
 
 **Estado:** F0 completo; aceptación F1; F2.1 cerrado; Bloques 3, 4, 6 y 7
 integrados; F3.1-a/b/c, F3.2, F3.2-a/b, F3.3-a/b/c y F3.4 cerrados; ext4 RW
-acotado y **NVMe real sobre QEMU (F5)** integrados. La matriz funcional está
-verde, incluidos `SMP=1 KMA=1 NVME=1 TIMEOUT=90`, y el screenshot pasa.
+acotado, **NVMe real sobre QEMU (F5)**, el fallback **e1000e sin virtio-net** y
+el **inventario ACPI/DMAR** (`AcpiTables` + `Dmar`, `iommu-smoke` con y sin
+`-device intel-iommu`, sin programar el IOMMU) integrados. La matriz funcional
+está verde; la pasada focalizada incluye
+`SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 TIMEOUT=90` y el screenshot pasa.
 
 ## Documentación
 
@@ -16,8 +19,8 @@ verde, incluidos `SMP=1 KMA=1 NVME=1 TIMEOUT=90`, y el screenshot pasa.
 |---|---|
 | [`docs/README.md`](docs/README.md) | Índice, estado y por dónde empezar; portal de documentación. |
 | [`docs/proposito-y-estado.md`](docs/proposito-y-estado.md) | Propósito, encaje en el workspace, niveles L0-L4 y estado detallado. |
-| [`docs/smokes-arranque-y-shell.md`](docs/smokes-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, shell, busybox, ash, señales, poll, preempt, FPU, memoria de usuario, loader dinámico, bash, PTY, job control y pthread. |
-| [`docs/smokes-graficos.md`](docs/smokes-graficos.md) | fbcon, DRM de memoria, virtio-gpu, virtio-input y compositor. |
+| [`docs/smokes-arranque-y-shell.md`](docs/smokes-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, inventario ACPI/DMAR, shell, busybox, ash, señales, poll, preempt, FPU, memoria de usuario, loader dinámico, bash, PTY, job control y pthread. |
+| [`docs/smokes-graficos.md`](docs/smokes-graficos.md) | fbcon, DRM de memoria, virtio-gpu, virtio-input, fallback xHCI y compositor. |
 | [`docs/smokes-almacenamiento-y-red.md`](docs/smokes-almacenamiento-y-red.md) | virtio-blk/rng, ext4, NVMe, particiones, overlay, metadatos, red virtual, 9p, `xpm` y persistencia. |
 | [`docs/fixtures-y-userland.md`](docs/fixtures-y-userland.md) | Fixture pthread, closure dinámica de `build.sh`, builtin `run` y syscalls del smoke interactivo. |
 | [`docs/matriz-y-variables.md`](docs/matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables comunes y por smoke, timeouts y logs. |

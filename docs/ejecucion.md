@@ -15,12 +15,17 @@ cargo xtask screenshot
 # Matriz: TCG + KVM (si /dev/kvm) + fbcon + virtio + ext4 + ext4 rw +
 # partition + overlay + interactivo + ash + signal + poll + preempt + fpu +
 # fbcon + drm + gpu + compositor + input + high + filemap + fsmeta + fsat +
-# xattrflock + mknod + net + tcp + 9p + persist + xpm + xpm-net + job + dyn +
-# bash + pty + ptyjob + pthread + screenshot
+# xattrflock + mknod + net + tcp + e1000e (opcional) + 9p + persist + xpm +
+# xpm-net + job + dyn + bash + pty + ptyjob + pthread + iommu (opcional) +
+# screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Matriz focalizada con inventario ACPI/DMAR (el resto de pasos sigue su default)
+SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 SCREENSHOT=0 \
+  bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke de la consola de framebuffer (F4.0 preview)
 python3 repos/kernel-tests/qemu/fbcon-smoke.py
@@ -70,6 +75,12 @@ python3 repos/kernel-tests/qemu/net-smoke.py
 # Solo el smoke TCP cliente (F3.2; connect, write/read ping/pong; puerto
 # 45679 libre en el host)
 python3 repos/kernel-tests/qemu/tcp-smoke.py
+
+# Solo el fallback e1000e sin virtio-net (MAC/link/DHCP/resolv.conf + UDP)
+python3 repos/kernel-tests/qemu/e1000e-smoke.py
+
+# Solo el inventario ACPI/DMAR (q35 con y sin -device intel-iommu)
+python3 repos/kernel-tests/qemu/iommu-smoke.py
 
 # Solo el smoke TCP servidor pasivo (bind/listen/accept y hostfwd; puerto
 # 45679 libre en el host)
@@ -197,6 +208,7 @@ python3 qemu/mknod-smoke.py ../../esp
 python3 qemu/dhcp-smoke.py ../../esp
 python3 qemu/net-smoke.py ../../esp
 python3 qemu/tcp-smoke.py ../../esp
+python3 qemu/e1000e-smoke.py ../../esp
 python3 qemu/9p-smoke.py ../../esp
 python3 qemu/persist-smoke.py ../../esp
 python3 qemu/xpm-smoke.py ../../esp

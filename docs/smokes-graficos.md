@@ -47,6 +47,13 @@ obligatorios: `input: name=...`, `input: bits ok`, `input: key ok`, `input: ok`
 e `input: status=0`. La matriz lo controla con `INPUT` (1 por defecto) y lo
 omite si QEMU no anuncia `virtio-keyboard-pci`.
 
+F5 añade el fallback xHCI (`userland/input.rs` reutilizado y
+`qemu/xhci-input-smoke.py`): QEMU arranca con `qemu-xhci` + `usb-kbd` y sin
+`virtio-keyboard-pci`; el kernel publica `/dev/input/event0` desde el
+controlador xHCI (`kernel: xhci ready`, nombre `xhci-kbd`) y el smoke exige los
+mismos marcadores del fixture más `kernel: virtio-input none`. La matriz lo
+activa con `XHCI=1` (0 por defecto) y rechaza `kernel: xhci error`.
+
 ## Compositor de usuario (F4.3)
 
 F4.3 añade el fixture `userland/compositor.rs`, `userland/user-compositor.ld`
