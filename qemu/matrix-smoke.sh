@@ -107,8 +107,15 @@
 #                skipped when python3 or mkfs.ext4 is missing)
 #   EXT4RW      (default 1; 0 skips the read-write ext4 smoke; it is also
 #                skipped when python3 or mkfs.ext4 is missing)
+#   NVME        (default 0; 1 adds the NVMe controller read/write smoke; it is
+#                also skipped when python3, mkfs.ext4 or QEMU's nvme device is
+#                missing. Off by default to keep the matrix boot count stable.)
 #   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
 #                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
+#   SMP         (default 1; 0 skips the -smp 4 AP parking smoke)
+#   KMA         (default 0; 1 runs the KMA-M0 demo module smoke after the TCG
+#                boot; the kernel always loads the embedded fixture, this only
+#                adds the serial assertions; with SMP=1 it boots with -smp 4)
 #   KVM         (default 1; 0 skips KVM even if /dev/kvm exists)
 #   TIMEOUT     (default 60; forwarded to boot-smoke.sh, fbcon-smoke.py,
 #                virtio-smoke.py,
@@ -119,10 +126,10 @@
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
 #                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py,
 #                pthread-smoke.py, dhcp-smoke.py, xpm-smoke.py,
-#                compositor-smoke.py, gpu-smoke.py,
+#                nvme-smoke.py, compositor-smoke.py, gpu-smoke.py,
 #                xpm-net-smoke.py, xpm-aur-smoke.py, gpg-smoke.py,
-#                tls-smoke.py, drm-smoke.py and input-smoke.py;
-#                persist-smoke.py applies it per boot)
+#                tls-smoke.py, drm-smoke.py, input-smoke.py and
+#                nvme-smoke.py; persist-smoke.py applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -185,7 +192,10 @@ INPUT="${INPUT:-1}"
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
 EXT4RW="${EXT4RW:-1}"
+NVME="${NVME:-0}"
 PARTITION="${PARTITION:-1}"
+SMP="${SMP:-1}"
+KMA="${KMA:-0}"
 TIMEOUT="${TIMEOUT:-60}"
 
 if [[ ! -f "$boot_smoke" ]]; then
@@ -259,6 +269,39 @@ case "$INPUT" in
     ;;
 esac
 
+case "$NVME" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid NVME=$NVME (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$SMP" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid SMP=$SMP (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$KMA" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid KMA=$KMA (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+KBI="${KBI:-1}"
+case "$KBI" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid KBI=$KBI (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
 log_dir="$workspace_root/target/kernel-tests"
 mkdir -p "$log_dir"
 
@@ -276,7 +319,78 @@ run_boot() {
   echo "matrix-smoke: $accel boot smoke OK"
 }
 
+run_smp() {
+  local accel="$1"
+  local log="$log_dir/smp-park-$accel.log"
+
+  echo "matrix-smoke: smp-park smoke with $accel (-smp 4)"
+  if ! ACCEL="$accel" CPUS=4 TIMEOUT="$TIMEOUT" SERIAL_LOG="$log" \
+    python3 "$script_dir/smp-park-smoke.py" "$image"; then
+    echo "matrix-smoke: $accel smp-park smoke failed; serial log: $log" >&2
+    return 1
+  fi
+  echo "matrix-smoke: $accel smp-park smoke OK"
+}
+
+run_kbi() {
+  local accel="$1"
+  local log="$log_dir/kbi-smoke-$accel.log"
+
+  echo "matrix-smoke: KBI embedded-initramfs smoke with $accel"
+  if ! ACCEL="$accel" TIMEOUT="$TIMEOUT" SERIAL_LOG="$log" \
+    bash "$script_dir/kbi-smoke.sh" "$image"; then
+    echo "matrix-smoke: $accel KBI smoke failed; serial log: $log" >&2
+    return 1
+  fi
+  echo "matrix-smoke: $accel KBI smoke OK"
+}
+
 run_boot tcg
+
+if [[ "$KBI" == "0" ]]; then
+  echo "matrix-smoke: KBI smoke skipped (KBI=0)"
+elif [[ ! -x "$script_dir/kbi-smoke.sh" ]]; then
+  echo "matrix-smoke: missing kbi-smoke.sh at $script_dir" >&2
+  exit 1
+else
+  run_kbi tcg
+fi
+
+if [[ "$KMA" == "0" ]]; then
+  echo "matrix-smoke: kma smoke skipped (KMA=0)"
+elif ! command -v python3 >/dev/null 2>&1; then
+  echo "matrix-smoke: kma smoke skipped (python3 not found)"
+elif [[ ! -d "$image" ]]; then
+  echo "matrix-smoke: kma smoke skipped (requires an ESP directory)"
+elif [[ ! -f "$script_dir/kma-smoke.py" ]]; then
+  echo "matrix-smoke: missing kma-smoke.py at $script_dir" >&2
+  exit 1
+else
+  kma_cpus=1
+  if [[ "$SMP" == "1" ]]; then
+    kma_cpus=4
+  fi
+  echo "matrix-smoke: kma smoke with tcg -smp $kma_cpus"
+  if ! ACCEL=tcg CPUS="$kma_cpus" TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/kma-smoke.log" \
+    python3 "$script_dir/kma-smoke.py" "$image"; then
+    echo "matrix-smoke: kma smoke failed; serial log: $log_dir/kma-smoke.log" >&2
+    exit 1
+  fi
+  echo "matrix-smoke: kma smoke OK"
+fi
+
+if [[ "$SMP" == "0" ]]; then
+  echo "matrix-smoke: smp-park smoke skipped (SMP=0)"
+elif ! command -v python3 >/dev/null 2>&1; then
+  echo "matrix-smoke: smp-park smoke skipped (python3 not found)"
+elif [[ ! -d "$image" ]]; then
+  echo "matrix-smoke: smp-park smoke skipped (requires an ESP directory)"
+elif [[ ! -f "$script_dir/smp-park-smoke.py" ]]; then
+  echo "matrix-smoke: missing smp-park-smoke.py at $script_dir" >&2
+  exit 1
+else
+  run_smp tcg
+fi
 
 if [[ "${KVM:-1}" == "0" ]]; then
   echo "matrix-smoke: KVM skipped (KVM=0)"
@@ -289,6 +403,10 @@ else
     exit 1
   fi
   run_boot kvm
+  if [[ "$SMP" == "1" ]] && command -v python3 >/dev/null 2>&1 && [[ -d "$image" ]] \
+    && [[ -f "$script_dir/smp-park-smoke.py" ]]; then
+    run_smp kvm
+  fi
 fi
 
 if [[ "$FBCON" == "0" ]]; then
@@ -470,6 +588,31 @@ else
       exit 1
     fi
     echo "matrix-smoke: ext4 rw smoke OK"
+  fi
+fi
+
+if [[ "$NVME" == "0" ]]; then
+  echo "matrix-smoke: nvme smoke skipped (NVME=0)"
+else
+  nvme_smoke="$script_dir/nvme-smoke.py"
+  if [[ ! -f "$nvme_smoke" ]]; then
+    echo "matrix-smoke: missing nvme-smoke.py at $nvme_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: nvme smoke skipped (python3 not found)"
+  elif ! command -v mkfs.ext4 >/dev/null 2>&1; then
+    echo "matrix-smoke: nvme smoke skipped (mkfs.ext4 not found)"
+  elif ! "$qemu_bin" -device help 2>/dev/null | grep -q 'name "nvme"'; then
+    echo "matrix-smoke: nvme smoke skipped (QEMU has no nvme device)"
+  else
+    echo "matrix-smoke: nvme smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/nvme-smoke.log" \
+      python3 "$nvme_smoke" "$image"; then
+      echo "matrix-smoke: nvme smoke failed; serial log: $log_dir/nvme-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: nvme smoke OK"
   fi
 fi
 

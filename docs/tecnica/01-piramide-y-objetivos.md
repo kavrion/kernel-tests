@@ -34,7 +34,7 @@ FIFO/rename/chmod/truncate y verificación del share en el host), F3.4
 (instalación local de `xpm` con binario dinámico y overlay persistente
 `/persist` sobre 9p con dos arranques), todos sobre la pila host + QEMU/OVMF +
 shell interactiva. La descarga e instalación de paquetes `xpm` por HTTP, TLS,
-la verificación GPG y `xpm-aur` siguen pendientes.
+la verificación GPG y `xpm-aur` tier 0 están integrados; el AUR real y el mirror externo siguen pendientes (F6/red).
 
 ## 2. Propósito
 
@@ -68,7 +68,7 @@ ABI funcione con binarios Arch reales y que el escritorio no se rompa.
 
 ## 5. Documentación relacionada
 
-- [`README.md`](../../README.md): uso y estado.
+- [`README.md`](../../README.md): índice del repositorio y estado resumido.
 - [`estructura.md`](../estructura.md): árbol y límites del repo.
 - [`qemu/README.md`](../../qemu/README.md): requisitos y smokes.
 - [`userland/README.md`](../../userland/README.md): fixtures y ABI.

@@ -14,8 +14,12 @@ Pasos, en orden:
 
 | # | Paso | Script | Variable | Comportamiento |
 |---|---|---|---|---|
-| 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`. |
-| 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar. |
+| 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`, `CPUS=1`. |
+| 1a | KBI embedded TCG | `kbi-smoke.sh` | `KBI` | `KBI=0` lo omite; construye el KBI y arranca sin initramfs externo (initrd embebido). |
+| 1b | KMA-M0 TCG | `kma-smoke.py` | `KMA` | `KMA=0` (por defecto) lo omite; `KMA=1` exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`; con `SMP=1` arranca con `-smp 4`. |
+| 1c | SMP parking TCG | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=tcg CPUS=4`; exige `kernel: ap parked=3` y userland vivo. |
+| 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar; `CPUS=1`. |
+| 2a | SMP parking KVM | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=kvm CPUS=4`; se ejecuta tras el boot KVM si `/dev/kvm` es accesible. |
 | 2b | fbcon | `fbcon-smoke.py` | `FBCON` | `FBCON=0` lo omite; se omite si falta `python3` o la imagen no es una ESP. |
 | 2c | DRM | `drm-smoke.py` | `DRM` | `DRM=0` lo omite; se omite si falta `python3` o la imagen no es una ESP; exige `kernel: drm ok`, `card0` en `/dev/dri` y los marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. Sin `virtio-gpu-pci` arranca con el backend de memoria. |
 | 2d | GPU | `gpu-smoke.py` | `GPU` | `GPU=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-gpu-pci`; añade `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los marcadores del fixture `drm`. |
@@ -24,6 +28,7 @@ Pasos, en orden:
 | 3 | virtio | `virtio-smoke.py` | `VIRTIO` | `VIRTIO=0` lo omite; si falta `python3`, se omite con aviso. |
 | 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
 | 4b | ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | `EXT4RW=0` lo omite; se omite si falta `mkfs.ext4` o `python3`; el fixture `ext4rw` se compila/empaqueta siempre y los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
+| 4c | NVMe | `nvme-smoke.py` | `NVME` | `NVME=1` lo activa (por defecto 0 para no alargar la matriz); se omite si falta `mkfs.ext4`, `python3` o el dispositivo `nvme` de QEMU; los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
 | 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. Con busybox exige además `/dev/vda1` como block special file y el montaje por fuente; sin busybox esos checks se omiten. |
 | 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
@@ -97,8 +102,10 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
+La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
+`SMP`,
+`KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0),
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`,
 `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
 `SCREENSHOT` (`1` por defecto; `0` omite el paso), más `CARGO` para el
@@ -115,8 +122,8 @@ BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 `interactive-smoke.py` añade `BUSYBOX` (`0` por defecto; `1` ejecuta la
 secuencia busybox si existe el fixture). Los smokes individuales aceptan las
-variables comunes más `SERIAL_LOG`; el detalle de requisitos está en
-[03-smokes.md](03-smokes.md).
+variables comunes más `SERIAL_LOG`; el detalle de requisitos está en las
+subpáginas de [03-smokes.md](03-smokes.md).
 
 ## 4. Timeouts
 
@@ -171,8 +178,8 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
 - `screenshot: OK`
 - `matrix-smoke: OK` para la matriz completa.
 
-Los marcadores concretos de cada prueba están en su script y en
-[03-smokes.md](03-smokes.md). Un fallo sale con código distinto de 0 y no debe
+Los marcadores concretos de cada prueba están en su script y en las subpáginas
+de [03-smokes.md](03-smokes.md). Un fallo sale con código distinto de 0 y no debe
 considerarse verde aunque el log contenga líneas parciales. La mayoría de
 smokes imprime las últimas 40 líneas de consola; `fsmeta-smoke.py` solo imprime
 el check que falta, así que conserva `SERIAL_LOG`.
@@ -211,4 +218,4 @@ La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
 | Red | virtio-net legacy, e1000e |
 | GPU | virtio-gpu, headless |
 | Build | debug, release |
-| Boot | kernel+initramfs, UKI |
+| Boot | kernel+initramfs, KBI (`.kavrion`) |

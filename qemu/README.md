@@ -11,9 +11,10 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   - Arch: `edk2-ovmf`; por defecto se usan
     `/usr/share/edk2/x64/OVMF_CODE.4m.fd` y `OVMF_VARS.4m.fd`.
   - Debian/Ubuntu: exporta `OVMF_CODE` y `OVMF_VARS` si están en otra ruta.
-- Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`;
-  `cargo xtask image` la genera en `esp/` en la raíz del workspace.
-- `python3` para los smokes interactivos, fbcon, drm, gpu, compositor, virtio, ext4, partition,
+- Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`, o solo con
+  el KBI (`BOOTX64.EFI` con la sección `.kavrion`); `cargo xtask image` genera
+  la ESP normal en `esp/` y `build-kbi.sh` construye el KBI.
+- `python3` para los smokes interactivos, kmod KMA, fbcon, drm, gpu, compositor, virtio, ext4, nvme, partition,
   overlay, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock,
   mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg,
   tls, job, dyn, bash, pty, ptyjob y pthread. `matrix-smoke.sh` los omite con
@@ -82,7 +83,7 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `bin/pty` (lo empaqueta `build.sh` siempre) y la closure de bash para
   `bash -i`. `pthread-smoke.py` exige `usr/bin/pthread` (solo se empaqueta si
   `build.sh` encontró `gcc`/`cc` y `cache/rootfs`), el intérprete y libc.
-- `e2fsprogs` (`mkfs.ext4`) para los smokes ext4 y partition; `util-linux`
+- `e2fsprogs` (`mkfs.ext4`, `debugfs`, `e2fsck`) para los smokes ext4, nvme y partition; `util-linux`
   (`sfdisk`) y `gdisk` (`sgdisk`) para el smoke partition. Si falta la
   herramienta correspondiente, el paso se omite con un aviso y código 0.
 - `userland/build/busybox` (fixture opcional, no versionado) para el smoke
@@ -95,12 +96,74 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   bloque, fsmeta y 9p fallan (no hacen preflight del fixture) y xpm-net se omite
   con un aviso.
 - `bash`, `timeout` y `grep` para `boot-smoke.sh` y `matrix-smoke.sh`.
+- `objcopy`/`objdump` (binutils) solo para `build-kbi.sh`.
+
+## KMA-M0
+
+`kma-smoke.py [ESP_DIR]` arranca la ESP con QEMU/OVMF y exige tres marcadores
+en serie: `kernel: boot ok`, `kernel: kma init=0x4b4d41` y
+`kernel: kma exit=ok`. Falla si aparece `kernel: kma error`. No espera al
+prompt: el cargador se ejecuta después de paging/APs y antes de la primera
+sonda de driver.
+
+El fixture `repos/kernel-libs/kma/fixtures/demo.kmod` va embebido en el kernel y se
+regenera con `repos/kernel-libs/kma/fixtures/regenerate.sh`; no hay que copiarlo a la ESP.
+Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg), `CPUS` (1),
+`TIMEOUT` (30) y `SERIAL_LOG`. Con `CPUS=4` valida el mismo camino con APs
+aparcadas.
+
+```sh
+python3 repos/kernel-tests/qemu/kma-smoke.py esp
+CPUS=4 TIMEOUT=40 python3 repos/kernel-tests/qemu/kma-smoke.py esp
+KMA=1 SMP=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+## KBI: initramfs embebido
+
+`build-kbi.sh <BOOTX64.EFI> <initramfs.cpio> <out.efi>` construye un Kavrion
+Boot Image: el mismo PE del stub con una sección `.kavrion` que contiene el
+initramfs. PE limita el nombre de sección a ocho bytes, así que
+`.kavrion.initrd` se guarda como `.kavrion`; el stub busca exactamente ese
+nombre. El script calcula la VMA (`ImageBase + align_up(SizeOfImage,
+SectionAlignment)`) y ejecuta:
+
+```sh
+objcopy \
+  --add-section .kavrion.initrd=initramfs.cpio \
+  --set-section-flags .kavrion.initrd=alloc,load,readonly,data \
+  --change-section-vma .kavrion.initrd=<VMA> \
+  BOOTX64.EFI out.efi
+```
+
+Sin `--change-section-vma`, GNU objcopy coloca la sección en una VMA por
+debajo de la imagen y no actualiza `SizeOfImage`; OVMF no la mapea y el stub
+cae al fichero externo. Con la VMA explícita, el PE sigue siendo
+`Subsystem = EFI application` y `objdump -h` muestra `.kavrion` con
+`CONTENTS, ALLOC, LOAD, READONLY, DATA`.
+
+Prueba de arranque con una ESP que solo lleva el KBI:
+
+```bash
+./build-kbi.sh ../esp/EFI/BOOT/BOOTX64.EFI \
+  ../userland/build/initramfs.cpio /tmp/kbi.efi
+mkdir -p /tmp/kbi-esp/EFI/BOOT
+cp /tmp/kbi.efi /tmp/kbi-esp/EFI/BOOT/BOOTX64.EFI
+INITRD_MODE=embedded ./boot-smoke.sh /tmp/kbi-esp
+```
+
+El log debe incluir `initrd: embedded size=<n>`, `kernel: initrd len=<n>`,
+`kernel: boot ok` y `kernel> `. Para el fallback sin sección, arranca la ESP
+normal con `INITRD_MODE=file ./boot-smoke.sh ../esp`; el log muestra
+`initrd: embedded none` e `initrd: file size=<n>`. `INITRD_MODE` es opcional:
+sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 
 ## Smokes
 
 | Script | Qué prueba | Necesita busybox |
 |---|---|---|
-| `boot-smoke.sh` | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, procesos, `kernel> `. Acepta una ESP o una imagen. | No |
+| `boot-smoke.sh` | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, procesos, `kernel> `. Acepta una ESP o una imagen; `CPUS` (1 por defecto) fija `-smp` e `INITRD_MODE=embedded|file` exige el log del initramfs KBI o del fichero. | No |
+| `kbi-smoke.sh` | Construye un KBI con `build-kbi.sh` y arranca una ESP que solo contiene `EFI/BOOT/BOOTX64.EFI` (sin `initramfs.cpio`), exigiendo `initrd: embedded size=` y `kernel: boot ok`. La matriz lo ejecuta con `KBI=1` (por defecto) y `KBI=0` lo omite. | No |
+| `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`), exige `kernel: ap parked=3` y ausencia de `ap error`/`ap timeout`, y después ejecuta `ls`, `cat /hello.txt` y `exit` para probar que el userland sigue vivo. | No |
 | `fbcon-smoke.py` | Vista previa F4.0 de la consola de framebuffer: exige `kernel: fbcon ok`, espera `kernel> `, ejecuta `clear` y `echo FBCON_PROBE_12345` y comprueba el marcador; con `FBCON=0` se omite con código 0. No muestrea píxeles: eso queda en los tests de `kernel-gfx` y en `cargo xtask screenshot`. | No |
 | `drm-smoke.py` | F4.1 `/dev/dri/card0` y dumb buffers: exige `kernel: drm ok`, `card0` en `ls /dev/dri`, ejecuta el builtin `drm` y comprueba `drm: version ok`, `dumb ok`, `map ok`, `flip ok` y `ok`; con `DRM=0` se omite con código 0. El fixture crea un dumb 256x128, lo mapea `MAP_SHARED`, rellena un patrón, hace `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y limpia con `RMFB`/`munmap`/`DESTROY_DUMB`. | No |
 | `gpu-smoke.py` | F4.1b moderno: arranca con `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los mismos marcadores del fixture `drm`; con `GPU=0` o sin `virtio-gpu-pci` en QEMU se omite con código 0. | No |
@@ -138,6 +201,7 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 | `virtio-smoke.py` | virtio-blk legacy de lectura (disco temporal de 1 MiB) y virtio-rng. | No |
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
 | `ext4-rw-smoke.py` | ext4 read-write sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, el fixture estático `ext4rw` hace umount/remount RW, crea/escribe, `mkdir`, rename, append, `O_TRUNC`, hard link, symlink/readlink, unlink y rmdir; el host verifica con `debugfs` y `e2fsck -fn`. | No (fixture estático incluido en el initramfs; `debugfs`/`e2fsck` son opcionales para los checks de host) |
+| `nvme-smoke.py` | F5 NVMe real sobre QEMU: imagen ext4 de 16 MiB (`mkfs.ext4 -d`) como namespace de `-device nvme,serial=deadbeef,drive=...`; exige `kernel: nvme ready`, capacidad y `/dev/nvme0n1`, monta en `/mnt` con el builtin `mount`, hace `ls`/`cat`, `write` de un fichero nuevo, `sync`, `umount` y salida; el host valida el fichero con `debugfs` y `e2fsck -fn`. | No; se omite si falta `mkfs.ext4` o QEMU no tiene `nvme`; `debugfs`/`e2fsck` opcionales |
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
@@ -240,6 +304,7 @@ python3 repos/kernel-tests/qemu/ash-smoke.py
 python3 repos/kernel-tests/qemu/signal-smoke.py
 python3 repos/kernel-tests/qemu/poll-smoke.py
 python3 repos/kernel-tests/qemu/preempt-smoke.py
+python3 repos/kernel-tests/qemu/smp-park-smoke.py
 python3 repos/kernel-tests/qemu/fpu-smoke.py
 python3 repos/kernel-tests/qemu/high-smoke.py
 python3 repos/kernel-tests/qemu/filemap-smoke.py
@@ -277,6 +342,11 @@ Desde este directorio, con una ESP concreta:
 
 ```bash
 ./boot-smoke.sh ../esp
+INITRD_MODE=file ./boot-smoke.sh ../esp
+./build-kbi.sh ../esp/EFI/BOOT/BOOTX64.EFI \
+  ../userland/build/initramfs.cpio /tmp/kbi.efi
+mkdir -p /tmp/kbi-esp/EFI/BOOT && cp /tmp/kbi.efi /tmp/kbi-esp/EFI/BOOT/BOOTX64.EFI
+INITRD_MODE=embedded ./boot-smoke.sh /tmp/kbi-esp
 bash matrix-smoke.sh ../esp
 python3 compositor-smoke.py ../esp
 python3 interactive-smoke.py ../esp
@@ -321,8 +391,11 @@ Comunes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos, 60 por
 defecto), `ACCEL` (`tcg` por defecto) y `SERIAL_LOG` (opcional; guarda la
 consola cruda).
 
-`boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con un valor por
-defecto propio. `matrix-smoke.sh` añade `KVM`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`,
+`boot-smoke.sh` añade `CPUS` (1 por defecto), `OVMF_VARS_TMP` e
+`INITRD_MODE` (`embedded` o `file`; vacío por defecto), y usa `SERIAL_LOG` con
+un valor por defecto propio. La matriz usa `KBI=1` por defecto para arrancar el KBI embebido y `KBI=0` para omitirlo. `smp-park-smoke.py` acepta
+`CPUS` (4 por defecto). `matrix-smoke.sh` añade `KVM`, `SMP`, `FBCON`, `DRM`,
+`GPU`, `COMPOSITOR`, `INPUT`,
 `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`,
@@ -426,4 +499,9 @@ secuencia busybox si existe el fixture).
 Para el detalle de comandos y marcadores, consulta el
 [`README` del repo](../README.md), el índice
 [`docs/tecnica.md`](../docs/tecnica.md) y el catálogo
-[`docs/tecnica/03-smokes.md`](../docs/tecnica/03-smokes.md).
+[`docs/tecnica/03-smokes.md`](../docs/tecnica/03-smokes.md), con una subpágina
+por tema:
+[arranque y shell](../docs/tecnica/03-smokes/01-arranque-y-shell.md),
+[gráficos](../docs/tecnica/03-smokes/02-graficos.md),
+[almacenamiento y red](../docs/tecnica/03-smokes/03-almacenamiento-y-red.md) y
+[ejecución y criterios](../docs/tecnica/03-smokes/04-ejecucion-y-criterios.md).

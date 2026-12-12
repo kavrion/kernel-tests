@@ -15,12 +15,13 @@ Este directorio es el portal de navegación. [`tecnica.md`](tecnica.md) es el
 
 `docs/` no contiene scripts ni fixtures: contiene el portal, el índice, el
 detalle técnico y el mapa de código, todo en Markdown. Los comandos concretos de
-cada smoke están en [`../qemu/README.md`](../qemu/README.md), y el contrato de
-los binarios de prueba en [`../userland/README.md`](../userland/README.md).
+cada smoke están en [`../qemu/README.md`](../qemu/README.md), el recetario de
+ejecución en [`ejecucion.md`](ejecucion.md), y el contrato de los binarios de
+prueba en [`../userland/README.md`](../userland/README.md).
 
 | Documento | Responde a | Cuándo abrirlo |
 |---|---|---|
-| [`../README.md`](../README.md) | Uso rápido, estado detallado, variables y comandos de cada smoke. | Primera lectura y consulta de un comando concreto. |
+| [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` |
 | [`README.md`](README.md) | Este portal: estado, inventario, tabla de smokes y mapa de tareas. | Para orientarse y elegir la prueba correcta. |
 | [`tecnica.md`](tecnica.md) | Índice técnico: tabla de archivos y orden de lectura. | Para localizar el dominio correcto antes de leer. |
 | [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, CI/release y próximos pasos. | Cuando necesites el diseño o los comandos de un área concreta. |
@@ -29,6 +30,23 @@ los binarios de prueba en [`../userland/README.md`](../userland/README.md).
 | [`../userland/README.md`](../userland/README.md) | Fixtures, layout ELF, ABI de syscalls, `build.sh` y stack SysV. | Para entender o ampliar un binario de prueba. |
 | [`../ci/README.md`](../ci/README.md) | Matriz F0/L0, requisitos, logs, líneas serie y workflow. | Para CI, gates de merge y runners. |
 | [`../ci/github-actions.yml`](../ci/github-actions.yml) | Boceto de workflow; no está activo. | Al activar CI o comparar jobs. |
+
+### Páginas de dominio del README raíz
+
+El README raíz quedó como índice. Estas páginas conservan su contenido
+sustantivo, separado por responsabilidad:
+
+| Página | Contenido |
+|---|---|
+| [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito, encaje en el workspace, niveles L0-L4 y estado. |
+| [`smokes-arranque-y-shell.md`](smokes-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, shell, busybox, ash, señales, poll, preempt, FPU, memoria de usuario, loader dinámico, bash, PTY, job control y pthread. |
+| [`smokes-graficos.md`](smokes-graficos.md) | fbcon, DRM, virtio-gpu, virtio-input y compositor. |
+| [`smokes-almacenamiento-y-red.md`](smokes-almacenamiento-y-red.md) | virtio-blk/rng, ext4, particiones, overlay, metadatos, red virtual, 9p, `xpm` y persistencia. |
+| [`fixtures-y-userland.md`](fixtures-y-userland.md) | Fixture pthread, closure dinámica de `build.sh`, builtin `run` y syscalls del smoke interactivo. |
+| [`matriz-y-variables.md`](matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables, timeouts y logs. |
+| [`ejecucion.md`](ejecucion.md) | Comandos de la matriz y de cada smoke, desde el workspace y desde `kernel-tests`. |
+| [`operacion-y-reglas.md`](operacion-y-reglas.md) | Reglas, tests de host y enlaces de CI. |
+| [`licencia.md`](licencia.md) | Licencia dual y atribución. |
 
 ### Estructura de la documentación técnica
 
@@ -40,7 +58,8 @@ así:
 | [`tecnica.md`](tecnica.md) | Índice: tabla archivo -> contenido y orden de lectura. |
 | [`tecnica/01-piramide-y-objetivos.md`](tecnica/01-piramide-y-objetivos.md) | Propósito, estado, pirámide y criterios generales. |
 | [`tecnica/02-qemu-y-sesiones.md`](tecnica/02-qemu-y-sesiones.md) | QEMU/OVMF, arranque, driver de consola y depuración. |
-| [`tecnica/03-smokes.md`](tecnica/03-smokes.md) | Catálogo de fixtures y smokes. |
+| [`tecnica/03-smokes.md`](tecnica/03-smokes.md) | Índice del catálogo de fixtures y smokes; el detalle está en `tecnica/03-smokes/`. |
+| [`tecnica/03-smokes/`](tecnica/03-smokes/) | Subpáginas del catálogo: arranque/shell, gráficos, almacenamiento/red y ejecución/criterios. |
 | [`tecnica/04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) | Matriz, variables, timeouts, logs y criterios verdes. |
 | [`tecnica/05-abi-graficos-estres.md`](tecnica/05-abi-graficos-estres.md) | ABI, gráficos e2e y estrés/fuzz. |
 | [`tecnica/06-ci-y-release.md`](tecnica/06-ci-y-release.md) | CI, criterio de merge y puertas de release. |
@@ -53,7 +72,7 @@ monolito nuevo.
 
 Orden recomendado:
 
-1. Lee el README raíz para el estado y los comandos.
+1. Lee el README raíz como índice y abre la página de dominio que corresponda.
 2. Usa este índice para localizar el smoke o el fixture.
 3. Consulta `qemu/README.md` para requisitos y `userland/README.md` para el ABI.
 4. Si vas a añadir cobertura, lee `estructura.md` y `ci/README.md` antes de
@@ -72,6 +91,9 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Área | Estado | Dónde se prueba |
 |---|---|---|
 | Arranque UEFI, memoria, paging, ACPI/APIC y shell | Integrado. | `boot-smoke.sh`, `interactive-smoke.py`. |
+| Initramfs embebido en el KBI (`.kavrion`) y fallback al fichero | Integrado; ESP solo-KBI y `INITRD_MODE=embedded`, fallback con `INITRD_MODE=file`. | `build-kbi.sh`, `boot-smoke.sh`. |
+| Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG/KVM. | `smp-park-smoke.py`. |
+| Módulo de demostración KMA-M0 | Integrado; el kernel embebe el fixture y ejecuta `init`/`exit` con W^X. | `kma-smoke.py` (`KMA=1` en la matriz). |
 | Shell, VFS tmpfs, `fork`/`wait4` y `execve` | Integrado. | `interactive-smoke.py`. |
 | ash interactiva, job control, pipes y redirecciones | Integrado. | `ash-smoke.py`. |
 | Señales básicas y Ctrl-C | Integrado. | `signal-smoke.py`. |
@@ -94,10 +116,10 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | xattrs y `flock` | Integrado (F3.1-b) y smoke en la matriz (`XATTRFLOCK=1`); deuda en `fcntl` locks. | `xattrflock-smoke.py`. |
 | `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); deuda en `O_RDWR` sobre FIFO y nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
 | UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
-| TCP cliente sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`TCP=1`); deuda en `listen`/`accept`, retransmisión y ventana. | `tcp-smoke.py`. |
+| TCP cliente y servidor sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smokes en la matriz (`TCP=1`, `TCPSRV=1`); deuda en retransmisión y ventana. | `tcp-smoke.py`, `tcp-server-smoke.py`. |
 | 9p read-write sobre virtio-9p legacy (`/host`) | Integrado (F3.3-c) y smoke en la matriz (`NINEP=1`); deuda en xattrs, `mknod` char/block/socket, `fsync` desde el VFS y virtio-fs. | `9p-smoke.py`. |
 | Instalación local de `xpm` (binario dinámico, `.xp`, symlink y payload) | Integrado (F3.4) y smoke en la matriz (`XPM=1`); usa `cache/xpm/xpm-local` y `/usr/opt/xpm`. | `xpm-smoke.py`. |
-| Sincronización y búsqueda HTTP de la base de datos de `xpm` | Integrado (F3.2-a) y smoke en la matriz (`XPMNET=1`); servidor HTTP local en `0.0.0.0:45680`, red user-mode de QEMU y virtio-net legacy. La descarga/instalación de paquetes por HTTP, TLS y GPG siguen pendientes. | `xpm-net-smoke.py`. |
+| Sincronización y búsqueda HTTP de la base de datos de `xpm` | Integrado (F3.2-a) y smoke en la matriz (`XPMNET=1`); servidor HTTP local en `0.0.0.0:45680`, red user-mode de QEMU y virtio-net legacy. La descarga/instalación de paquetes por HTTP está integrada (F3.2-b); TLS/GPG se validan con smokes locales. | `xpm-net-smoke.py`, `tls-smoke.py`, `gpg-smoke.py`. |
 | Overlay persistente `/persist` sobre 9p (dos arranques) | Integrado (F3.4) y smoke en la matriz (`PERSIST=1`); requiere busybox. | `persist-smoke.py`. |
 | Framebuffer por píxeles | Integrado. | `cargo xtask screenshot`. |
 | DRM de memoria, `/dev/dri/card0` y dumb buffers | Integrado (F4.1) y smoke en la matriz (`DRM=1`). | `drm-smoke.py`. |
@@ -131,7 +153,7 @@ mtime, `nlink` y la ausencia de nombres viejos en el share del host; el paso
 está verde en la matriz. Queda deuda en `O_RDWR` sobre FIFO, nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` con la
 ruta ya borrada o renombrada, `fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT`,
-`listen`/`accept`, retransmisión TCP y red externa. F3.4 cierra la instalación
+retransmisión TCP, `O_NONBLOCK` real y red externa. F3.4 cierra la instalación
 local de `xpm` y el overlay persistente sobre 9p: `xpm-smoke.py` instala el
 paquete `.xp` con el binario dinámico de `cache/xpm/xpm-local` en una raíz
 temporal y valida versión, salida 0, symlink y payload; `persist-smoke.py`
@@ -143,10 +165,10 @@ paquete externo, lo sirve en `0.0.0.0:45680`, inyecta `userland/xpm-net.sh` en
 una copia temporal del initramfs y valida con el `xpm` pristine `-Sy` y
 `-Ss xaudit-hello` (`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0` y la entrada
 `xaudit/xaudit-hello 1.0.0-1`). La descarga e instalación de paquetes por HTTP
-siguen pendientes y el camino actual falla después de extraer el paquete; TLS,
-la verificación GPG y `xpm-aur` también están pendientes. El siguiente bloque
-es ext4 RW, virtio-fs, paquetes `xpm` por HTTP, TLS/GPG, `xpm-aur` y servidor de
-red/DHCP. Sus smokes se añadirán cuando exista el soporte y no se simulan aquí.
+está integrada (F3.2-b); TLS y GPG se validan con smokes locales; `xpm-aur`
+tiene cobertura tier 0. El siguiente bloque es F5 (hardware real/SMP); AUR real,
+builds en chroot y virtio-fs quedan en F6. Los smokes se documentan en
+`docs/tecnica/03-smokes/05-red-seguridad-consola.md`.
 En el corte actual la matriz funcional está verde (incluidos XPMNET, XPM,
 PERSIST, NET, TCP, NINEP y el boot KVM); el screenshot se ejecutó aparte y
 también pasó.
@@ -175,7 +197,9 @@ Convención de comandos:
 
 | Fixture o entrada | Smoke | Variable de matriz | Qué valida | Requiere además | Comando exacto |
 |---|---|---|---|---|---|
-| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
+| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o solo el KBI) | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre; `INITRD_MODE=embedded|file` ad hoc | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. Con `INITRD_MODE` exige el log del initramfs embebido o del fichero. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
+| Stub PE + `initramfs.cpio` | `build-kbi.sh` + `boot-smoke.sh` | `INITRD_MODE=embedded` | Añade `.kavrion` con `objcopy` y arranca sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`; ESP solo-KBI. | `repos/kernel-tests/qemu/build-kbi.sh esp/EFI/BOOT/BOOTX64.EFI repos/kernel-tests/userland/build/initramfs.cpio /tmp/kbi.efi` |
+| KMA-M0 | `kma-smoke.py` | `KMA` (matriz; `0` por defecto) | Carga, relocaliza y ejecuta el fixture embebido; exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`, y rechaza `kernel: kma error`. Con `SMP=1` arranca con `-smp 4`. | ESP, OVMF y `python3`; el fixture va dentro del kernel. | `python3 repos/kernel-tests/qemu/kma-smoke.py esp` |
 | Shell y `/bin/echo` estáticos | `interactive-smoke.py` | `INTERACTIVE`; `BUSYBOX=1` opcional | `ls`, `cat`, `pid`, ciclo `fork`/`wait4`, `run`/`execve` y salida. | Nada; busybox es opcional. | `python3 repos/kernel-tests/qemu/interactive-smoke.py esp` |
 | busybox estático en `userland/build/busybox` | `ash-smoke.py` | `ASH` | ash interactiva, job control, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Fixture busybox y su cpio. | `python3 repos/kernel-tests/qemu/ash-smoke.py esp` |
 | `/bin/sig` y busybox en la imagen | `signal-smoke.py` | `SIGNAL` | `rt_sigaction`/`rt_sigreturn`, `SIG_IGN`, `kill`, `wait4` y Ctrl-C sobre el grupo de primer plano. | Fixture busybox dentro de la ESP (`bb sh`). | `python3 repos/kernel-tests/qemu/signal-smoke.py esp` |
@@ -225,6 +249,7 @@ Pasos, en orden:
 
 1. Comprueba que la imagen y `qemu-system-x86_64` existen.
 2. Boot smoke con `ACCEL=tcg`.
+2a. KMA-M0 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
 3. Boot smoke con `ACCEL=kvm` si `/dev/kvm` existe y es legible/escritible;
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar.
@@ -333,23 +358,23 @@ tests de host, el build UEFI offline y el screenshot.
 |---|---|---|---|
 | Validar que la imagen arranca | Este documento §3 y `qemu/README.md`. | `qemu/boot-smoke.sh` | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
 | Validar shell, VFS y procesos | Este documento §3 y `userland/README.md`. | `qemu/interactive-smoke.py` | `python3 repos/kernel-tests/qemu/interactive-smoke.py esp` |
-| Validar ash y job control | `qemu/README.md` y `tecnica/03-smokes.md`. | `qemu/ash-smoke.py` | `python3 repos/kernel-tests/qemu/ash-smoke.py esp` |
+| Validar ash y job control | `qemu/README.md` y [`tecnica/03-smokes/01-arranque-y-shell.md`](tecnica/03-smokes/01-arranque-y-shell.md). | `qemu/ash-smoke.py` | `python3 repos/kernel-tests/qemu/ash-smoke.py esp` |
 | Validar señales y Ctrl-C | `qemu/README.md` y `userland/README.md`. | `qemu/signal-smoke.py` | `python3 repos/kernel-tests/qemu/signal-smoke.py esp` |
-| Validar memoria de usuario F2 | `tecnica/03-smokes.md` y `userland/README.md`. | `qemu/high-smoke.py`, `qemu/filemap-smoke.py` | `python3 repos/kernel-tests/qemu/high-smoke.py esp` |
-| Validar stop/continue y job control | `tecnica/03-smokes.md` y `userland/README.md`. | `qemu/job-smoke.py`, `qemu/ptyjob-smoke.py` | `python3 repos/kernel-tests/qemu/job-smoke.py esp` |
-| Validar loader dinámico y bash | `tecnica/03-smokes.md` y `userland/README.md`. | `qemu/dyn-smoke.py`, `qemu/bash-smoke.py` | `python3 repos/kernel-tests/qemu/dyn-smoke.py esp` |
+| Validar memoria de usuario F2 | [`tecnica/03-smokes/01-arranque-y-shell.md`](tecnica/03-smokes/01-arranque-y-shell.md) y `userland/README.md`. | `qemu/high-smoke.py`, `qemu/filemap-smoke.py` | `python3 repos/kernel-tests/qemu/high-smoke.py esp` |
+| Validar stop/continue y job control | [`tecnica/03-smokes/01-arranque-y-shell.md`](tecnica/03-smokes/01-arranque-y-shell.md) y `userland/README.md`. | `qemu/job-smoke.py`, `qemu/ptyjob-smoke.py` | `python3 repos/kernel-tests/qemu/job-smoke.py esp` |
+| Validar loader dinámico y bash | [`tecnica/03-smokes/01-arranque-y-shell.md`](tecnica/03-smokes/01-arranque-y-shell.md) y `userland/README.md`. | `qemu/dyn-smoke.py`, `qemu/bash-smoke.py` | `python3 repos/kernel-tests/qemu/dyn-smoke.py esp` |
 | Validar terminal virtual e hilos | `qemu/README.md` y `userland/README.md`. | `qemu/pty-smoke.py`, `qemu/ptyjob-smoke.py`, `qemu/pthread-smoke.py` | `python3 repos/kernel-tests/qemu/pty-smoke.py esp` |
-| Validar almacenamiento F3 | `tecnica/03-smokes.md`. | `qemu/virtio-smoke.py`, `ext4-smoke.py`, `partition-smoke.py`, `overlay-smoke.py`, `9p-smoke.py` | `python3 repos/kernel-tests/qemu/ext4-smoke.py esp` |
-| Validar metadatos locales F3.1-a | `tecnica/03-smokes.md` §14 y `qemu/README.md`. | `qemu/fsmeta-smoke.py` | `python3 repos/kernel-tests/qemu/fsmeta-smoke.py esp` |
-| Validar `*at` con `dirfd` real (F3.1-b) | `tecnica/03-smokes.md` §15 y `qemu/README.md`. | `qemu/fsat-smoke.py` | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
-| Validar xattrs y `flock` (F3.1-b) | `tecnica/03-smokes.md` §16 y `qemu/README.md`. | `qemu/xattrflock-smoke.py` | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |
-| Validar `mknod`/FIFO (F3.1-c) | `tecnica/03-smokes.md` §17 y `qemu/README.md`. | `qemu/mknod-smoke.py` | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
-| Validar UDP (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
-| Validar TCP cliente (F3.2) | `tecnica/03-smokes.md` §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
-| Validar 9p read-write (F3.3-c) | `tecnica/03-smokes.md` §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
-| Validar la instalación local de `xpm` (F3.4) | `tecnica/03-smokes.md` §27 y `qemu/README.md`. | `qemu/xpm-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-smoke.py esp` |
-| Validar la sincronización/búsqueda HTTP de la base de datos de `xpm` (F3.2-a) | `tecnica/03-smokes.md` §28 y `qemu/README.md`. | `qemu/xpm-net-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-net-smoke.py esp` |
-| Validar el overlay persistente `/persist` (F3.4) | `tecnica/03-smokes.md` §29 y `qemu/README.md`. | `qemu/persist-smoke.py` | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
+| Validar almacenamiento F3 | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md). | `qemu/virtio-smoke.py`, `ext4-smoke.py`, `partition-smoke.py`, `overlay-smoke.py`, `9p-smoke.py` | `python3 repos/kernel-tests/qemu/ext4-smoke.py esp` |
+| Validar metadatos locales F3.1-a | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §14 y `qemu/README.md`. | `qemu/fsmeta-smoke.py` | `python3 repos/kernel-tests/qemu/fsmeta-smoke.py esp` |
+| Validar `*at` con `dirfd` real (F3.1-b) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §15 y `qemu/README.md`. | `qemu/fsat-smoke.py` | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
+| Validar xattrs y `flock` (F3.1-b) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §16 y `qemu/README.md`. | `qemu/xattrflock-smoke.py` | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |
+| Validar `mknod`/FIFO (F3.1-c) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §17 y `qemu/README.md`. | `qemu/mknod-smoke.py` | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
+| Validar UDP (F3.2) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §18 y `qemu/README.md`. | `qemu/net-smoke.py` | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
+| Validar TCP cliente (F3.2) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §18 y `qemu/README.md`. | `qemu/tcp-smoke.py` | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
+| Validar 9p read-write (F3.3-c) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §26 y `qemu/README.md`. | `qemu/9p-smoke.py` | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
+| Validar la instalación local de `xpm` (F3.4) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §27 y `qemu/README.md`. | `qemu/xpm-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-smoke.py esp` |
+| Validar la sincronización/búsqueda HTTP de la base de datos de `xpm` (F3.2-a) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §28 y `qemu/README.md`. | `qemu/xpm-net-smoke.py` | `python3 repos/kernel-tests/qemu/xpm-net-smoke.py esp` |
+| Validar el overlay persistente `/persist` (F3.4) | [`tecnica/03-smokes/03-almacenamiento-y-red.md`](tecnica/03-smokes/03-almacenamiento-y-red.md) §29 y `qemu/README.md`. | `qemu/persist-smoke.py` | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
 | Añadir un smoke | `estructura.md` §3 y `qemu/README.md`. | `qemu/matrix-smoke.sh` y `ci/README.md` | `SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh` |
 | Depurar un fallo en QEMU/TCG | `qemu/README.md` (requisitos) y este documento §4. | Log en `target/kernel-tests/` | `SERIAL_LOG=serial.log ACCEL=tcg TIMEOUT=90 python3 repos/kernel-tests/qemu/<smoke>.py esp` |
 | Preparar la closure dinámica | `userland/README.md`, sección Build. | `userland/build.sh` | `bash repos/kernel-tests/userland/build.sh` y `cargo xtask image` |
@@ -377,7 +402,7 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **1363 tests** en el workspace (**498** en `kernel`;
+A fecha de este corte suma **1460 tests** en el workspace (**503** en `kernel`;
 `kernel-tests` no tiene tests de host propios). El recuento cambia con cada
 bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a
@@ -439,10 +464,10 @@ Límites actuales de la cobertura:
   `fsync`/`fdatasync`, `futimens` vía `utimensat` con `UTIME_NULL`, los flags de
   `getrandom` y la colocación concurrente de `mmap`. F3.2-a
   (`xpm-net-smoke.py`) cubre la sincronización y búsqueda de la base de datos
-  por HTTP plano con el `xpm` pristine. No cubren `xpm-aur`, la
-  descarga/instalación de paquetes por HTTP (el camino actual falla después de
-  extraer el paquete), TLS ni la verificación GPG; el fixture es externo y la
-  matriz omite ambos pasos si falta.
+  por HTTP plano con el `xpm` pristine. `xpm-aur` tier 0, la instalación HTTP
+  completa (F3.2-b) y TLS/GPG con fixtures locales tienen smokes propios; el
+  AUR real y el mirror HTTPS externo siguen pendientes. El fixture es externo y
+  la matriz omite los pasos si falta.
 - El overlay persistente `/persist` (`persist-smoke.py`) se apoya en un share 9p
   y dos arranques; no sustituye a ext4 RW ni a virtio-fs y requiere busybox
   (`bb sh`).
@@ -459,8 +484,8 @@ Deuda y próximos pasos, en orden:
    de datos de `xpm` (`xpm-net-smoke.py`), nodos de bloque
    (`partition-smoke.py`), 9p RO y 9p RW (`9p-smoke.py`), instalación local de
    `xpm` (`xpm-smoke.py`) y overlay persistente `/persist`
-   (`persist-smoke.py`). Siguiente: ext4 RW, virtio-fs, descarga/instalación de
-   paquetes `xpm` por HTTP, TLS/GPG, `xpm-aur` y servidor de red/DHCP. En
+   (`persist-smoke.py`). Siguiente: F5 (hardware real/SMP); AUR real, builds
+   en chroot y virtio-fs quedan en F6. En
    metadatos queda `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename
    de directorios sobre overlay, `dirfd` con ruta obsoleta y `fcntl` locks; en
    red, `O_NONBLOCK`, `listen`/`accept`, retransmisión y red externa.
@@ -472,7 +497,7 @@ Deuda y próximos pasos, en orden:
 
 | Documento | Uso |
 |---|---|
-| [`../README.md`](../README.md) | Estado, variables y comandos de uso. |
+| [`../README.md`](../README.md) | Índice breve del repositorio y enlaces a las páginas de dominio. |
 | [`tecnica.md`](tecnica.md) | Índice técnico y orden de lectura. |
 | [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, CI/release y próximos pasos. |
 | [`estructura.md`](estructura.md) | Árbol, extensiones y límites del repo. |
@@ -484,14 +509,17 @@ Deuda y próximos pasos, en orden:
 Mantenimiento del índice:
 
 - Al añadir o quitar un smoke, actualiza la tabla de §3, la variable en
-  `matrix-smoke.sh`, `qemu/README.md`, el README raíz, el índice `tecnica.md` y
-  el archivo de dominio de `tecnica/`, `userland/README.md` (si trae fixture) y
-  `ci/README.md`.
+  `matrix-smoke.sh`, `qemu/README.md`, la página de dominio de `docs/`
+  (`smokes-arranque-y-shell.md`, `smokes-graficos.md` o
+  `smokes-almacenamiento-y-red.md`), el índice `tecnica.md`, la subpágina
+  correspondiente de `tecnica/03-smokes/` y su índice, `userland/README.md`
+  (si trae fixture) y `ci/README.md`. Si la página es nueva, actualiza también
+  `docs/README.md` y la tabla de páginas de dominio de §1.
 - Al cambiar un fixture o la closure dinámica, actualiza `userland/README.md` y
   la columna «Requiere además». El bundle `cache/xpm/xpm-local`,
   `userland/xpm-local.sh` y `userland/xpm-net.sh` se documentan en
   `userland/README.md` y en `§3` de este documento; el layout de `/persist` y su
-  verificación en el host, en `tecnica/03-smokes.md`.
+  verificación en el host, en `tecnica/03-smokes/03-almacenamiento-y-red.md`.
 - Al cerrar un bloque, corrige el estado en §2 y en los documentos de diseño;
   no dejes una nota de fase antigua como si fuera el estado actual.
 - Mantén los enlaces relativos y comprueba que existen; no enlaces a rutas

@@ -564,6 +564,10 @@ gestiona retroceso y ejecuta estos builtins:
 | `bsh` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/busybox", argv, NULL)` con `argv = ["busybox", "sh", "-c", "echo hi", NULL]`. El padre espera con `wait4` + `sched_yield` e imprime `bsh: status=<code>\n`; si el `execve` falla, el hijo imprime `bsh: exec error <errno>\n`. No acepta argumentos. |
 | `ls [ruta]` | Abre el directorio (por defecto `/`) con `openat(257)` y lista las entradas con `getdents64(217)`, un nombre por línea; omite `.` y `..`. |
 | `cat <ruta>` | Abre el archivo con `openat(257)`, copia su contenido a stdout con `read(0)` y lo cierra con `close(3)`. |
+| `mount <origen> <destino> <tipo>` | Llama a `mount(165)` con los tres argumentos NUL-terminados y sin flags; imprime `mount: status=0` o `mount: error <errno>`. Lo usa `nvme-smoke.py` para `/dev/nvme0n1` en `/mnt`. |
+| `umount <destino>` | Llama a `umount2(166, 0)`; imprime `umount: status=0` o `umount: error <errno>`. |
+| `sync` | Llama a `sync(162)`; imprime `sync: status=0` o `sync: error <errno>`. |
+| `write <ruta> <texto>` | Abre con `openat(257, O_WRONLY|O_CREAT|O_TRUNC, 0644)`, escribe el resto de la línea más `\n`, cierra e imprime `write: status=0` o `write: error <errno>`. |
 | `clear` | Emite `ESC[2J ESC[H`. |
 | `exit` | Termina con estado 0. |
 
