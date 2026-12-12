@@ -13,7 +13,10 @@ script; este catálogo resume el contrato y los marcadores.
 
 | Smoke | Script | Variable de matriz | Qué valida | Requisitos |
 |---|---|---|---|---|
-| boot | `boot-smoke.sh` | `KVM` solo para el paso KVM | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, ring 3 y prompt `kernel> `. | ESP o imagen, OVMF, `bash`, `timeout`, `grep`. |
+| boot | `boot-smoke.sh` | `KVM`, `INITRD_MODE` (ad hoc) | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, ring 3 y prompt `kernel> `. Con `CPUS=4` valida además `kernel: ap parked=3`. Con `INITRD_MODE=embedded|file` exige el log del initramfs embebido o del fichero. | ESP o imagen (o solo KBI), OVMF, `bash`, `timeout`, `grep`. |
+| KBI | `kbi-smoke.sh` (usa `build-kbi.sh` + `boot-smoke.sh`) | `KBI` en matriz | Añade `.kavrion` al PE y arranca una ESP sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`, ESP/KBI, OVMF. |
+| KMA-M0 | `kma-smoke.py` | `KMA` (0 por defecto) | Carga/relocaliza/ejecuta el fixture embebido: exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`; falla con `kernel: kma error`. Con `SMP=1` usa `-smp 4`. | ESP, OVMF, `python3`; fixture dentro del kernel. |
+| smp-park | `smp-park-smoke.py` | `SMP` | Gate F5/ADR-0021: `-smp 4`, `kernel: acpi madt cpus=4`, `kernel: ap parked=3`, ausencia de `ap error`/`ap timeout` y userland vivo (`ls`, `cat /hello.txt`, `exit`). | ESP, OVMF y `python3`; `CPUS` permite otro número de vCPUs. |
 | fbcon | `fbcon-smoke.py` | `FBCON` | Vista previa de la consola de framebuffer F4.0: `kernel: fbcon ok`, `clear` y `echo FBCON_PROBE_12345`. | Nada; requiere ESP. |
 | drm | `drm-smoke.py` | `DRM` | Registro de `/dev/dri/card0`, fixture `drm`: VERSION, dumb 256x128, `mmap` compartido con patrón, ADDFB2/SETCRTC/PAGE_FLIP y teardown; marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. | Nada; sin un dispositivo moderno se usa el backend de memoria. |
 | gpu | `gpu-smoke.py` | `GPU` | Arranque con `virtio-gpu-pci,disable-legacy=on`, sondeo moderno, `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y el mismo fixture `drm` (CREATE_DUMB/mmap/ADDFB2/SETCRTC/PAGE_FLIP/RMFB/DESTROY_DUMB) sobre el backend virtio-gpu. | ESP, OVMF, QEMU con `virtio-gpu-pci` y `python3`; si el binario no anuncia el dispositivo, el smoke se omite. |
@@ -57,11 +60,98 @@ ACPI/APIC, timer, entrada a ring 3, procesos y prompt `kernel> `. Exige
 `kernel: boot ok` en serie antes del timeout.
 
 **Requisitos.** `qemu-system-x86_64` con `q35`, OVMF, una ESP con
-`EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o una imagen de disco), `bash`,
-`timeout` y `grep`. Usa `ACCEL=tcg` por defecto y acepta `ACCEL=kvm`; añade
-`OVMF_VARS_TMP` y `SERIAL_LOG` (por defecto `/tmp/kernel-boot-smoke.log`).
+`EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o una imagen de disco, o solo el
+KBI), `bash`, `timeout` y `grep`. Usa `ACCEL=tcg` por defecto y acepta
+`ACCEL=kvm`; añade `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
+`/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded` o `file`).
 
 **Salida.** `boot-smoke: OK`.
+
+## 2bis. KBI, initramfs embebido (`build-kbi.sh` + `boot-smoke.sh`)
+
+**Qué valida.** El camino F0 del Kavrion Boot Image: `build-kbi.sh` añade la
+sección `.kavrion` al PE con `objcopy` (nombre PE de ocho bytes para
+`.kavrion.initrd`, flags `alloc,load,readonly,data` y VMA al final de
+`SizeOfImage`), y el stub UEFI copia esa sección a su heap antes de
+`ExitBootServices`. La ESP contiene solo `EFI/BOOT/BOOTX64.EFI` (el KBI), sin
+`initramfs.cpio`.
+
+Con `INITRD_MODE=embedded`, `boot-smoke.sh` exige además:
+
+- `initrd: embedded size=<n>` en el stub;
+- `kernel: initrd len=<n>` en el kernel;
+- `kernel: boot ok`, los patrones de arranque y `kernel> ` de siempre.
+
+El caso de compatibilidad se cubre con la ESP normal y `INITRD_MODE=file`, que
+exige `initrd: embedded none`, `initrd: file size=<n>` y
+`kernel: initrd len=<n>`.
+
+**Comando.**
+
+```bash
+./build-kbi.sh ../esp/EFI/BOOT/BOOTX64.EFI \
+  ../userland/build/initramfs.cpio /tmp/kbi.efi
+mkdir -p /tmp/kbi-esp/EFI/BOOT
+cp /tmp/kbi.efi /tmp/kbi-esp/EFI/BOOT/BOOTX64.EFI
+INITRD_MODE=embedded ./boot-smoke.sh /tmp/kbi-esp
+INITRD_MODE=file ./boot-smoke.sh ../esp
+```
+
+**Requisitos.** `objcopy` y `objdump` de binutils además de los del boot
+smoke. Si el input ya tiene `.kavrion`, el constructor falla para no anidar
+secciones.
+
+**Limitaciones.** El KBI no cambia el formato del initramfs (sigue siendo
+`newc`), no firma la sección y no sustituye al stub ni al `BootInfo`. Si
+`objcopy` no puede mapear la sección por falta de VMA, el stub cae al fichero
+externo; el smoke `INITRD_MODE=embedded` detecta ese fallback y falla.
+
+## 2quater. KMA-M0 (`kma-smoke.py`)
+
+**Qué valida.** El cargador KMA-M0 que el kernel ejecuta tras paging y AP
+parking: parseo del fixture `repos/kernel-libs/kma/fixtures/demo.kmod`, plan de cinco
+páginas, tres relocaciones `R_X86_64_64` locales, W^X, `kma_module`,
+`init`/`exit` y liberación. Exige en serie:
+
+- `kernel: boot ok`;
+- `kernel: kma init=0x4b4d41`;
+- `kernel: kma exit=ok`;
+- ausencia de `kernel: kma error`.
+
+No espera al prompt: el loader corre antes de la primera sonda de driver. El
+fixture va embebido en el PE; no hay que copiarlo a la ESP.
+
+**Requisitos.** `qemu-system-x86_64`, OVMF, una ESP con
+`EFI/BOOT/BOOTX64.EFI` y `python3`. Variables: `OVMF_CODE`, `OVMF_VARS`,
+`QEMU`, `ACCEL` (tcg), `CPUS` (1; la matriz usa 4 con `SMP=1`), `TIMEOUT` (30)
+y `SERIAL_LOG`.
+
+**Comando.**
+
+```bash
+python3 repos/kernel-tests/qemu/kma-smoke.py esp
+CPUS=4 TIMEOUT=40 python3 repos/kernel-tests/qemu/kma-smoke.py esp
+KMA=1 SMP=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+**Limitaciones.** M0 no verifica firma Ed25519, no resuelve imports y no hace
+descarga en caliente real; el fixture se ejecuta una vez y se libera. El
+cargador no recupera faults dentro del módulo.
+
+## 2ter. Parking de APs (`smp-park-smoke.py`)
+
+**Qué valida.** El gate de F5/ADR-0021: el kernel arranca con `-smp 4`,
+parsea la MADT (`kernel: acpi madt cpus=4`), aparca las tres APs
+(`kernel: ap parked=3`) y sigue en userland. El smoke espera el prompt, ejecuta
+`ls` (exige `hello.txt`), `cat /hello.txt` (exige `hello from tmpfs`) y `exit`
+(exige `kernel: userland exit status=0`). Falla si aparece `kernel: ap error` o
+`kernel: ap timeout`.
+
+**Requisitos.** `qemu-system-x86_64`, OVMF, una ESP válida y `python3`. Usa
+`CPUS=4` y `ACCEL=tcg` por defecto; `ACCEL=kvm` y otros valores de `CPUS`
+(1..16) son válidos.
+
+**Salida.** `smp-park-smoke: OK`.
 
 ## 3bis. DRM y dumb buffers (`drm-smoke.py`)
 

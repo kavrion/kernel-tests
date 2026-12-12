@@ -30,7 +30,9 @@ kernel-tests/
 │   └── github-actions.yml # Boceto de workflow; no está activo
 ├── qemu/
 │   ├── README.md          # Requisitos de QEMU/OVMF y detalle de los smokes
-│   ├── boot-smoke.sh      # Arranque UEFI y patrones serie mínimos
+│   ├── boot-smoke.sh      # Arranque UEFI y patrones serie mínimos (KBI/fichero)
+│   ├── build-kbi.sh       # PE + sección .kavrion con objcopy (KBI)
+│   ├── kma-smoke.py       # KMA-M0: carga/init/exit del fixture embebido
 │   ├── matrix-smoke.sh    # Orquestador de todos los smokes + screenshot
 │   ├── compositor-smoke.py # F4.3: escena kernel-gfx presentada por DRM
 │   ├── interactive-smoke.py # Driver serie QemuSession/AnsiFilter + smoke de shell
@@ -128,8 +130,11 @@ kernel-tests/
 
 | Archivo | Responsabilidad |
 |---|---|
-| `boot-smoke.sh` | Acepta una ESP o una imagen, arranca QEMU/OVMF y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, procesos, `kernel> `). Usa `ACCEL=tcg` por defecto. |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, boot KVM si existe `/dev/kvm`, fbcon, drm, gpu, compositor, input, virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`FBCON=0`, `DRM=0`, `GPU=0`, `COMPOSITOR=0`, `INPUT=0`, `EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `boot-smoke.sh` | Acepta una ESP (o solo el KBI), una imagen o un directorio, arranca QEMU/OVMF (`CPUS=1` por defecto) y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, `kernel: ap parked=`, procesos, `kernel> `). Con `INITRD_MODE=embedded|file` exige además `initrd: embedded size=` o `initrd: file size=` y `kernel: initrd len=`. Usa `ACCEL=tcg` por defecto. |
+| `build-kbi.sh` | Construye un KBI: valida el PE de entrada, calcula `ImageBase + align_up(SizeOfImage, SectionAlignment)`, ejecuta `objcopy --add-section .kavrion.initrd=... --set-section-flags ... --change-section-vma ...` y comprueba `.kavrion` y `Subsystem = EFI application` en la salida. No forma parte de `matrix-smoke.sh`: se usa antes de un `boot-smoke.sh` con `INITRD_MODE=embedded`. |
+| `smp-park-smoke.py` | Arranca con `-smp 4` (`CPUS`), exige `kernel: ap parked=3` y ausencia de `ap error`/`ap timeout`, y ejecuta `ls`/`cat /hello.txt`/`exit` para probar el userland tras el parking. |
+| `kma-smoke.py` | Arranca la ESP y exige `kernel: boot ok`, `kernel: kma init=0x4b4d41` y `kernel: kma exit=ok`, rechazando `kernel: kma error`. No espera al prompt; con `CPUS=4` valida el camino con APs aparcadas. El fixture va dentro del kernel (`repos/kernel-libs/kma/fixtures/demo.kmod`). |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, KMA-M0 si `KMA=1`, SMP parking TCG, boot KVM si existe `/dev/kvm`, SMP parking KVM, fbcon, drm, gpu, compositor, input, virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`SMP=0`, `KMA=0`, `FBCON=0`, `DRM=0`, `GPU=0`, `COMPOSITOR=0`, `INPUT=0`, `EXT4=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `compositor-smoke.py` | F4.3: arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: drm backend=virtio-gpu` y ejecuta `compositor`; verifica `compositor: drm ok`/`render ok`/`flip ok`/`ok`/`status=0`. El fixture enlaza `kernel-gfx`, compone terminal/editor/monitor 640x400, copia con `pitch / 4` y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`. Se omite con `COMPOSITOR=0`, sin `python3`, sin `virtio-gpu-pci` o si el cpio no lleva `bin/compositor`. |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |

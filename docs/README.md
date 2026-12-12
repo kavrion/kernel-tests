@@ -72,6 +72,9 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Área | Estado | Dónde se prueba |
 |---|---|---|
 | Arranque UEFI, memoria, paging, ACPI/APIC y shell | Integrado. | `boot-smoke.sh`, `interactive-smoke.py`. |
+| Initramfs embebido en el KBI (`.kavrion`) y fallback al fichero | Integrado; ESP solo-KBI y `INITRD_MODE=embedded`, fallback con `INITRD_MODE=file`. | `build-kbi.sh`, `boot-smoke.sh`. |
+| Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG/KVM. | `smp-park-smoke.py`. |
+| Módulo de demostración KMA-M0 | Integrado; el kernel embebe el fixture y ejecuta `init`/`exit` con W^X. | `kma-smoke.py` (`KMA=1` en la matriz). |
 | Shell, VFS tmpfs, `fork`/`wait4` y `execve` | Integrado. | `interactive-smoke.py`. |
 | ash interactiva, job control, pipes y redirecciones | Integrado. | `ash-smoke.py`. |
 | Señales básicas y Ctrl-C | Integrado. | `signal-smoke.py`. |
@@ -175,7 +178,9 @@ Convención de comandos:
 
 | Fixture o entrada | Smoke | Variable de matriz | Qué valida | Requiere además | Comando exacto |
 |---|---|---|---|---|---|
-| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
+| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o solo el KBI) | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre; `INITRD_MODE=embedded|file` ad hoc | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. Con `INITRD_MODE` exige el log del initramfs embebido o del fichero. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
+| Stub PE + `initramfs.cpio` | `build-kbi.sh` + `boot-smoke.sh` | `INITRD_MODE=embedded` | Añade `.kavrion` con `objcopy` y arranca sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`; ESP solo-KBI. | `repos/kernel-tests/qemu/build-kbi.sh esp/EFI/BOOT/BOOTX64.EFI repos/kernel-tests/userland/build/initramfs.cpio /tmp/kbi.efi` |
+| KMA-M0 | `kma-smoke.py` | `KMA` (matriz; `0` por defecto) | Carga, relocaliza y ejecuta el fixture embebido; exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`, y rechaza `kernel: kma error`. Con `SMP=1` arranca con `-smp 4`. | ESP, OVMF y `python3`; el fixture va dentro del kernel. | `python3 repos/kernel-tests/qemu/kma-smoke.py esp` |
 | Shell y `/bin/echo` estáticos | `interactive-smoke.py` | `INTERACTIVE`; `BUSYBOX=1` opcional | `ls`, `cat`, `pid`, ciclo `fork`/`wait4`, `run`/`execve` y salida. | Nada; busybox es opcional. | `python3 repos/kernel-tests/qemu/interactive-smoke.py esp` |
 | busybox estático en `userland/build/busybox` | `ash-smoke.py` | `ASH` | ash interactiva, job control, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Fixture busybox y su cpio. | `python3 repos/kernel-tests/qemu/ash-smoke.py esp` |
 | `/bin/sig` y busybox en la imagen | `signal-smoke.py` | `SIGNAL` | `rt_sigaction`/`rt_sigreturn`, `SIG_IGN`, `kill`, `wait4` y Ctrl-C sobre el grupo de primer plano. | Fixture busybox dentro de la ESP (`bb sh`). | `python3 repos/kernel-tests/qemu/signal-smoke.py esp` |
@@ -225,6 +230,7 @@ Pasos, en orden:
 
 1. Comprueba que la imagen y `qemu-system-x86_64` existen.
 2. Boot smoke con `ACCEL=tcg`.
+2a. KMA-M0 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
 3. Boot smoke con `ACCEL=kvm` si `/dev/kvm` existe y es legible/escritible;
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar.

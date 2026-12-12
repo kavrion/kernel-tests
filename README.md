@@ -1,10 +1,11 @@
 # kernel-tests
 
-Pruebas de integración de kernel: boot en QEMU/OVMF, conformidad ABI, pacman,
-red virtual (UDP/TCP), almacenamiento (virtio-blk, ext4, particiones, overlay,
-9p y persistencia) y paquetes (`xpm` local y sincronización HTTP de su base de
-datos), gráficos e2e y laboratorio de hardware. No es un crate del workspace: se
-ejecuta con scripts de `qemu/` y `python3`.
+Pruebas de integración de kernel: boot en QEMU/OVMF (incluido el KBI con el
+initramfs embebido), conformidad ABI, pacman, red virtual (UDP/TCP),
+almacenamiento (virtio-blk, ext4, particiones, overlay, 9p y persistencia) y
+paquetes (`xpm` local y sincronización HTTP de su base de datos), gráficos e2e
+y laboratorio de hardware. No es un crate del workspace: se ejecuta con
+scripts de `qemu/` y `python3`.
 
 ## Documentación
 
@@ -78,9 +79,20 @@ smokes de F3.2 (`dhcp-smoke.py`: lease del DHCP integrado de QEMU y
 virtio-net legacy y la red user-mode de QEMU; F3.3-b añade `9p-smoke.py`
 (9p RO en `/host`) y F3.3-c la fase RW con verificación del share en el host.
 El smoke de arranque
-`qemu/boot-smoke.sh` arranca `esp/` con OVMF y verifica arranque, framebuffer,
-memoria, paging, ACPI, APIC/timer, entrada a ring 3 y una shell interactiva con
-prompt `kernel> ` en serie. Verde en QEMU/OVMF. `qemu/fbcon-smoke.py` añade la
+`qemu/boot-smoke.sh` arranca `esp/` con OVMF (`CPUS=1` por defecto) y verifica
+arranque, framebuffer, memoria, paging, ACPI, APIC/timer, parking de APs,
+entrada a ring 3 y una shell interactiva con prompt `kernel> ` en serie. Verde
+en QEMU/OVMF. `qemu/build-kbi.sh` construye el Kavrion Boot Image (PE +
+sección `.kavrion` con el cpio) y `INITRD_MODE=embedded ./qemu/boot-smoke.sh
+<esp-solo-kbi>` exige `initrd: embedded size=`; `INITRD_MODE=file` cubre el
+fallback al `initramfs.cpio` externo. `qemu/kma-smoke.py` cubre KMA-M0: arranca la ESP y exige `kernel: kma init=0x4b4d41`,
+`kernel: kma exit=ok` y `kernel: boot ok`, además de rechazar `kernel: kma error`.
+El kernel embebe el fixture `repos/kernel-libs/kma/fixtures/demo.kmod`; el smoke no necesita
+un módulo externo. La matriz lo ejecuta con `KMA=1` (con `SMP=1` usa `-smp 4`).
+
+`qemu/smp-park-smoke.py` cierra el gate F5/ADR-0021: arranca con
+`-smp 4`, exige `kernel: ap parked=3` sin errores/timeouts y ejecuta comandos
+en el userland; verde en TCG y KVM. `qemu/fbcon-smoke.py` añade la
 vista previa F4.0: exige `kernel: fbcon ok`, espera el prompt, ejecuta `clear`
 y `echo FBCON_PROBE_12345` y comprueba el marcador de salida; los píxeles de la
 banda quedan cubiertos por los tests de host de `kernel-gfx` y la línea media
@@ -1194,6 +1206,11 @@ PTHREAD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Desde kernel-tests, con una ESP concreta
 ./qemu/boot-smoke.sh ../../esp
+INITRD_MODE=file ./qemu/boot-smoke.sh ../../esp
+./qemu/build-kbi.sh ../../esp/EFI/BOOT/BOOTX64.EFI \
+  userland/build/initramfs.cpio /tmp/kbi.efi
+mkdir -p /tmp/kbi-esp/EFI/BOOT && cp /tmp/kbi.efi /tmp/kbi-esp/EFI/BOOT/BOOTX64.EFI
+INITRD_MODE=embedded ./qemu/boot-smoke.sh /tmp/kbi-esp
 bash qemu/matrix-smoke.sh ../../esp
 python3 qemu/fbcon-smoke.py ../../esp
 python3 qemu/virtio-smoke.py ../../esp
@@ -1232,8 +1249,9 @@ defecto; `matrix-smoke.sh` le pasa `ACCEL=kvm` cuando `/dev/kvm` está
 disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
 
 Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
-`boot-smoke.sh` usa además `OVMF_VARS_TMP` y `SERIAL_LOG` (por defecto
-`/tmp/kernel-boot-smoke.log`); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
+`boot-smoke.sh` usa además `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
+`/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded`/`file`; vacío por
+defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
 `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
 `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
 `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `VIRTIO`,

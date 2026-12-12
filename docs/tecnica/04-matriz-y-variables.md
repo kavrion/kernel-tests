@@ -14,8 +14,12 @@ Pasos, en orden:
 
 | # | Paso | Script | Variable | Comportamiento |
 |---|---|---|---|---|
-| 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`. |
-| 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar. |
+| 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`, `CPUS=1`. |
+| 1a | KBI embedded TCG | `kbi-smoke.sh` | `KBI` | `KBI=0` lo omite; construye el KBI y arranca sin initramfs externo (initrd embebido). |
+| 1b | KMA-M0 TCG | `kma-smoke.py` | `KMA` | `KMA=0` (por defecto) lo omite; `KMA=1` exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`; con `SMP=1` arranca con `-smp 4`. |
+| 1c | SMP parking TCG | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=tcg CPUS=4`; exige `kernel: ap parked=3` y userland vivo. |
+| 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar; `CPUS=1`. |
+| 2a | SMP parking KVM | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=kvm CPUS=4`; se ejecuta tras el boot KVM si `/dev/kvm` es accesible. |
 | 2b | fbcon | `fbcon-smoke.py` | `FBCON` | `FBCON=0` lo omite; se omite si falta `python3` o la imagen no es una ESP. |
 | 2c | DRM | `drm-smoke.py` | `DRM` | `DRM=0` lo omite; se omite si falta `python3` o la imagen no es una ESP; exige `kernel: drm ok`, `card0` en `/dev/dri` y los marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. Sin `virtio-gpu-pci` arranca con el backend de memoria. |
 | 2d | GPU | `gpu-smoke.py` | `GPU` | `GPU=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-gpu-pci`; añade `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los marcadores del fixture `drm`. |
@@ -97,8 +101,10 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
+La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
+`SMP`,
+`KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0),
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`,
 `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
 `SCREENSHOT` (`1` por defecto; `0` omite el paso), más `CARGO` para el
@@ -211,4 +217,4 @@ La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
 | Red | virtio-net legacy, e1000e |
 | GPU | virtio-gpu, headless |
 | Build | debug, release |
-| Boot | kernel+initramfs, UKI |
+| Boot | kernel+initramfs, KBI (`.kavrion`) |

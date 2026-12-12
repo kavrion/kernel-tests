@@ -13,7 +13,7 @@ las técnicas de depuración. El catálogo de pruebas está en
 Comando base del smoke test:
 
 ```bash
-qemu-system-x86_64 -machine q35 -m 2G -smp 2 \
+qemu-system-x86_64 -machine q35 -m 2G -smp 1 \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=pflash,format=raw,file="$OVMF_VARS" \
   -drive format=raw,file="$IMAGE" \
@@ -34,11 +34,18 @@ están en [04-matriz-y-variables.md](04-matriz-y-variables.md).
 - Por defecto se usan `/usr/share/edk2/x64/OVMF_CODE.4m.fd` y
   `OVMF_VARS.4m.fd`. En Arch los instala `edk2-ovmf`; en Debian/Ubuntu exporta
   `OVMF_CODE` y `OVMF_VARS` si están en otra ruta.
-- La ESP debe contener `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`;
-  `cargo xtask image` la genera en `esp/` en la raíz del workspace.
+- La ESP debe contener `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`, o solo el
+  KBI (`BOOTX64.EFI` con la sección `.kavrion`); `cargo xtask image` la genera
+  en `esp/` en la raíz del workspace y `qemu/build-kbi.sh` construye el KBI.
 - El boot smoke comprueba framebuffer, memoria, paging, ACPI/APIC, timer,
+  `kernel: ap parked=` (0 con `CPUS=1`),
   entrada a ring 3, procesos y el prompt `kernel> `. `boot-smoke.sh` exige
   `kernel: boot ok` y los patrones de arranque antes del timeout.
+- `INITRD_MODE=embedded` exige además `initrd: embedded size=` y
+  `kernel: initrd len=`; `INITRD_MODE=file` exige `initrd: file size=` y
+  `kernel: initrd len=`. Vacío (por defecto) no valida el origen del
+  initramfs. El KBI arranca con una ESP que solo lleva `BOOTX64.EFI`; el modo
+  `file` usa la ESP normal con `initramfs.cpio`.
 - `boot-smoke.sh` usa `OVMF_VARS_TMP` para una copia temporal de las variables
   y `SERIAL_LOG` (por defecto `/tmp/kernel-boot-smoke.log`).
 
