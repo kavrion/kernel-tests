@@ -8,7 +8,7 @@ duplicar drivers, no romper la matriz y no versionar artefactos.
 
 ```text
 kernel-tests/
-├── README.md              # Uso, estado, variables y comandos de los smokes
+├── README.md              # índice del repo y enlaces a docs/
 ├── LICENSE                # Doble licencia GPL-3.0-or-later/comercial
 ├── NOTICE                 # Copyright y atribución
 ├── rust-toolchain.toml    # Toolchain 1.100.0 y targets del workspace
@@ -19,7 +19,12 @@ kernel-tests/
 │   ├── tecnica/           # Detalle técnico por dominio
 │   │   ├── 01-piramide-y-objetivos.md
 │   │   ├── 02-qemu-y-sesiones.md
-│   │   ├── 03-smokes.md
+│   │   ├── 03-smokes.md   # Índice del catálogo
+│   │   ├── 03-smokes/     # Catálogo por tema
+│   │   │   ├── 01-arranque-y-shell.md
+│   │   │   ├── 02-graficos.md
+│   │   │   ├── 03-almacenamiento-y-red.md
+│   │   │   └── 04-ejecucion-y-criterios.md
 │   │   ├── 04-matriz-y-variables.md
 │   │   ├── 05-abi-graficos-estres.md
 │   │   ├── 06-ci-y-release.md
@@ -58,6 +63,7 @@ kernel-tests/
 │   ├── pthread-smoke.py   # Bloque 7: pthread create/join, mutex y condición
 │   ├── virtio-smoke.py    # virtio-blk legacy de lectura + virtio-rng
 │   ├── ext4-smoke.py      # ext4 read-only sobre virtio-blk (imagen real)
+│   ├── nvme-smoke.py      # F5: NVMe real, /dev/nvme0n1, ext4 RW y host checks
 │   ├── partition-smoke.py # MBR/GPT, primera partición en /mnt y /dev/vda1
 │   ├── overlay-smoke.py   # /overlay: copy-up, whiteout, links, rename y xattrs
 │   ├── persist-smoke.py   # F3.4: overlay persistente /persist sobre 9p (dos arranques)
@@ -70,7 +76,7 @@ kernel-tests/
     ├── user.ld            # Linker script: entry 0x400000, R-X y RW, .bss
     ├── user-compositor.ld # Linker script F4.3: + arena NOBITS en ventana alta
     ├── hello.rs           # Fixture de compatibilidad con int 0x80
-    ├── shell.rs           # init interactivo; builtins y lanzadores
+    ├── shell.rs           # init interactivo; builtins (incl. mount/umount/sync/write) y lanzadores
     ├── echo.rs            # /bin/echo con argc/argv en el stack inicial
     ├── spin.rs            # /bin/spin: bucle sin syscalls para preempción
     ├── fpu.rs             # /bin/fpu: XMM0..XMM7 a través de syscalls y spin
@@ -101,12 +107,16 @@ kernel-tests/
 
 | Archivo | Responsabilidad |
 |---|---|
-| `README.md` | Explica niveles, estado real, comandos de cada smoke y variables comunes. Es la referencia de uso. |
+| `README.md` | Índice del repositorio; el contenido vive en `docs/`. |
 | `docs/README.md` | Portal: estado resumido, inventario de smokes y orden recomendado de lectura/ejecución. |
 | `docs/tecnica.md` | Índice de la documentación técnica: tabla archivo -> contenido y orden de lectura. |
 | `docs/tecnica/01-piramide-y-objetivos.md` | Propósito, estado, pirámide de pruebas y criterios generales. |
 | `docs/tecnica/02-qemu-y-sesiones.md` | QEMU/OVMF, arranque, driver de consola y depuración. |
-| `docs/tecnica/03-smokes.md` | Catálogo de fixtures y smokes: qué valida cada uno y sus requisitos. |
+| `docs/tecnica/03-smokes.md` | Índice del catálogo de fixtures y smokes y regla de lectura. |
+| `docs/tecnica/03-smokes/01-arranque-y-shell.md` | Arranque UEFI/KBI/KMA, parking de APs, shell, ash, señales, poll, preempt, FPU, memoria de usuario, filemap, job control, loader dinámico, bash, PTY y pthread. |
+| `docs/tecnica/03-smokes/02-graficos.md` | DRM, virtio-gpu, compositor, virtio-input y screenshot. |
+| `docs/tecnica/03-smokes/03-almacenamiento-y-red.md` | virtio-blk/rng, ext4, overlay, metadatos, particiones, red, 9p, `xpm` y persistencia. |
+| `docs/tecnica/03-smokes/04-ejecucion-y-criterios.md` | Tabla resumen de smokes y empaquetado de fixtures. |
 | `docs/tecnica/04-matriz-y-variables.md` | Orden de la matriz, variables, KVM/TCG, timeouts, logs y criterios verdes. |
 | `docs/tecnica/05-abi-graficos-estres.md` | Cobertura ABI, gráficos e2e y estrés/fuzz. |
 | `docs/tecnica/06-ci-y-release.md` | CI, criterio de merge y puertas de release. |
@@ -162,6 +172,7 @@ kernel-tests/
 | `pthread-smoke.py` | Ejecuta `pthread` y exige `pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el prompt siguiente; valida `/usr/bin/pthread` (C, glibc dinámica, mutex y condición). Inspecciona el `initramfs.cpio` y falla claro si faltan el fixture, libc o `ld.so`; reporta `pthread: fail <step>` como falta de `CLONE_THREAD`/futex. No necesita busybox. Se ejecuta por defecto (`PTHREAD=1`), se omite si el fixture no se compiló y requiere el Bloque 7 integrado. |
 | `virtio-smoke.py` | Arranca con un disco raw temporal de 1 MiB (`KERNEL0!`) y virtio-rng; exige capacidad 2048, sector 0 y `virtio-rng ok`; comprueba que el disco no cambió. El disco no es ext4, así que exige además el flujo normal con `kernel: ext4 none` implícito. |
 | `ext4-smoke.py` | Crea una imagen ext4 de 16 MiB con `mkfs.ext4 -d` (`hello.txt`, `subdir/`), la adjunta como virtio-blk legacy y exige `kernel: ext4 mounted`, `ls /mnt`, `cat /mnt/hello.txt` y `kernel: userland exit status=0`; se omite si falta `mkfs.ext4`. |
+| `nvme-smoke.py` | Crea una imagen ext4 de 16 MiB (`hello.txt`, `subdir/`), la adjunta como `-device nvme,serial=deadbeef` y exige `kernel: nvme ready`, `kernel: nvme capacity=`, `kernel: nvme block devices nvme0n1`, el builtin `mount` con `mount: status=0`, `ls /mnt`, `cat /mnt/hello.txt`, `write /mnt/nvme-smoke.txt ...`, `sync` y `umount`; al cerrar QEMU valida el fichero con `debugfs` y el FS con `e2fsck -fn`. Se omite si falta `mkfs.ext4`; los checks de host son opcionales (F5). |
 | `partition-smoke.py` | Crea dos imágenes de 32 MiB (MBR con `sfdisk` tipo 83 en 2048/32768 y GPT con `sgdisk -n 1:2048:32767 -t 1:8300`), formatea la partición con `mkfs.ext4 -E offset` sin loop/root, valida tabla y magic ext4, y exige `ls /mnt`, `cat /mnt/hello.txt` (`hello from partition`) y el prompt siguiente en cada arranque; con busybox exige además `/dev/vda1` como block special file y el montaje por fuente en `/mnt2`; se omite si faltan `sfdisk`, `sgdisk` o `mkfs.ext4`. |
 | `overlay-smoke.py` | Ejecuta `ls /overlay` y `cat /overlay/hello.txt`, entra en ash (`bb sh`), crea `new.txt` (copy-up), crea un symlink y comprueba `readlink`/`stat %F`, fuerza copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, hace set/remove de xattr (`user.k`), crea un hard link y comprueba `nlink` 2→1, renombra `new.txt` y verifica el nombre viejo, borra `hello.txt` (whiteout `.wh.hello.txt`) y comprueba ENOENT; necesita el fixture busybox (`bb sh` y `setfattr`) y se omite si falta. |
 | `__pycache__/` | Caché de Python generada al ejecutar los smokes; no se edita ni se versiona. |
@@ -256,9 +267,10 @@ initramfs para no alterar la ESP.
    `userland/` (ver abajo) y actualiza su README.
 4. Regístralo en `qemu/matrix-smoke.sh` con una variable de omisión
    (`<NOMBRE>=1` por defecto, `0` lo omite), el mismo `TIMEOUT` y `ACCEL=tcg`;
-   actualiza `qemu/README.md`, `README.md`, el índice `docs/tecnica.md` y el
-   archivo de dominio de `docs/tecnica/`, `userland/README.md` (si trae
-   fixture) y la tabla de `ci/README.md`.
+   actualiza `qemu/README.md`, el índice `docs/README.md`, `docs/tecnica.md`,
+   el índice `docs/tecnica/03-smokes.md`, la subpágina correspondiente de
+   `docs/tecnica/03-smokes/`, `userland/README.md` (si trae fixture) y la tabla
+   de `ci/README.md`.
    `job-smoke.py` y `ptyjob-smoke.py` son los ejemplos F2.1:
    `job` usa `/bin/job` y `ptyjob` hace preflight del cpio. `ext4-smoke.py` es
    el ejemplo F3 que comprueba `mkfs.ext4` y sale con 0 si falta;

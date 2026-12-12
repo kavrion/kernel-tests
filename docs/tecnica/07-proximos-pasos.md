@@ -91,9 +91,9 @@ integrados y se conservan como registro de la fase.
     script en una copia temporal del initramfs, ejecuta el `xpm` pristine
     `-Sy`/`-Ss xaudit-hello` y exige `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la
     entrada `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`. Cierra solo
-    la base de datos: la descarga e instalación de paquetes por HTTP siguen
-    pendientes y el camino actual falla después de extraer el paquete; TLS,
-    GPG y `xpm-aur` también están pendientes.
+    la base de datos: la descarga e instalación de paquetes por HTTP están
+    integradas (F3.2-b); TLS y GPG se validan con fixtures locales y `xpm-aur`
+    tiene tier 0.
 25. F3.4 (hecho): instalación local de `xpm` en `qemu/xpm-smoke.py` (`XPM=1`)
     con `userland/xpm-local.sh` versionado y el bundle externo
     `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a
@@ -101,8 +101,8 @@ integrados y se conservan como registro de la fase.
     `fsync`/`fdatasync`, `futimens` vía `utimensat` con `UTIME_NULL`, los flags
     de `getrandom` y la corrección de la carrera de colocación concurrente de
     `mmap`. El smoke usa `bb sh`, así que también requiere busybox; la matriz
-    omite `xpm` si falta `cache/xpm/xpm-local`. No cubre `xpm-aur`, la
-    descarga/instalación de paquetes por HTTP, TLS ni GPG. Overlay persistente
+    omite `xpm` si falta `cache/xpm/xpm-local`. `xpm-aur` tier 0, la instalación
+    HTTP y TLS/GPG tienen smokes propios. Overlay persistente
     `/persist` sobre 9p en `qemu/persist-smoke.py` (`PERSIST=1`), con dos
     arranques, verificación de `root/upper/file.txt` en el host y lectura tras
     el reinicio; requiere busybox y la matriz lo omite si falta.
@@ -114,10 +114,10 @@ integrados y se conservan como registro de la fase.
 F3.2 cierra la red virtual: UDP y TCP cliente sobre virtio-net legacy con la
 configuración estática de QEMU user-mode. F3.2-a añade la sincronización y
 búsqueda HTTP de la base de datos de `xpm`; la descarga e instalación de
-paquetes por HTTP siguen pendientes y el camino actual falla después de extraer
-el paquete, y tampoco hay TLS ni verificación GPG. Quedan fuera
-`O_NONBLOCK`/`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP,
-retransmisión TCP, servidor de red/DHCP y la red externa. F3.3-a cierra los
+paquetes por HTTP están integradas (F3.2-b) y TLS/GPG se validan con fixtures
+locales. Quedan fuera
+`O_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`recvmsg`, ICMP, retransmisión/ventana
+TCP y la red externa; el servidor TCP y DHCP ya están integrados. F3.3-a cierra los
 nodos de bloque (`/dev/vda1` y montaje por fuente con busybox), F3.3-b cierra 9p
 de solo lectura y F3.3-c el 9p read-write (`host0` en `/host`, con verificación
 del share en el host). F3.4 cierra la instalación local de `xpm` (binario
@@ -127,5 +127,4 @@ con dos arranques. Queda la deuda de 9p en xattrs, `mknod` de char/block/socket,
 Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
 ruta ya no existe (borrada o renombrada) y `fcntl` locks. El siguiente bloque
-es ext4 RW, virtio-fs, paquetes `xpm` por HTTP, TLS/GPG, `xpm-aur` y servidor de
-red/DHCP.
+es F5 (hardware real/SMP); AUR real, builds en chroot y virtio-fs quedan en F6.

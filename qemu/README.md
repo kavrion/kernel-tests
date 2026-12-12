@@ -14,7 +14,7 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 - Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`, o solo con
   el KBI (`BOOTX64.EFI` con la sección `.kavrion`); `cargo xtask image` genera
   la ESP normal en `esp/` y `build-kbi.sh` construye el KBI.
-- `python3` para los smokes interactivos, kmod KMA, fbcon, drm, gpu, compositor, virtio, ext4, partition,
+- `python3` para los smokes interactivos, kmod KMA, fbcon, drm, gpu, compositor, virtio, ext4, nvme, partition,
   overlay, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock,
   mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg,
   tls, job, dyn, bash, pty, ptyjob y pthread. `matrix-smoke.sh` los omite con
@@ -83,7 +83,7 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `bin/pty` (lo empaqueta `build.sh` siempre) y la closure de bash para
   `bash -i`. `pthread-smoke.py` exige `usr/bin/pthread` (solo se empaqueta si
   `build.sh` encontró `gcc`/`cc` y `cache/rootfs`), el intérprete y libc.
-- `e2fsprogs` (`mkfs.ext4`) para los smokes ext4 y partition; `util-linux`
+- `e2fsprogs` (`mkfs.ext4`, `debugfs`, `e2fsck`) para los smokes ext4, nvme y partition; `util-linux`
   (`sfdisk`) y `gdisk` (`sgdisk`) para el smoke partition. Si falta la
   herramienta correspondiente, el paso se omite con un aviso y código 0.
 - `userland/build/busybox` (fixture opcional, no versionado) para el smoke
@@ -201,6 +201,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `virtio-smoke.py` | virtio-blk legacy de lectura (disco temporal de 1 MiB) y virtio-rng. | No |
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
 | `ext4-rw-smoke.py` | ext4 read-write sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, el fixture estático `ext4rw` hace umount/remount RW, crea/escribe, `mkdir`, rename, append, `O_TRUNC`, hard link, symlink/readlink, unlink y rmdir; el host verifica con `debugfs` y `e2fsck -fn`. | No (fixture estático incluido en el initramfs; `debugfs`/`e2fsck` son opcionales para los checks de host) |
+| `nvme-smoke.py` | F5 NVMe real sobre QEMU: imagen ext4 de 16 MiB (`mkfs.ext4 -d`) como namespace de `-device nvme,serial=deadbeef,drive=...`; exige `kernel: nvme ready`, capacidad y `/dev/nvme0n1`, monta en `/mnt` con el builtin `mount`, hace `ls`/`cat`, `write` de un fichero nuevo, `sync`, `umount` y salida; el host valida el fichero con `debugfs` y `e2fsck -fn`. | No; se omite si falta `mkfs.ext4` o QEMU no tiene `nvme`; `debugfs`/`e2fsck` opcionales |
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
@@ -498,4 +499,9 @@ secuencia busybox si existe el fixture).
 Para el detalle de comandos y marcadores, consulta el
 [`README` del repo](../README.md), el índice
 [`docs/tecnica.md`](../docs/tecnica.md) y el catálogo
-[`docs/tecnica/03-smokes.md`](../docs/tecnica/03-smokes.md).
+[`docs/tecnica/03-smokes.md`](../docs/tecnica/03-smokes.md), con una subpágina
+por tema:
+[arranque y shell](../docs/tecnica/03-smokes/01-arranque-y-shell.md),
+[gráficos](../docs/tecnica/03-smokes/02-graficos.md),
+[almacenamiento y red](../docs/tecnica/03-smokes/03-almacenamiento-y-red.md) y
+[ejecución y criterios](../docs/tecnica/03-smokes/04-ejecucion-y-criterios.md).

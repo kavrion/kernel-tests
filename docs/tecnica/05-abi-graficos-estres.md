@@ -19,7 +19,8 @@
 El gate actual de F0/L0 es el smoke de screenshot: `cargo xtask screenshot`
 arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W con tolerancia 8
 por canal. El comportamiento y los requisitos están en
-[03-smokes.md](03-smokes.md); aquí se documenta la estrategia de la fase.
+[03-smokes/02-graficos.md](03-smokes/02-graficos.md); aquí se documenta la
+estrategia de la fase.
 
 F4.1/F4.2 están integrados: `/dev/dri/card0` con dumb buffers y `mmap` de
 dispositivo (backend de memoria o virtio-gpu) y `/dev/input/event0`.

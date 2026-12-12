@@ -1,0 +1,372 @@
+# Matriz y variables
+
+Orden de ejecución, variables, timeouts, logs y criterios de la matriz de
+humo. El diseño de referencia está en
+[`tecnica/04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) y la
+matriz F0/L0 ejecutable, en [`../ci/README.md`](../ci/README.md).
+
+## Orden de `matrix-smoke.sh`
+
+`qemu/matrix-smoke.sh` ejecuta el smoke con TCG y, si existe y es accesible
+`/dev/kvm`, también con KVM; después corre el smoke de fbcon (`FBCON=0` lo
+omite; también se omite si falta `python3` o si la entrada no es una ESP),
+el smoke virtio (blk + rng)
+(`VIRTIO=0` lo omite; si falta `python3` se omite con un aviso), el smoke ext4
+(`EXT4=0` lo omite), el smoke ext4 RW (`EXT4RW=0` lo omite), el smoke NVMe
+(`NVME=0` lo omite por defecto; con `NVME=1` exige `python3`, `mkfs.ext4` y el
+dispositivo `nvme` de QEMU, y se omite si falta alguno), el smoke MBR/GPT de
+particiones (`PARTITION=0` lo omite; si falta `python3`, `sfdisk`, `sgdisk` o
+`mkfs.ext4` se omite con un aviso),
+el smoke overlay (`OVERLAY=0` lo omite; si falta
+`python3` o el fixture busybox se omite con un aviso), el smoke interactivo
+(`INTERACTIVE=0` lo omite), el smoke ash (`ASH=0` lo omite; si falta
+`userland/build/busybox` se omite con un mensaje), el smoke de señales y
+Ctrl-C (`SIGNAL=0` lo omite; si falta `python3` se omite con un aviso), el
+smoke de `poll`/`epoll` (`POLL=0` lo omite; si falta `python3` se omite con un
+aviso), el smoke de preempción por timer (`PREEMPT=0` lo omite), el smoke de
+estado FPU/SSE2 por tarea (`FPU=0` lo omite; si falta `python3` se omite con un
+aviso), el smoke de la región alta de usuario (`HIGH=0` lo omite; si falta
+`python3` se omite con un aviso), el smoke de `mmap` file-backed y `CpioFs`
+(`FILEMAP=0` lo omite; si falta `python3` se omite con un aviso), el smoke de
+metadatos locales `qemu/fsmeta-smoke.py` después del filemap (`FSMETA=0` lo
+omite; si falta `python3` se omite con un aviso; no hace preflight de busybox:
+si falta el fixture, falla), el smoke de `*at` con `dirfd` real
+`qemu/fsat-smoke.py` después del fsmeta (`FSAT=0` lo omite; si falta `python3`
+se omite con un aviso), el smoke de xattrs y `flock`
+`qemu/xattrflock-smoke.py` después del fsat (`XATTRFLOCK=0` lo omite; si falta
+`python3` se omite con un aviso), el smoke de `mknod`/FIFO
+`qemu/mknod-smoke.py` después del xattrflock (`MKNOD=0` lo omite; si falta
+`python3` se omite con un aviso), el smoke DHCP del arranque
+`qemu/dhcp-smoke.py` después del mknod (`DHCP=0` lo omite; si falta `python3`
+se omite con un aviso; `DHCP_FALLBACK=1` exige el camino estático), el smoke
+UDP `qemu/net-smoke.py` después del dhcp (`NET=0` lo omite; si falta `python3`
+se omite con un aviso; falla si el puerto 45678 está ocupado), el smoke TCP
+`qemu/tcp-smoke.py` después del net
+(`TCP=0` lo omite; si falta `python3` se omite con un aviso; falla si el puerto
+45679 está ocupado), el smoke del servidor TCP pasivo
+`qemu/tcp-server-smoke.py` después del tcp (`TCPSRV=0` lo omite; si falta
+`python3` o el fixture `userland/build/tcp-server.elf` se omite con un aviso;
+falla si el puerto 45679 está ocupado o si el guest no acepta/contesta), el
+smoke 9p RW `qemu/9p-smoke.py` después del tcp-server
+(`NINEP=0` lo omite; si falta `python3` se omite con un aviso; sin busybox
+falla, porque la fase RW usa `bb sh`), el smoke de overlay persistente
+`qemu/persist-smoke.py` después del 9p (`PERSIST=0` lo omite; si falta
+`python3` o el fixture busybox se omite con un aviso), el smoke de instalación
+local de xpm `qemu/xpm-smoke.py` después del persist (`XPM=0` lo omite; si
+falta `python3` o `cache/xpm/xpm-local` se omite con un aviso), el smoke de
+sincronización y búsqueda HTTP de la base de datos de xpm
+`qemu/xpm-net-smoke.py` después del xpm (`XPMNET=0` lo omite; si falta
+`python3`, `cache/xpm/xpm-local` o el fixture busybox se omite con un aviso;
+falla si el puerto 45680 está ocupado o si faltan los marcadores), el smoke de
+stop/continue `qemu/job-smoke.py`
+después del xpm-net (`JOB=0` lo omite; si falta `python3` se omite con un
+aviso), el smoke dinámico
+`qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con un
+aviso), el smoke de bash/coreutils `qemu/bash-smoke.py` después del dyn
+(`BASH=0` lo omite; si falta `python3` se omite con un aviso), el smoke de PTY
+`qemu/pty-smoke.py` después del bash (`PTY=0` lo omite; si falta `python3` se
+omite con un aviso), el smoke de job control sobre PTY
+`qemu/ptyjob-smoke.py` después del pty (`PTYJOB=0` lo omite; si falta
+`python3` se omite con un aviso), el smoke de pthread
+`qemu/pthread-smoke.py` después del ptyjob (`PTHREAD=0` lo omite; si falta
+`python3` se omite con un aviso; si el fixture no se compiló por falta de
+`gcc`/`cc` o `cache/rootfs`, se omite con un aviso) y `cargo xtask screenshot`
+(`SCREENSHOT=0` lo omite). Los smokes fbcon, virtio, ext4, ext4 rw, partition,
+overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
+xattrflock, mknod, dhcp, net, tcp, tcp-server, 9p, persist, xpm, xpm-net, job,
+dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y heredan `TIMEOUT`.
+
+## Criterios de fallo
+
+El smoke partition falla si falta
+`partition-smoke.py` o si el kernel aún no lee la tabla y monta la primera
+partición en `/mnt`; se omite con `PARTITION=0` o si faltan
+`sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block
+special file y el montaje por fuente; sin busybox esos checks se omiten. El
+smoke 9p falla si falta `9p-smoke.py` o si el guest no ve el share en `/host`,
+no escribe la fase RW o la verificación del host detecta diferencias; se omite
+con `NINEP=0` o si falta `python3`. No hace preflight de busybox: `bb` y
+`bb sh` son obligatorios y, sin `/bin/busybox`, el smoke falla en vez de
+omitirse. El smoke persist falla si falta `persist-smoke.py`, si el guest no
+registra `kernel: persist overlay ok`, si la escritura o la lectura no llegan o
+si el host no ve `root/upper/file.txt`; exige `persist-smoke: OK`. El smoke xpm
+falla si falta `xpm-smoke.py`, si la imagen no lleva el bundle `/usr/opt/xpm` o
+si no aparecen `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink
+`xaudit-link -> xaudit-hello`, el payload y `XPM-SMOKE-DONE`; exige
+`xpm-smoke: OK`. El smoke xpm-net falla si falta `xpm-net-smoke.py`, si el
+puerto 45680 está ocupado o si la imagen no permite ejecutar busybox; si falta
+la cache o el fixture busybox, el script se omite. Exige
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`, y anuncia
+`xpm-net-smoke: OK`. No instala paquetes: solo sincroniza y busca en la base de
+datos HTTP. El smoke mknod
+falla si falta `mknod-smoke.py` o si el guest reporta `mknod: fail`; exige
+`mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke dhcp falla si
+falta `dhcp-smoke.py`, si no aparece `kernel: dhcp lease ip=10.0.2.15` con DNS
+no vacío, si falta `/etc/resolv.conf` teniendo DNS, o si en modo fallback no
+aparece `kernel: dhcp fallback static`; se omite con `DHCP=0` o si falta
+`python3`. El smoke net falla si
+falta `net-smoke.py`, si el puerto UDP 45678 está ocupado, si el guest no
+recibe `pong` o si el servidor no recibe el datagrama; exige `net: ok`,
+`net: status=0` y el prompt siguiente. El smoke tcp falla si falta
+`tcp-smoke.py`, si el puerto TCP 45679 está ocupado o si el guest no completa
+el `connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. El
+smoke tcp-server falla si falta `tcp-server-smoke.py`, si el puerto TCP 45679
+está ocupado o si el host no recibe `tcp-server: hello`; exige
+`tcp-server: ok`, `tcp-server: status=0` y el prompt siguiente. El smoke dyn
+falla si
+falta `dyn-smoke.py`; exige el loader de `PT_INTERP`, el auxv y
+`ld.so` integrados. El smoke bash falla si falta `bash-smoke.py` o
+si la imagen no lleva la closure de bash/coreutils; con un kernel que aún no
+ejecuta binarios dinámicos falla con `ENOEXEC`/marcadores ausentes. El smoke
+pty falla si falta `pty-smoke.py`, si la imagen no lleva `bin/pty` o la closure
+de bash, o si el kernel aún no expone `/dev/ptmx`, `/dev/pts/N` y los ioctls
+del Bloque 6 (`pty: fail open-master`, `open-slave` o `ptnum`). El smoke
+ptyjob falla si falta `ptyjob-smoke.py`, si el cpio no lleva `bin/ptyjob` o la
+closure de bash, o si el guest reporta `ptyjob: fail <step>` (por ejemplo
+`open-master 2` si falta `/dev/ptmx`). El smoke pthread falla si falta
+`pthread-smoke.py`, si el fixture se compiló pero la imagen no lleva
+`usr/bin/pthread`, libc o `ld.so`, o si el kernel aún no implementa
+`CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group` (el guest imprime
+`pthread: fail <step>` o no llegan los marcadores); si el fixture no se pudo
+compilar, la matriz lo omite con un aviso. `BASH` es una
+variable especial de bash: para omitir el paso hay que exportarla en el entorno
+del comando (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`), porque el
+script recupera el valor original desde `/proc/$$/environ`.
+La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
+
+## Variables y notas por smoke
+
+`boot-smoke.sh` acepta una ESP o una imagen de disco y usa `ACCEL=tcg` por
+defecto; `matrix-smoke.sh` le pasa `ACCEL=kvm` cuando `/dev/kvm` está
+disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
+
+Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
+`boot-smoke.sh` usa además `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
+`/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded`/`file`; vacío por
+defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
+`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
+`FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
+`XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `VIRTIO`,
+`EXT4`, `EXT4RW`, `NVME`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
+`CARGO` para el screenshot).
+`BASH` se recupera del entorno original porque bash la sobrescribe con la ruta
+del shell.
+`virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
+cruda). `ext4-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta
+`mkfs.ext4`. `ext4-rw-smoke.py` acepta lo mismo y además `TIMEOUT` (90 s
+recomendados); los checks de host con `debugfs`/`e2fsck` se omiten si faltan.
+`nvme-smoke.py` acepta las comunes más `SERIAL_LOG` y `TIMEOUT` (90 s
+recomendados), requiere `mkfs.ext4` y se omite si falta; los checks de host con
+`debugfs`/`e2fsck` se omiten si faltan. La matriz lo ejecuta solo con `NVME=1`.
+`partition-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional; escribe los dos arranques en orden), usa `TIMEOUT` por arranque y se
+omite si falta `sfdisk`, `sgdisk` o `mkfs.ext4`.
+`overlay-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta el
+fixture `userland/build/busybox` que necesita `bb sh`.
+`fsmeta-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa
+`TIMEOUT` con 90 s por defecto si no se define y necesita el fixture busybox
+con los applets de metadatos; no se omite si falta el fixture. La matriz le
+pasa su `TIMEOUT`, 60 s por defecto.
+`fsat-smoke.py` y `xattrflock-smoke.py` aceptan las comunes más `SERIAL_LOG`
+(opcional), usan 60 s por defecto y no necesitan busybox ni `cache/rootfs`:
+sus fixtures se empaquetan siempre como `bin/fsat` y `bin/xattrflock`.
+`mknod-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 60 s por
+defecto y tampoco necesita busybox ni `cache/rootfs`: `bin/mknod` se empaqueta
+siempre.
+`dhcp-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 90 s por
+defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no necesita
+busybox ni `cache/rootfs` y parsea la captura serie para exigir
+`kernel: dhcp lease ip=10.0.2.15 ... dns=<no vacío>` y una línea `nameserver`
+en `/etc/resolv.conf`. `DHCP_EXPECT_IP` cambia la IP esperada y
+`DHCP_FALLBACK=1` arranca con `ipv4=off` para forzar el timeout y exigir
+`kernel: dhcp fallback static`.
+`net-smoke.py`, `tcp-smoke.py` y `tcp-server-smoke.py` aceptan las comunes más
+`SERIAL_LOG` (opcional), usan 90 s por defecto en el script (la matriz les pasa
+su `TIMEOUT`, 60 s por defecto), no necesitan busybox ni `cache/rootfs` y
+empaquetan siempre `bin/net`, `bin/tcp` y `bin/tcp-server`. Requieren los
+puertos UDP 45678 y TCP 45679 libres en el host y la red user-mode de QEMU con
+virtio-net legacy. La matriz omite `tcp-server-smoke.py` si falta el fixture
+`userland/build/tcp-server.elf`.
+`9p-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 90 s por
+defecto en el script (la matriz le pasa su `TIMEOUT`, 60 s por defecto), no
+necesita `mkfs` ni `cache/rootfs` y usa `bb`/`bb sh`, así que sin busybox falla.
+La fase RW se verifica en el host después de cerrar QEMU.
+`persist-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa
+`TIMEOUT` por arranque (60 s por defecto), se omite si falta el fixture busybox
+y falla si el fixture existe pero la imagen no lleva `/bin/busybox`.
+`xpm-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s por
+defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita busybox
+(`bb sh`) y no hace preflight del bundle: si la imagen no lleva `/usr/opt/xpm`
+o `/bin/busybox`, falla; la matriz omite el paso si falta
+`cache/xpm/xpm-local`.
+`xpm-net-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
+por defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita
+`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre, y solo cubre
+la sincronización y búsqueda de la base de datos HTTP: no descarga ni instala
+paquetes, y no usa TLS ni firmas GPG.
+`interactive-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola
+serie cruda) y `BUSYBOX` (0 por defecto; 1 ejecuta la secuencia busybox si
+existe `userland/build/busybox`). `ash-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional) y usa `userland/build/busybox` como fixture opcional.
+`signal-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y necesita
+busybox (`bb sh`) en la imagen. `poll-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional) y no necesita busybox. `preempt-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional) y no necesita busybox. `fpu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y
+tampoco necesita busybox. `high-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional) y no necesita busybox. `filemap-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional), no necesita busybox, acepta `filemap: cpio skip`
+cuando el kernel no expone aún el `CpioFs` en `/usr` y exige
+`filemap: share ok` si aparece `filemap: cpio ok`. `job-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y exige `job: ok` y
+`job: status=0`. `dyn-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y falla con un mensaje
+claro si la imagen no contiene `usr/bin/hello-dyn`, `lib64/ld-linux-x86-64.so.2`
+o `usr/lib/libc.so.6`. `bash-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional), no necesita busybox y falla con un mensaje claro si la imagen no
+contiene la closure de bash/coreutils (`usr/bin/bash`, `libreadline.so.8`,
+`libncursesw.so.6`, `libcap.so.2`, `libc.so.6`, el intérprete y los coreutils
+`cat`/`ls`/`head`). `pty-smoke.py` acepta las comunes más `SERIAL_LOG`
+(opcional), no necesita busybox y falla con un mensaje claro si la imagen no
+contiene `bin/pty` o la closure de bash, o si el guest reporta
+`pty: fail open-master`/`open-slave`/`ptnum`. `ptyjob-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y hace preflight de
+`bin/ptyjob` y la closure de bash en el cpio. `pthread-smoke.py` acepta las
+comunes más `SERIAL_LOG` (opcional), no necesita busybox y falla con un mensaje
+claro si el cpio no contiene `usr/bin/pthread`, `lib64/ld-linux-x86-64.so.2` o
+`usr/lib/libc.so.6`, o si el guest reporta `pthread: fail <step>`; el fixture
+solo existe si `build.sh` encontró `gcc`/`cc` y `cache/rootfs`. Por defecto se
+usan `/usr/share/edk2/x64/OVMF_*.4m.fd`, `qemu-system-x86_64`, `ACCEL=tcg` y 60
+segundos.
+
+## Detalle de ejecución de la matriz
+
+`matrix-smoke.sh` ejecuta el smoke virtio tras los boot smoke y antes del
+interactivo, con `ACCEL=tcg` y el mismo `TIMEOUT`; `VIRTIO=0` lo omite y, si
+falta `python3`, se omite con un aviso. Tras el ext4 y antes del overlay
+ejecuta `partition-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT` por arranque;
+`PARTITION=0` lo omite, igual que si falta `python3`, `sfdisk`, `sgdisk` o
+`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block special file y el
+montaje por fuente en `/mnt2`; sin busybox esos checks se omiten con un aviso.
+Después del partition ejecuta
+`overlay-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `OVERLAY=0` lo omite,
+igual que si falta `python3` o el fixture busybox. El smoke interactivo usa
+`ACCEL=tcg` y el mismo `TIMEOUT` que los boot smoke. Si `python3` no existe, lo
+omite con un aviso para no romper la matriz; si `INTERACTIVE=1` se definió
+explícitamente, falla. El smoke ash se ejecuta después del interactivo con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `ASH=0` lo omite y, si falta el fixture
+busybox, se omite con un mensaje. Después del ash y antes de preempt se ejecuta
+`signal-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `SIGNAL=0` lo omite y,
+si falta `python3`, se omite con un aviso. Después del signal y antes de
+preempt se ejecuta `poll-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`;
+`POLL=0` lo omite y, si falta `python3`, se omite con un aviso. Después del
+poll se ejecuta `preempt-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`;
+`PREEMPT=0` lo omite y, si falta `python3`, se omite con un aviso. Tras preempt
+y antes del screenshot se ejecuta `fpu-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `FPU=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. Después del fpu y antes del screenshot se
+ejecuta `high-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `HIGH=0` lo
+omite con un mensaje y, si falta `python3`, se omite con un aviso. El smoke
+falla si falta `high-smoke.py`, porque la imagen ya incluye el fixture
+`/bin/highmem`. Después del high y antes del screenshot se ejecuta
+`filemap-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `FILEMAP=0` lo omite
+con un mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si
+falta `filemap-smoke.py`, porque la imagen ya incluye el fixture
+`/bin/filemap`; `filemap: cpio skip` se registra pero no hace fallar el paso.
+Después del filemap y antes del fsat se ejecuta `fsmeta-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `FSMETA=0` lo omite con un mensaje y, si
+falta `python3`, se omite con un aviso. No hace preflight del fixture busybox:
+si la imagen no lleva los applets de metadatos, falla con `fsmeta-smoke:
+FAILED: missing ...` en lugar de omitirse. Exige `600:1000:1000:2`,
+`symbolic link`, el destino `a` y `1234567890`, y anuncia `fsmeta-smoke: OK`.
+Después del fsmeta y antes de xattrflock se ejecuta `fsat-smoke.py` con `ACCEL=tcg` y
+el mismo `TIMEOUT`; `FSAT=0` lo omite con un mensaje y, si falta `python3`, se
+omite con un aviso. El smoke falla si falta `fsat-smoke.py` o si el guest
+reporta `fsat: fail`; exige `fsat: ok`, `fsat: status=0` y el prompt siguiente.
+Después del fsat y antes del job se ejecuta `xattrflock-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `XATTRFLOCK=0` lo omite con un mensaje y, si
+falta `python3`, se omite con un aviso. El smoke falla si falta
+`xattrflock-smoke.py` o si el guest reporta `xattrflock: fail`; exige
+`xattrflock: ok`, `xattrflock: status=0` y el prompt siguiente.
+Después del xattrflock y antes del job se ejecuta `mknod-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `MKNOD=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `mknod-smoke.py` o si
+el guest reporta `mknod: fail`; exige `mknod: ok`, `mknod: status=0` y el
+prompt siguiente.
+Después del mknod y antes del job se ejecuta `net-smoke.py` con `ACCEL=tcg` y el
+mismo `TIMEOUT`; `NET=0` lo omite con un mensaje y, si falta `python3`, se omite
+con un aviso. El smoke falla si falta `net-smoke.py`, si el puerto UDP 45678
+está ocupado o si el guest no recibe `pong`; exige `net: ok`, `net: status=0` y
+el prompt siguiente. Después del net y antes del job se ejecuta
+`tcp-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `TCP=0` lo omite con un
+mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si falta
+`tcp-smoke.py`, si el puerto TCP 45679 está ocupado o si el guest no completa
+`connect`/eco; exige `tcp: ok`, `tcp: status=0` y el prompt siguiente. Después
+del tcp y antes del job se ejecuta `tcp-server-smoke.py` con `ACCEL=tcg` y el
+mismo `TIMEOUT`; `TCPSRV=0` lo omite con un mensaje y, si falta `python3` o el
+fixture `userland/build/tcp-server.elf`, se omite con un aviso. El smoke falla
+si falta `tcp-server-smoke.py`, si el puerto TCP 45679 está ocupado o si el
+host no recibe `tcp-server: hello`; exige `tcp-server: ok`,
+`tcp-server: status=0` y el prompt siguiente.
+Después del tcp-server y antes del job se ejecuta `9p-smoke.py` con `ACCEL=tcg` y el
+mismo `TIMEOUT`; `NINEP=0` lo omite con un mensaje y, si falta `python3`, se
+omite con un aviso. El smoke falla si falta `9p-smoke.py`, si el guest no ve
+`/host`, si falla la fase RW o si falta busybox (`bb`/`bb sh`); exige
+`hello.txt`, `hello from 9p`, `regular file`, `nested`, `9p-ok` y la
+verificación del share en el host (contenido `rw`, modo `600`, mtime
+`1234567890`, `nlink = 2` y ausencia de nombres viejos).
+Después del 9p se ejecuta `persist-smoke.py` con `ACCEL=tcg` y el mismo
+`TIMEOUT` por arranque; `PERSIST=0` lo omite con un mensaje y, si falta
+`python3` o el fixture busybox, se omite con un aviso. Exige
+`kernel: persist overlay ok` en ambos arranques, la escritura y lectura de
+`/persist/file.txt` y la verificación de `root/upper/file.txt` en el host.
+Después del persist se ejecuta `xpm-smoke.py` con `ACCEL=tcg` y el mismo
+`TIMEOUT`; `XPM=0` lo omite con un mensaje y, si falta `python3` o
+`cache/xpm/xpm-local`, se omite con un aviso. Exige `xpm 0.1.1`,
+`XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink `xaudit-link -> xaudit-hello`, el
+payload y `XPM-SMOKE-DONE`.
+Después del xpm se ejecuta `xpm-net-smoke.py` con `ACCEL=tcg` y el mismo
+`TIMEOUT`; `XPMNET=0` lo omite con un mensaje y, si falta `python3`,
+`cache/xpm/xpm-local` o el fixture busybox, se omite con un aviso. Exige
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; no descarga ni instala
+paquetes y falla si el puerto 45680 está ocupado.
+Después del xpm-net se ejecuta `job-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `JOB=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `job-smoke.py` y
+exige `job: ok`, `job: status=0` y el prompt siguiente. Después del job y antes
+del screenshot se ejecuta `dyn-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `DYN=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `dyn-smoke.py` y
+exige `hello dynamic` y `dyn: status=0`; con un kernel sin `PT_INTERP` falla con
+`ENOEXEC` o marcadores ausentes. Después del dyn y antes del screenshot se
+ejecuta `bash-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `BASH=0` lo omite
+con un mensaje y, si falta `python3`, se omite con un aviso. El smoke falla si
+falta `bash-smoke.py` y exige `bash-ok`, `pipe-ok` y `bash: status=0`; sin
+loader dinámico o sin la closure falla con `ENOEXEC`, `ENOENT` o marcadores
+ausentes.
+Después del bash y antes del screenshot se ejecuta `pty-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `PTY=0` lo omite con un mensaje y, si falta
+`python3`, se omite con un aviso. El smoke falla si falta `pty-smoke.py`, si la
+imagen no lleva `bin/pty` o la closure de bash, o si el kernel no expone
+`/dev/ptmx`, `/dev/pts/N` y los ioctls `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSCTTY`;
+exige `pty-ok`, `pty: ok`, `pty: status=0` y el prompt siguiente.
+Después del pty y antes del screenshot se ejecuta `ptyjob-smoke.py` con
+`ACCEL=tcg` y el mismo `TIMEOUT`; `PTYJOB=0` lo omite con un mensaje y, si
+falta `python3`, se omite con un aviso. El smoke falla si falta
+`ptyjob-smoke.py`, si el cpio no lleva `bin/ptyjob` o la closure de bash, o si
+el guest reporta `ptyjob: fail <step>`; exige `ptyjob: ok`,
+`ptyjob: status=0` y el prompt siguiente. Después del ptyjob y antes del
+screenshot se ejecuta `pthread-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`;
+`PTHREAD=0` lo omite
+con un mensaje, si falta `python3` se omite con un aviso y, si no existe
+`userland/build/pthread.elf` (build sin `gcc`/`cc` o sin `cache/rootfs`), se
+omite con un aviso. El smoke falla si falta `pthread-smoke.py`, si la imagen no
+lleva `usr/bin/pthread`, libc o `ld.so`, o si el kernel no implementa
+`CLONE_THREAD`/`CLONE_VM`, futex compartido y `exit_group`; exige
+`pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el
+prompt siguiente.
+
+La matriz F0/L0 y el workflow de CI se detallan en
+[`operacion-y-reglas.md`](operacion-y-reglas.md#ci) y en
+[`../ci/README.md`](../ci/README.md).

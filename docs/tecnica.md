@@ -11,7 +11,7 @@ lectura. La versión y el estado detallado viven en
 |---|---|---|
 | [`01-piramide-y-objetivos.md`](tecnica/01-piramide-y-objetivos.md) | Propósito, estado, pirámide de pruebas y criterios generales. | Para entender qué se prueba y con qué criterio. |
 | [`02-qemu-y-sesiones.md`](tecnica/02-qemu-y-sesiones.md) | QEMU/OVMF, arranque, driver `QemuSession`/`AnsiFilter`, utilidades y depuración de consola. | Antes de ejecutar o depurar un smoke aislado. |
-| [`03-smokes.md`](tecnica/03-smokes.md) | Catálogo de fixtures y smokes: qué valida cada uno y qué requiere. | Para elegir una prueba o añadir cobertura. |
+| [`03-smokes.md`](tecnica/03-smokes.md) | Índice del catálogo de fixtures y smokes; el detalle por tema está en [`tecnica/03-smokes/`](tecnica/03-smokes/). | Para elegir una prueba o añadir cobertura. |
 | [`04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) | Orden de `matrix-smoke.sh`, variables, KVM/TCG, timeouts, logs y criterios verdes. | Antes de tocar la matriz o interpretar un fallo. |
 | [`05-abi-graficos-estres.md`](tecnica/05-abi-graficos-estres.md) | Cobertura ABI, gráficos e2e y estrés/fuzz. | Al planificar conformidad, escritorio o robustez. |
 | [`06-ci-y-release.md`](tecnica/06-ci-y-release.md) | Jobs de CI, criterio de merge y puertas de release. | Antes de abrir un PR o publicar una fase. |
@@ -21,7 +21,8 @@ lectura. La versión y el estado detallado viven en
 
 1. `01`: propósito, pirámide y criterios.
 2. `02`: infraestructura QEMU/OVMF y consola.
-3. `03`: catálogo de smokes y requisitos de fixtures.
+3. `03`: índice del catálogo; abre la subpágina del tema (arranque/shell,
+   gráficos, almacenamiento/red o ejecución/criterios).
 4. `04`: matriz, variables y criterios verdes.
 5. `05`: ABI, gráficos y estrés.
 6. `06`: CI y release.
@@ -32,5 +33,6 @@ lectura. La versión y el estado detallado viven en
 - Enlaces relativos al repositorio; no se enlazan rutas locales de la máquina.
 - Un dominio por archivo. Si un documento supera ~400-600 líneas, se divide y
   se actualiza este índice.
-- Al añadir o cambiar un smoke se actualizan `03`, `04`, `qemu/README.md`, el
-  `README.md` raíz y `userland/README.md` si trae fixture.
+- Al añadir o cambiar un smoke se actualizan `03-smokes.md`, su subpágina en
+  `tecnica/03-smokes/`, `04`, `qemu/README.md`, `docs/README.md` §3 y
+  `userland/README.md` si trae fixture.

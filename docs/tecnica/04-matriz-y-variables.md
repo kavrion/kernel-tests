@@ -28,6 +28,7 @@ Pasos, en orden:
 | 3 | virtio | `virtio-smoke.py` | `VIRTIO` | `VIRTIO=0` lo omite; si falta `python3`, se omite con aviso. |
 | 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
 | 4b | ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | `EXT4RW=0` lo omite; se omite si falta `mkfs.ext4` o `python3`; el fixture `ext4rw` se compila/empaqueta siempre y los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
+| 4c | NVMe | `nvme-smoke.py` | `NVME` | `NVME=1` lo activa (por defecto 0 para no alargar la matriz); se omite si falta `mkfs.ext4`, `python3` o el dispositivo `nvme` de QEMU; los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
 | 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. Con busybox exige además `/dev/vda1` como block special file y el montaje por fuente; sin busybox esos checks se omiten. |
 | 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
@@ -101,7 +102,7 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
+La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `SMP`,
 `KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0),
@@ -121,8 +122,8 @@ BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 `interactive-smoke.py` añade `BUSYBOX` (`0` por defecto; `1` ejecuta la
 secuencia busybox si existe el fixture). Los smokes individuales aceptan las
-variables comunes más `SERIAL_LOG`; el detalle de requisitos está en
-[03-smokes.md](03-smokes.md).
+variables comunes más `SERIAL_LOG`; el detalle de requisitos está en las
+subpáginas de [03-smokes.md](03-smokes.md).
 
 ## 4. Timeouts
 
@@ -177,8 +178,8 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
 - `screenshot: OK`
 - `matrix-smoke: OK` para la matriz completa.
 
-Los marcadores concretos de cada prueba están en su script y en
-[03-smokes.md](03-smokes.md). Un fallo sale con código distinto de 0 y no debe
+Los marcadores concretos de cada prueba están en su script y en las subpáginas
+de [03-smokes.md](03-smokes.md). Un fallo sale con código distinto de 0 y no debe
 considerarse verde aunque el log contenga líneas parciales. La mayoría de
 smokes imprime las últimas 40 líneas de consola; `fsmeta-smoke.py` solo imprime
 el check que falta, así que conserva `SERIAL_LOG`.

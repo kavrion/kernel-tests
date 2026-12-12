@@ -4,7 +4,7 @@
 
 Este archivo reúne lo común a todos los smokes: el arranque QEMU/OVMF, el
 driver de consola serie, las variables compartidas, el preflight de la imagen y
-las técnicas de depuración. El catálogo de pruebas está en
+las técnicas de depuración. El índice del catálogo de pruebas está en
 [03-smokes.md](03-smokes.md) y la orquestación de la matriz en
 [04-matriz-y-variables.md](04-matriz-y-variables.md).
 
@@ -76,8 +76,8 @@ matriz y el caso especial de `BASH` están en
 [04-matriz-y-variables.md](04-matriz-y-variables.md).
 
 `boot-smoke.sh` añade `OVMF_VARS_TMP`. Cada smoke puede añadir variables propias
-(`BUSYBOX` en `interactive-smoke.py`, por ejemplo); el catálogo de
-[03-smokes.md](03-smokes.md) las detalla.
+(`BUSYBOX` en `interactive-smoke.py`, por ejemplo); las subpáginas de
+[03-smokes.md](03-smokes.md) las detallan.
 
 ## 5. Utilidades y preflight
 
@@ -117,7 +117,7 @@ matriz y el caso especial de `BASH` están en
   los genera o deja el usuario; `userland/build.sh` empaqueta la closure de
   `cache/rootfs` y, si existe, el bundle `cache/xpm/xpm-local` con el script
   versionado `xpm-local.sh`; `xpm-net.sh` lo inyecta `xpm-net-smoke.py` en una
-  copia temporal del initramfs. El detalle está en
+  copia temporal del initramfs. El detalle está en las subpáginas de
   [03-smokes.md](03-smokes.md).
 
 ## 6. Depuración de la consola

@@ -107,6 +107,9 @@
 #                skipped when python3 or mkfs.ext4 is missing)
 #   EXT4RW      (default 1; 0 skips the read-write ext4 smoke; it is also
 #                skipped when python3 or mkfs.ext4 is missing)
+#   NVME        (default 0; 1 adds the NVMe controller read/write smoke; it is
+#                also skipped when python3, mkfs.ext4 or QEMU's nvme device is
+#                missing. Off by default to keep the matrix boot count stable.)
 #   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
 #                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
 #   SMP         (default 1; 0 skips the -smp 4 AP parking smoke)
@@ -123,10 +126,10 @@
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
 #                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py,
 #                pthread-smoke.py, dhcp-smoke.py, xpm-smoke.py,
-#                compositor-smoke.py, gpu-smoke.py,
+#                nvme-smoke.py, compositor-smoke.py, gpu-smoke.py,
 #                xpm-net-smoke.py, xpm-aur-smoke.py, gpg-smoke.py,
-#                tls-smoke.py, drm-smoke.py and input-smoke.py;
-#                persist-smoke.py applies it per boot)
+#                tls-smoke.py, drm-smoke.py, input-smoke.py and
+#                nvme-smoke.py; persist-smoke.py applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -189,6 +192,7 @@ INPUT="${INPUT:-1}"
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
 EXT4RW="${EXT4RW:-1}"
+NVME="${NVME:-0}"
 PARTITION="${PARTITION:-1}"
 SMP="${SMP:-1}"
 KMA="${KMA:-0}"
@@ -261,6 +265,14 @@ case "$INPUT" in
   0|1) ;;
   *)
     echo "matrix-smoke: invalid INPUT=$INPUT (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$NVME" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid NVME=$NVME (use 0 or 1)" >&2
     exit 1
     ;;
 esac
@@ -576,6 +588,31 @@ else
       exit 1
     fi
     echo "matrix-smoke: ext4 rw smoke OK"
+  fi
+fi
+
+if [[ "$NVME" == "0" ]]; then
+  echo "matrix-smoke: nvme smoke skipped (NVME=0)"
+else
+  nvme_smoke="$script_dir/nvme-smoke.py"
+  if [[ ! -f "$nvme_smoke" ]]; then
+    echo "matrix-smoke: missing nvme-smoke.py at $nvme_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: nvme smoke skipped (python3 not found)"
+  elif ! command -v mkfs.ext4 >/dev/null 2>&1; then
+    echo "matrix-smoke: nvme smoke skipped (mkfs.ext4 not found)"
+  elif ! "$qemu_bin" -device help 2>/dev/null | grep -q 'name "nvme"'; then
+    echo "matrix-smoke: nvme smoke skipped (QEMU has no nvme device)"
+  else
+    echo "matrix-smoke: nvme smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/nvme-smoke.log" \
+      python3 "$nvme_smoke" "$image"; then
+      echo "matrix-smoke: nvme smoke failed; serial log: $log_dir/nvme-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: nvme smoke OK"
   fi
 fi
 

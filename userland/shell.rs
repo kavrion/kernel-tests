@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, clear, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, sync, write, clear, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -95,6 +95,10 @@ fn run(line: &[u8]) {
         b"bsh" => bsh_builtin(),
         b"ls" => ls(rest),
         b"cat" => cat(rest),
+        b"mount" => mount_builtin(rest),
+        b"umount" => umount_builtin(rest),
+        b"sync" => sync_builtin(),
+        b"write" => write_builtin(rest),
         b"exit" => sys_exit(0),
         _ => {
             write(b"unknown command: ");
@@ -1042,6 +1046,124 @@ fn cat(rest: &[u8]) {
     sys_close(fd);
 }
 
+/// `mount <source> <target> <fstype>`: call the mount syscall and report it.
+///
+/// The smoke uses this to attach `/dev/nvme0n1` read-write at `/mnt`; the
+/// kernel resolves the source through the devfs block registry.
+fn mount_builtin(rest: &[u8]) {
+    let (source, tail) = split_command(trim(rest));
+    let (target, tail) = split_command(trim(tail));
+    let (fstype, _) = split_command(trim(tail));
+    if source.is_empty() || target.is_empty() || fstype.is_empty() {
+        write(b"mount: usage mount <source> <target> <fstype>\n");
+        return;
+    }
+    const PATH_MAX: usize = 256;
+    if source.len() >= PATH_MAX || target.len() >= PATH_MAX || fstype.len() >= PATH_MAX {
+        write(b"mount: path too long\n");
+        return;
+    }
+    let mut source_buf = [0u8; PATH_MAX];
+    let mut target_buf = [0u8; PATH_MAX];
+    let mut fstype_buf = [0u8; PATH_MAX];
+    source_buf[..source.len()].copy_from_slice(source);
+    target_buf[..target.len()].copy_from_slice(target);
+    fstype_buf[..fstype.len()].copy_from_slice(fstype);
+    let status = syscall6(
+        SYS_MOUNT,
+        source_buf.as_ptr() as u64,
+        target_buf.as_ptr() as u64,
+        fstype_buf.as_ptr() as u64,
+        0,
+        0,
+        0,
+    ) as i64;
+    if status == 0 {
+        write(b"mount: status=0\n");
+    } else {
+        print_error(b"mount: ", status);
+    }
+}
+
+/// `umount <target>`: detach the mount and report the status.
+fn umount_builtin(rest: &[u8]) {
+    let target = first_arg(rest);
+    if target.is_empty() {
+        write(b"umount: usage umount <target>\n");
+        return;
+    }
+    const PATH_MAX: usize = 256;
+    if target.len() >= PATH_MAX {
+        write(b"umount: path too long\n");
+        return;
+    }
+    let mut buffer = [0u8; PATH_MAX];
+    buffer[..target.len()].copy_from_slice(target);
+    let status = syscall3(SYS_UMOUNT2, buffer.as_ptr() as u64, 0, 0) as i64;
+    if status == 0 {
+        write(b"umount: status=0\n");
+    } else {
+        print_error(b"umount: ", status);
+    }
+}
+
+/// `sync`: global filesystem flush.
+fn sync_builtin() {
+    let status = syscall3(SYS_SYNC, 0, 0, 0) as i64;
+    if status == 0 {
+        write(b"sync: status=0\n");
+    } else {
+        print_error(b"sync: ", status);
+    }
+}
+
+/// `write <path> <text>`: create/truncate a file with one text line.
+///
+/// The text is the rest of the command plus a trailing newline, which keeps
+/// the smoke host-side `debugfs` comparison exact without shell quoting.
+fn write_builtin(rest: &[u8]) {
+    let (path, tail) = split_command(trim(rest));
+    if path.is_empty() {
+        write(b"write: usage write <path> <text>\n");
+        return;
+    }
+    const PATH_MAX: usize = 256;
+    if path.len() >= PATH_MAX {
+        write(b"write: path too long\n");
+        return;
+    }
+    let mut buffer = [0u8; PATH_MAX];
+    buffer[..path.len()].copy_from_slice(path);
+    let fd = syscall4(
+        257,
+        AT_FDCWD as u64,
+        buffer.as_ptr() as u64,
+        O_WRONLY | O_CREAT | O_TRUNC,
+        0o644,
+    ) as i64;
+    if fd < 0 {
+        print_error(b"write: open ", fd);
+        return;
+    }
+    let text = trim(tail);
+    if !text.is_empty() {
+        let written = syscall3(1, fd as u64, text.as_ptr() as u64, text.len() as u64) as i64;
+        if written != text.len() as i64 {
+            sys_close(fd);
+            print_error(b"write: ", written);
+            return;
+        }
+    }
+    let newline = b"\n";
+    let written = syscall3(1, fd as u64, newline.as_ptr() as u64, 1) as i64;
+    sys_close(fd);
+    if written != 1 {
+        print_error(b"write: ", written);
+        return;
+    }
+    write(b"write: status=0\n");
+}
+
 fn first_arg(rest: &[u8]) -> &[u8] {
     let (arg, _) = split_command(trim(rest));
     arg
@@ -1113,6 +1235,12 @@ fn write_u64(mut value: u64) {
 }
 
 const AT_FDCWD: i64 = -100;
+const SYS_SYNC: u64 = 162;
+const SYS_MOUNT: u64 = 165;
+const SYS_UMOUNT2: u64 = 166;
+const O_WRONLY: u64 = 1;
+const O_CREAT: u64 = 0o100;
+const O_TRUNC: u64 = 0o1000;
 const O_RDONLY: u64 = 0;
 const O_DIRECTORY: u64 = 0o200000;
 const ENAMETOOLONG: i64 = -36;
@@ -1195,6 +1323,29 @@ fn syscall3(number: u64, a1: u64, a2: u64, a3: u64) -> u64 {
             in("rdi") a1,
             in("rsi") a2,
             in("rdx") a3,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
+        );
+    }
+    result
+}
+
+fn syscall6(number: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
+    let result: u64;
+    // SAFETY: `syscall` enters the kernel with the Linux x86_64 ABI and returns
+    // to the next instruction; rcx and r11 are clobbered by the instruction.
+    // Arguments 4-6 go in r10, r8 and r9.
+    unsafe {
+        core::arch::asm!(
+            "syscall",
+            inlateout("rax") number => result,
+            in("rdi") a1,
+            in("rsi") a2,
+            in("rdx") a3,
+            in("r10") a4,
+            in("r8") a5,
+            in("r9") a6,
             lateout("rcx") _,
             lateout("r11") _,
             options(nostack),
