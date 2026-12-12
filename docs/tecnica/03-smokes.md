@@ -12,9 +12,9 @@ original para que las referencias `§N` sigan siendo localizables.
 
 | Subpágina | Contenido | Secciones |
 |---|---|---|
-| [`01-arranque-y-shell.md`](03-smokes/01-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, parking de APs, shell interactiva, ash, señales, poll, preempt, FPU, memoria de usuario, filemap, cargador dinámico, bash, PTY y pthread. | 2, 2bis, 2quater, 2ter, 6-13, 19-24. |
+| [`01-arranque-y-shell.md`](03-smokes/01-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, parking de APs, inventario ACPI/DMAR, shell interactiva, ash, señales, poll, preempt, FPU, memoria de usuario, filemap, cargador dinámico, bash, PTY y pthread. | 2, 2bis, 2quater, 2ter, 2quinquies, 6-13, 19-24. |
 | [`02-graficos.md`](03-smokes/02-graficos.md) | DRM, virtio-gpu, compositor, virtio-input y screenshot. | 3bis, 3ter, 3quater, 3d, 30. |
-| [`03-almacenamiento-y-red.md`](03-smokes/03-almacenamiento-y-red.md) | virtio-blk/rng, ext4 RO/RW, NVMe, overlay, metadatos, `*at`, xattrs/`flock`, `mknod`, particiones, UDP/TCP, 9p, `xpm`, `xpm-net` y persistencia. | 3, 4, 4b, 4c, 5, 14-18, 25-29. |
+| [`03-almacenamiento-y-red.md`](03-smokes/03-almacenamiento-y-red.md) | virtio-blk/rng, ext4 RO/RW, NVMe, overlay, metadatos, `*at`, xattrs/`flock`, `mknod`, particiones, UDP/TCP, e1000e, 9p, `xpm`, `xpm-net` y persistencia. | 3, 4, 4b, 4c, 5, 14-18, 18bis, 25-29. |
 | [`04-ejecucion-y-criterios.md`](03-smokes/04-ejecucion-y-criterios.md) | Tabla resumen de los smokes y empaquetado de fixtures de `userland/build.sh`. | 1, 31. |
 | [`05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md) | Red avanzada (DHCP, servidor TCP), firmas GPG, TLS, `xpm-aur` y consola fbcon. | 32-37. |
 

@@ -169,6 +169,34 @@ una espera acotada por tick (5 s) en la capa de descriptores, no un
 `Pending` dedicado; los eventos se despiertan al drenar el dispositivo desde
 el hook de timer/syscall o desde el propio `read`/`poll`.
 
+## 3e. Fallback xHCI (`xhci-input-smoke.py`)
+
+**Qué valida.** El fallback F5 del nodo evdev cuando no hay teclado virtio.
+QEMU arranca con `-device qemu-xhci -device usb-kbd` (sin
+`virtio-keyboard-pci`) y un socket HMP. El kernel registra
+`kernel: virtio-input none`, sondea la clase PCI `0c:03:30`, mapea BAR0,
+resetea el controlador, programa command/event rings, ERST, DCBAA, scratchpads
+y contextos, enumera el teclado boot (Enable Slot, Address Device, descriptores,
+Set Configuration, Configure Endpoint) y publica `/dev/input/event0` con
+`kernel: xhci ready`. El fixture `input` (el mismo de virtio-input) valida los
+ioctls y `poll(POLLIN)`; el smoke exige `input: name=xhci-kbd`, inyecta
+`sendkey a` y comprueba `input: key ok`, `input: ok` e `input: status=0`.
+También rechaza `kernel: xhci error`, `input: fail` y un panic en cualquier
+punto del stream.
+
+**Requisitos.** ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (con
+`bin/input`), `qemu-system-x86_64` que anuncie `qemu-xhci` y `usb-kbd` en
+`-device help`, OVMF y `python3`. Acepta `ACCEL`, `TIMEOUT` (90 s por defecto),
+`SERIAL_LOG`, `OVMF_CODE`, `OVMF_VARS` y `QEMU`. Con `XHCI=0` imprime
+`xhci-input-smoke: skipped (XHCI=0)`; si QEMU no tiene los dispositivos imprime
+`xhci-input-smoke: skipped (QEMU lacks qemu-xhci/usb-kbd)` y sale con 0. La
+matriz lo activa con `XHCI=1` (desactivado por defecto para no alargar la
+matriz) y lo omite además si falta `python3` o la imagen no es una ESP.
+
+**Limitaciones.** Un solo teclado boot en un puerto root, sin hubs, sin
+hot-unplug recovery, sin MSI-X/IRQ (polling), sin streams/isochronous/SGL y
+sin LEDs/repeat timer. El DMA no se libera.
+
 ## 30. Screenshot (`cargo xtask screenshot`)
 
 **Qué valida.** Arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W

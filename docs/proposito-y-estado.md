@@ -32,9 +32,10 @@ control de PTY), tests e2e de los Bloques 3, 4, 6 y 7 integrados, F3.1-a,
 F3.1-b, F3.1-c, F3.2 (red virtual), F3.2-a/b (sincronización, búsqueda e instalación HTTP de
 la base de datos de `xpm`), F3.3-a (nodos de bloque), F3.3-b (9p RO), F3.3-c
 (9p RW) y F3.4 (instalación local de `xpm` y overlay persistente sobre 9p)
-cerrados; ext4 RW acotado integrado (siguiente: journal replay de ext4,
-virtio-fs, descarga/instalación de paquetes `xpm` por HTTP, TLS/GPG,
-`xpm-aur` y servidor de red/DHCP) y F3 en curso**:
+cerrados; ext4 RW acotado, NVMe real, el fallback e1000e (sin virtio-net) y el
+inventario ACPI/DMAR (`iommu-smoke.py`, sin programar el IOMMU)
+integrados (siguiente: journal replay de ext4, virtio-fs, descarga/instalación
+de paquetes `xpm` por HTTP, TLS/GPG y `xpm-aur`) y F3 en curso**:
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
@@ -68,8 +69,10 @@ smokes de F3.2 (`dhcp-smoke.py`: lease del DHCP integrado de QEMU y
 `/etc/resolv.conf`, con camino de fallback estático; `net-smoke.py`: UDP con
 `socket`/`bind`/`sendto`/`recvfrom`; `tcp-smoke.py`: TCP cliente con
 `connect`/`write`/`read`; `tcp-server-smoke.py`: TCP servidor pasivo con
-`bind`/`listen`/`accept` y `hostfwd`), todos sobre
-virtio-net legacy y la red user-mode de QEMU; F3.3-b añade `9p-smoke.py`
+`bind`/`listen`/`accept` y `hostfwd`) sobre virtio-net legacy y la red
+user-mode de QEMU, más `e1000e-smoke.py` (F5: MAC/link/DHCP/resolv.conf/UDP
+sin virtio-net) y `iommu-smoke.py` (F5: inventario ACPI/DMAR con y sin
+`-device intel-iommu`, sin programar el IOMMU); F3.3-b añade `9p-smoke.py`
 (9p RO en `/host`) y F3.3-c la fase RW con verificación del share en el host.
 
 ## Documentación relacionada

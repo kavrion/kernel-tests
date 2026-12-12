@@ -320,6 +320,26 @@ imprime `tcp-smoke: OK`. Limitaciones: solo cubre el cliente TCP; no hay
 retransmisión, temporizadores ni ventana dinámica, y la configuración de red
 sigue siendo estática.
 
+## e1000e (fallback sin virtio-net)
+
+`qemu/e1000e-smoke.py` es el smoke e2e del fallback Intel 82574L. Arranca la
+ESP con `-netdev user,id=n0 -device e1000e,netdev=n0` y **sin** virtio-net,
+espera `kernel> ` y exige en el log `kernel: virtio-net none`,
+`kernel: e1000e mac=<mac> link=up`, `kernel: net device=e1000e` y
+`kernel: dhcp lease ip=10.0.2.15 gw=... dns=...`. Después ejecuta
+`cat /etc/resolv.conf` y exige `nameserver` con el DNS del lease, y el builtin
+`net` para repetir el UDP echo contra `10.0.2.2:45678` (servidor de eco en el
+host, puerto libre). El smoke falla si aparece `kernel: e1000e none/error`, si
+el link no está arriba, si se detecta virtio-net o si el servidor no recibe el
+`ping`. Variables comunes (`OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` 90 s,
+`ACCEL`, `SERIAL_LOG`) más `DHCP_EXPECT_IP` (por defecto `10.0.2.15`). En éxito
+imprime `e1000e-smoke: OK`. La matriz lo activa con `E1000E=1` (por defecto 0).
+
+Contrato: el adaptador `E1000eNet` usa polling puro; sin MSI-X/IRQ, IOMMU,
+VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni varias colas. El
+`DmaBuffer` de 17 frames no se libera y la pila sigue teniendo una sola
+interfaz (virtio-net tiene prioridad si ambos dispositivos existen).
+
 ## TCP servidor pasivo
 
 `qemu/tcp-server-smoke.py` es el smoke e2e del servidor TCP pasivo. Arranca la

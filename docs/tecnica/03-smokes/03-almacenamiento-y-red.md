@@ -346,11 +346,40 @@ de variables OVMF; el éxito se anuncia como `net-smoke: OK` o `tcp-smoke: OK`.
 Se ejecutan en la matriz con `NET=1` y `TCP=1` (por defecto), después de
 `mknod` y antes de `job`.
 
-**Limitaciones.** La red user-mode es estática (`10.0.2.15/24`, puerta de
-enlace `10.0.2.2` y DNS `10.0.2.3`); no hay DHCP, ICMP, `O_NONBLOCK`/
-`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, retransmisión TCP,
-temporizadores ni ventana dinámica. Los smokes solo cubren UDP y TCP cliente,
-no servidores, y requieren los puertos libres en el host.
+**Limitaciones.** La red user-mode usa `10.0.2.15/24`, puerta de enlace
+`10.0.2.2` y DNS `10.0.2.3`; el DHCP solo se ejecuta en el arranque (sin
+renovación), no hay ICMP ni `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene
+retransmisión, temporizadores ni ventana dinámica. Los smokes cubren UDP, TCP
+cliente y servidor pasivo; requieren los puertos libres en el host.
+
+## 18bis. e1000e (`e1000e-smoke.py`)
+
+**Qué valida.** El fallback Intel 82574L (F5) sin virtio-net. Arranca la ESP con
+`-netdev user,id=n0 -device e1000e,netdev=n0` y exige
+`kernel: virtio-net none`, `kernel: e1000e mac=<mac> link=up`,
+`kernel: net device=e1000e`, el lease `kernel: dhcp lease ip=10.0.2.15 ...`,
+`cat /etc/resolv.conf` con `nameserver <dns>` y el UDP echo del builtin `net`
+(`net: ok`/`net: status=0`, servidor en `0.0.0.0:45678`). Rechaza
+`kernel: e1000e none/error`, un link distinto de `up` o cualquier MAC virtio.
+
+**Requisitos.** `python3`, QEMU/OVMF, una ESP con `bin/net` y el dispositivo
+`e1000e` de QEMU (incluido en la build estándar), la red user-mode y el puerto
+UDP 45678 libre. No necesita busybox ni `cache/rootfs`.
+
+**Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` con `importlib` y
+solo la biblioteca estándar. Acepta `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
+(90 s por defecto), `ACCEL`, `SERIAL_LOG` y `DHCP_EXPECT_IP` (por defecto
+`10.0.2.15`). En éxito imprime `e1000e-smoke: OK`. La matriz lo activa con
+`E1000E=1` (por defecto 0 para no alargar la matriz).
+
+**Contrato del adaptador.** `kernel/src/e1000e.rs` enumera
+`8086:10d3/10f6/150c`, activa `COMMAND.MEMORY|BUS_MASTER`, mapea BAR0 (128 KiB
+en QEMU) con `ActivePageTablesMapper`/`MmioRegion`, reserva un `DmaBuffer` de 17
+frames y publica `E1000eNet` (`eth0`) sobre `NetStack<Nic>`. Es polling puro:
+sin MSI-X/IRQ, IOMMU, VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni
+varias colas; el DMA no se libera y virtio-net sigue teniendo prioridad si
+ambos existen. La integración corrigió `STATUS.LU` (bit 1, no bit 2) y la base
+`TDBAL0/TDBAH0` (`dma.phys + 0x100`).
 
 ## 25. Partition (`partition-smoke.py`)
 

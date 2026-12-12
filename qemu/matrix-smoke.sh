@@ -25,6 +25,11 @@
 #   INPUT       (default 1; 0 skips the virtio-input/evdev keyboard smoke; when
 #                python3 is missing, the image is not an ESP, or QEMU lacks
 #                virtio-keyboard-pci it is skipped)
+#   XHCI        (default 0; 1 runs the xHCI/usb-kbd fallback evdev smoke with
+#                `-device qemu-xhci -device usb-kbd` and no virtio keyboard;
+#                skipped when python3 is missing, the image is not an ESP, or
+#                QEMU lacks qemu-xhci/usb-kbd. Off by default to keep the
+#                matrix boot count stable.)
 #   OVERLAY     (default 1; 0 skips the overlay demo smoke; it is also skipped
 #                when python3 or the busybox fixture is missing)
 #   INTERACTIVE (default 1; 0 skips the serial interactive smoke; when python3
@@ -59,6 +64,10 @@
 #                missing it is skipped)
 #   TCP         (default 1; 0 skips the TCP client/virtio-net smoke; when
 #                python3 is missing it is skipped)
+#   E1000E      (default 0; 1 runs the e1000e-only DHCP/UDP smoke with
+#                `-device e1000e` and no virtio-net; when python3 is missing
+#                it is skipped. Off by default to keep the matrix boot count
+#                stable.)
 #   TCPSRV      (default 1; 0 skips the passive TCP server/hostfwd smoke; it
 #                is also skipped when python3 or the tcp-server fixture is
 #                missing)
@@ -110,6 +119,11 @@
 #   NVME        (default 0; 1 adds the NVMe controller read/write smoke; it is
 #                also skipped when python3, mkfs.ext4 or QEMU's nvme device is
 #                missing. Off by default to keep the matrix boot count stable.)
+#   IOMMU       (default 0; 1 runs the ACPI inventory/DMAR smoke with
+#                `-machine q35 -device intel-iommu` and a second boot without
+#                the IOMMU; skipped when python3 is missing or QEMU has no
+#                intel-iommu device. Off by default to keep the matrix boot
+#                count stable.)
 #   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
 #                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
 #   SMP         (default 1; 0 skips the -smp 4 AP parking smoke)
@@ -126,10 +140,11 @@
 #                xattrflock-smoke.py, job-smoke.py, dyn-smoke.py,
 #                bash-smoke.py, pty-smoke.py, ptyjob-smoke.py,
 #                pthread-smoke.py, dhcp-smoke.py, xpm-smoke.py,
-#                nvme-smoke.py, compositor-smoke.py, gpu-smoke.py,
-#                xpm-net-smoke.py, xpm-aur-smoke.py, gpg-smoke.py,
-#                tls-smoke.py, drm-smoke.py, input-smoke.py and
-#                nvme-smoke.py; persist-smoke.py applies it per boot)
+#                nvme-smoke.py, iommu-smoke.py, compositor-smoke.py,
+#                gpu-smoke.py, xpm-net-smoke.py, xpm-aur-smoke.py,
+#                gpg-smoke.py, tls-smoke.py, drm-smoke.py, input-smoke.py,
+#                xhci-input-smoke.py and nvme-smoke.py; persist-smoke.py
+#                applies it per boot)
 #   QEMU        (default qemu-system-x86_64)
 #   OVMF_CODE   (default Arch path in boot-smoke.sh)
 #   OVMF_VARS   (default Arch path in boot-smoke.sh)
@@ -162,6 +177,7 @@ MKNOD="${MKNOD:-1}"
 DHCP="${DHCP:-1}"
 NET="${NET:-1}"
 TCP="${TCP:-1}"
+E1000E="${E1000E:-0}"
 TCPSRV="${TCPSRV:-1}"
 NINEP="${NINEP:-1}"
 XPM="${XPM:-1}"
@@ -189,10 +205,12 @@ DRM="${DRM:-1}"
 GPU="${GPU:-1}"
 COMPOSITOR="${COMPOSITOR:-1}"
 INPUT="${INPUT:-1}"
+XHCI="${XHCI:-0}"
 VIRTIO="${VIRTIO:-1}"
 EXT4="${EXT4:-1}"
 EXT4RW="${EXT4RW:-1}"
 NVME="${NVME:-0}"
+IOMMU="${IOMMU:-0}"
 PARTITION="${PARTITION:-1}"
 SMP="${SMP:-1}"
 KMA="${KMA:-0}"
@@ -273,6 +291,30 @@ case "$NVME" in
   0|1) ;;
   *)
     echo "matrix-smoke: invalid NVME=$NVME (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$IOMMU" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid IOMMU=$IOMMU (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$XHCI" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid XHCI=$XHCI (use 0 or 1)" >&2
+    exit 1
+    ;;
+esac
+
+case "$E1000E" in
+  0|1) ;;
+  *)
+    echo "matrix-smoke: invalid E1000E=$E1000E (use 0 or 1)" >&2
     exit 1
     ;;
 esac
@@ -524,6 +566,29 @@ else
   fi
 fi
 
+if [[ "$XHCI" == "0" ]]; then
+  echo "matrix-smoke: xhci input smoke skipped (XHCI=0)"
+else
+  xhci_smoke="$script_dir/xhci-input-smoke.py"
+  if [[ ! -f "$xhci_smoke" ]]; then
+    echo "matrix-smoke: missing xhci-input-smoke.py at $xhci_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: xhci input smoke skipped (python3 not found)"
+  elif [[ ! -d "$image" ]]; then
+    echo "matrix-smoke: xhci input smoke skipped (requires an ESP directory)"
+  else
+    echo "matrix-smoke: xhci input smoke with tcg"
+    if ! XHCI=1 ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/xhci-input-smoke.log" \
+      python3 "$xhci_smoke" "$image"; then
+      echo "matrix-smoke: xhci input smoke failed; serial log: $log_dir/xhci-input-smoke.log" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: xhci input smoke OK"
+  fi
+fi
+
 if [[ "$VIRTIO" == "0" ]]; then
   echo "matrix-smoke: virtio smoke skipped (VIRTIO=0)"
 else
@@ -613,6 +678,29 @@ else
       exit 1
     fi
     echo "matrix-smoke: nvme smoke OK"
+  fi
+fi
+
+if [[ "$IOMMU" == "0" ]]; then
+  echo "matrix-smoke: iommu smoke skipped (IOMMU=0)"
+else
+  iommu_smoke="$script_dir/iommu-smoke.py"
+  if [[ ! -f "$iommu_smoke" ]]; then
+    echo "matrix-smoke: missing iommu-smoke.py at $iommu_smoke" >&2
+    exit 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: iommu smoke skipped (python3 not found)"
+  elif ! "$qemu_bin" -device help 2>/dev/null | grep -q 'name "intel-iommu"'; then
+    echo "matrix-smoke: iommu smoke skipped (QEMU has no intel-iommu device)"
+  else
+    echo "matrix-smoke: iommu smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" SERIAL_LOG="$log_dir/iommu-smoke.log" \
+      python3 "$iommu_smoke" "$image"; then
+      echo "matrix-smoke: iommu smoke failed; serial log: $log_dir/iommu-smoke.log (and .noiommu)" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: iommu smoke OK"
   fi
 fi
 
@@ -971,6 +1059,26 @@ else
       exit 1
     fi
     echo "matrix-smoke: tcp smoke OK"
+  fi
+fi
+
+if [[ "$E1000E" == "0" ]]; then
+  echo "matrix-smoke: e1000e smoke skipped (E1000E=0)"
+else
+  e1000e_smoke="$script_dir/e1000e-smoke.py"
+  if [[ ! -f "$e1000e_smoke" ]]; then
+    echo "matrix-smoke: missing e1000e-smoke.py at $e1000e_smoke" >&2
+    exit 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    echo "matrix-smoke: e1000e smoke skipped (python3 not found)"
+  else
+    echo "matrix-smoke: e1000e smoke with tcg"
+    if ! ACCEL=tcg TIMEOUT="$TIMEOUT" \
+      python3 "$e1000e_smoke" "$image"; then
+      echo "matrix-smoke: e1000e smoke failed" >&2
+      exit 1
+    fi
+    echo "matrix-smoke: e1000e smoke OK"
   fi
 fi
 

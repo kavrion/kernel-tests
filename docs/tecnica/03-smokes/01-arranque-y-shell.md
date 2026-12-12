@@ -104,6 +104,39 @@ parsea la MADT (`kernel: acpi madt cpus=4`), aparca las tres APs
 
 **Salida.** `smp-park-smoke: OK`.
 
+## 2quinquies. Inventario ACPI/DMAR (`iommu-smoke.py`)
+
+**Qué valida.** El inventario ACPI y el parseo DMAR (VT-d) de F5. Arranca la
+ESP dos veces con QEMU/OVMF:
+
+1. `-machine q35 -device intel-iommu`: exige
+   `kernel: acpi tables=N dsdt=yes|no ssdt=N`,
+   `kernel: iommu dmar units=N` con `N > 0`, `kernel: boot ok` y el prompt
+   `kernel> `, y rechaza `kernel: acpi error`, `kernel: iommu error`,
+   `kernel: boot error` y `kernel: panic`.
+2. Sin `intel-iommu`: exige el mismo inventario ACPI y acepta
+   `kernel: iommu dmar none` o la ausencia de la línea, pero rechaza unidades
+   DMAR inesperadas.
+
+No hay NIC ni discos extra: el único cambio entre arranques es el IOMMU
+emulado. El kernel solo parsea DRHD/RMRR/ATSR; no hay context tables, tablas de
+segundo nivel, fault queues, IOTLB ni remapping.
+
+**Requisitos.** `qemu-system-x86_64` con `q35` e `intel-iommu`, OVMF, una ESP
+válida y `python3`. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg),
+`TIMEOUT` (90 por arranque) y `SERIAL_LOG` (opcional; el segundo arranque usa
+`<SERIAL_LOG>.noiommu`). La matriz lo activa con `IOMMU=1` y lo omite si falta
+`python3` o el dispositivo.
+
+**Comando.**
+
+```bash
+python3 repos/kernel-tests/qemu/iommu-smoke.py esp
+IOMMU=1 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+```
+
+**Salida.** `iommu-smoke: OK`.
+
 ## 6. Interactive (`interactive-smoke.py`)
 
 **Qué valida.** La shell interactiva por serie. Usa stdio de QEMU

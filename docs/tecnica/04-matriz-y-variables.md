@@ -24,11 +24,13 @@ Pasos, en orden:
 | 2c | DRM | `drm-smoke.py` | `DRM` | `DRM=0` lo omite; se omite si falta `python3` o la imagen no es una ESP; exige `kernel: drm ok`, `card0` en `/dev/dri` y los marcadores `drm: version ok`/`dumb ok`/`map ok`/`flip ok`/`ok`. Sin `virtio-gpu-pci` arranca con el backend de memoria. |
 | 2d | GPU | `gpu-smoke.py` | `GPU` | `GPU=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-gpu-pci`; añade `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los marcadores del fixture `drm`. |
 | 2e | input | `input-smoke.py` | `INPUT` | `INPUT=0` lo omite; se omite si falta `python3`, la imagen no es una ESP o `QEMU -device help` no anuncia `virtio-keyboard-pci`; añade `virtio-keyboard-pci,disable-legacy=on` y un socket de monitor, exige `kernel: virtio-input name=...`, ejecuta el builtin `input`, inyecta `sendkey a` y exige `input: name=`, `input: bits ok`, `input: key ok`, `input: ok` e `input: status=0`. |
+| 2e2 | xhci input | `xhci-input-smoke.py` | `XHCI` | `XHCI=0` (por defecto) lo omite; con `XHCI=1` arranca con `qemu-xhci` + `usb-kbd` (sin `virtio-keyboard-pci`), exige `kernel: virtio-input none` y `kernel: xhci ready`, ejecuta el builtin `input`, inyecta `sendkey a` y exige `input: name=xhci-kbd`, `input: bits ok`, `input: key ok`, `input: ok` e `input: status=0`, rechazando `kernel: xhci error`/`input: fail`. Se omite si falta `python3`, la imagen no es una ESP o QEMU no anuncia `qemu-xhci`/`usb-kbd`. |
 | 2f | compositor | `compositor-smoke.py` | `COMPOSITOR` | `COMPOSITOR=0` lo omite; se omite si falta `python3`, la imagen no es una ESP, `QEMU -device help` no anuncia `virtio-gpu-pci` o el cpio no lleva `bin/compositor`. Arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y ejecuta el builtin `compositor`; marcadores `compositor: drm ok`, `render ok`, `flip ok`, `ok` y `status=0`. El fixture compone terminal/editor/monitor, copia con `pitch / 4` y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`. |
 | 3 | virtio | `virtio-smoke.py` | `VIRTIO` | `VIRTIO=0` lo omite; si falta `python3`, se omite con aviso. |
 | 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
 | 4b | ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | `EXT4RW=0` lo omite; se omite si falta `mkfs.ext4` o `python3`; el fixture `ext4rw` se compila/empaqueta siempre y los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
 | 4c | NVMe | `nvme-smoke.py` | `NVME` | `NVME=1` lo activa (por defecto 0 para no alargar la matriz); se omite si falta `mkfs.ext4`, `python3` o el dispositivo `nvme` de QEMU; los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
+| 4d | iommu | `iommu-smoke.py` | `IOMMU` | `IOMMU=1` lo activa (por defecto 0); arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`; repite sin IOMMU y acepta `kernel: iommu dmar none` o ausencia, rechazando unidades DMAR. Se omite si falta `python3` o `intel-iommu` en QEMU. No programa el IOMMU. |
 | 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. Con busybox exige además `/dev/vda1` como block special file y el montaje por fuente; sin busybox esos checks se omiten. |
 | 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
@@ -45,6 +47,7 @@ Pasos, en orden:
 | 18 | mknod | `mknod-smoke.py` | `MKNOD` | `MKNOD=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o si el guest reporta `mknod: fail`; después del xattrflock. |
 | 19 | net | `net-smoke.py` | `NET` | `NET=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto UDP 45678 está ocupado o el guest no recibe `pong`; después del mknod. |
 | 20 | tcp | `tcp-smoke.py` | `TCP` | `TCP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto TCP 45679 está ocupado o el guest no completa `connect`/eco; después del net. |
+| 20b | e1000e | `e1000e-smoke.py` | `E1000E` | `E1000E=0` (por defecto) lo omite; con `E1000E=1` arranca con `-netdev user,id=n0 -device e1000e,netdev=n0` y sin virtio-net, exige MAC/link/DHCP, `/etc/resolv.conf` y el UDP echo; falla si el puerto UDP 45678 está ocupado o si aparece `e1000e none/error`; después del tcp. |
 | 21 | 9p | `9p-smoke.py` | `NINEP` | `NINEP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el guest no ve `/host`, falla la fase RW, la verificación del host detecta diferencias o falta busybox (`bb`/`bb sh`); después del tcp. |
 | 22 | persist | `persist-smoke.py` | `PERSIST` | `PERSIST=0` lo omite; si falta `python3` o el fixture busybox, se omite con aviso; falla si no aparece `kernel: persist overlay ok`, si falla la escritura/lectura o si el host no ve `root/upper/file.txt`; después del 9p. |
 | 23 | xpm | `xpm-smoke.py` | `XPM` | `XPM=0` lo omite; si falta `python3` o `cache/xpm/xpm-local`, se omite con aviso; falla si el guest no imprime `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink, el payload y `XPM-SMOKE-DONE`; después del persist. |
@@ -65,14 +68,18 @@ Los smokes fbcon, drm, gpu y compositor también usan la ESP y `ACCEL=tcg` en la
 `bin/drm` esté en el initramfs; `gpu` añade `virtio-gpu-pci,disable-legacy=on`
 y comprueba que el backend seleccionado es virtio-gpu. Los smokes virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll,
 preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
-persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob y pthread usan `ACCEL=tcg` y
+persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread, nvme e iommu usan
+`ACCEL=tcg` y
 heredan `TIMEOUT`; partition usa un `TIMEOUT` por arranque MBR/GPT, persist lo
 aplica por arranque, 9p usa 90 s por defecto en el script y xpm/xpm-net usan
 240 s. `fsmeta` va después de `filemap`; no se omite si falta el fixture
 busybox. `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `9p`, `persist`, `xpm` y
 `xpm-net` van entre `fsmeta` y `job`; `fsat`, `xattrflock`, `mknod`, `net` y
 `tcp` usan fixtures propios que se empaquetan siempre; `net`/`tcp` añaden
-virtio-net legacy, la red user-mode de QEMU y los puertos 45678/45679 del host.
+virtio-net legacy, la red user-mode de QEMU y los puertos 45678/45679 del host;
+`e1000e` añade el mismo puerto UDP 45678 con `-device e1000e` y sin
+virtio-net. `iommu` arranca dos veces sin NIC ni discos extra, con y sin
+`-device intel-iommu`, y solo valida el inventario ACPI y el parseo DMAR.
 `xpm-net` usa la misma red y virtio-net legacy con el puerto 45680, sirve un
 repositorio `xaudit` generado y exige `cache/xpm/xpm-local` y busybox (`bb sh`);
 no descarga ni instala paquetes. `9p` usa virtio-9p legacy, ejecuta lectura y
@@ -102,14 +109,15 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `PARTITION`,
+La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `IOMMU`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `SMP`,
 `KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0),
-`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `NINEP`,
+`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `E1000E`, `NINEP`,
 `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
-`SCREENSHOT` (`1` por defecto; `0` omite el paso), más `CARGO` para el
-screenshot.
+`SCREENSHOT` (`1` por defecto; `0` omite el paso; `XHCI`, `NVME`, `IOMMU` y
+`E1000E` son 0 por defecto),
+más `CARGO` para el screenshot.
 
 `BASH` es una variable especial de bash: el shell la sobrescribe con la ruta
 del ejecutable, así que `matrix-smoke.sh` recupera el valor exportado desde
@@ -131,8 +139,8 @@ subpáginas de [03-smokes.md](03-smokes.md).
   agota, el paso falla aunque el guest siga vivo.
 - `partition-smoke.py` usa un `TIMEOUT` por arranque, uno para MBR y otro para
   GPT.
-- `fsmeta-smoke.py`, `net-smoke.py`, `tcp-smoke.py` y `9p-smoke.py` usan 90 s
-  por defecto si no se define `TIMEOUT`; la matriz siempre les pasa su
+- `fsmeta-smoke.py`, `net-smoke.py`, `tcp-smoke.py`, `e1000e-smoke.py` y
+  `9p-smoke.py` usan 90 s por defecto si no se define `TIMEOUT`; la matriz siempre les pasa su
   `TIMEOUT`, 60 s por defecto. `persist-smoke.py` aplica `TIMEOUT` a cada uno
   de sus dos arranques y `xpm-smoke.py`/`xpm-net-smoke.py` usan 240 s por
   defecto si no se define, aunque la matriz les pasa su `TIMEOUT`.
@@ -169,7 +177,8 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
   `poll-smoke: OK`, `preempt-smoke: OK`, `fpu-smoke: OK`, `high-smoke: OK`,
   `filemap-smoke: OK`, `fsmeta-smoke: OK`, `fsat-smoke: OK`,
   `xattrflock-smoke: OK`, `mknod-smoke: OK`, `net-smoke: OK`,
-  `tcp-smoke: OK`, `9p-smoke: OK`, `persist-smoke: OK`, `xpm-smoke: OK`,
+  `tcp-smoke: OK`, `e1000e-smoke: OK`, `9p-smoke: OK`, `persist-smoke: OK`,
+  `xpm-smoke: OK`,
   `xpm-net-smoke: OK`, `job-smoke: OK`, `dyn-smoke: OK`, `bash-smoke: OK`,
   `pty-smoke: OK`, `ptyjob-smoke: OK`, `pthread-smoke: OK`
 - `virtio-smoke: OK`, `ext4-smoke: OK`, `ext4-rw-smoke: OK`,

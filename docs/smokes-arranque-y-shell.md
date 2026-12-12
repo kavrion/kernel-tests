@@ -26,6 +26,19 @@ un módulo externo. La matriz lo ejecuta con `KMA=1` (con `SMP=1` usa `-smp 4`).
 `-smp 4`, exige `kernel: ap parked=3` sin errores/timeouts y ejecuta comandos
 en el userland; verde en TCG y KVM.
 
+## Inventario ACPI/DMAR
+
+`qemu/iommu-smoke.py` cubre el inventario ACPI y el parseo DMAR de F5. Arranca
+la ESP dos veces: con `-machine q35 -device intel-iommu` exige
+`kernel: acpi tables=N dsdt=yes|no ssdt=N` y `kernel: iommu dmar units=N` con
+`N>0`; sin el dispositivo exige el mismo inventario y acepta
+`kernel: iommu dmar none` o la ausencia de la línea. Rechaza
+`kernel: acpi error`, `kernel: iommu error`, `kernel: boot error` y
+`kernel: panic`, y no añade NIC ni discos. El kernel solo parsea
+DRHD/RMRR/ATSR; no hay context tables, fault queues, IOTLB ni DMA remapping.
+La matriz lo activa con `IOMMU=1` (por defecto 0) y se omite si falta
+`python3` o QEMU no anuncia `intel-iommu`.
+
 ## Shell interactiva
 
 `qemu/interactive-smoke.py` amplía el smoke por la consola serie: espera el
