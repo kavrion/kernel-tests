@@ -18,7 +18,7 @@ fn panic(_info: &PanicInfo<'_>) -> ! {
 pub extern "C" fn _start() -> ! {
     loop {
         write(b"kernel> ");
-        let mut line = [0u8; 128];
+        let mut line = [0u8; 512];
         let mut len = 0;
         loop {
             let mut byte = 0u8;
@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, sync, write, clear, poweroff, reboot, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, chroot, exec, sync, write, clear, poweroff, reboot, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -97,6 +97,9 @@ fn run(line: &[u8]) {
         b"cat" => cat(rest),
         b"mount" => mount_builtin(rest),
         b"umount" => umount_builtin(rest),
+        b"chroot" => chroot_builtin(rest),
+        b"exec" => exec_builtin(rest),
+        b"exec1" => exec1_builtin(rest),
         b"sync" => sync_builtin(),
         b"write" => write_builtin(rest),
         b"poweroff" => {
@@ -1067,11 +1070,14 @@ fn cat(rest: &[u8]) {
 fn mount_builtin(rest: &[u8]) {
     let (source, tail) = split_command(trim(rest));
     let (target, tail) = split_command(trim(tail));
-    let (fstype, _) = split_command(trim(tail));
+    let (fstype, tail) = split_command(trim(tail));
+    let (options, _) = split_command(trim(tail));
     if source.is_empty() || target.is_empty() || fstype.is_empty() {
-        write(b"mount: usage mount <source> <target> <fstype>\n");
+        write(b"mount: usage mount <source> <target> <fstype> [ro]\n");
         return;
     }
+    // `ro` requests MS_RDONLY; the default stays read-write like Linux.
+    let flags = if options == b"ro" { MS_RDONLY } else { 0 };
     const PATH_MAX: usize = 256;
     if source.len() >= PATH_MAX || target.len() >= PATH_MAX || fstype.len() >= PATH_MAX {
         write(b"mount: path too long\n");
@@ -1088,7 +1094,7 @@ fn mount_builtin(rest: &[u8]) {
         source_buf.as_ptr() as u64,
         target_buf.as_ptr() as u64,
         fstype_buf.as_ptr() as u64,
-        0,
+        flags,
         0,
         0,
     ) as i64;
@@ -1118,6 +1124,153 @@ fn umount_builtin(rest: &[u8]) {
         write(b"umount: status=0\n");
     } else {
         print_error(b"umount: ", status);
+    }
+}
+
+/// `chroot <path>`: set the process logical root through syscall 161.
+///
+/// The kernel resolves the path inside the current root, requires a directory
+/// and moves the cwd to the new root. The smoke uses this to enter the Arch
+/// rootfs mounted at `/mnt`.
+fn chroot_builtin(rest: &[u8]) {
+    let path = first_arg(rest);
+    if path.is_empty() {
+        write(b"chroot: usage chroot <path>\n");
+        return;
+    }
+    if path.len() >= BUILTIN_PATH_MAX {
+        write(b"chroot: path too long\n");
+        return;
+    }
+    let mut buffer = [0u8; BUILTIN_PATH_MAX];
+    buffer[..path.len()].copy_from_slice(path);
+    let status = syscall3(SYS_CHROOT, buffer.as_ptr() as u64, 0, 0) as i64;
+    if status == 0 {
+        write(b"chroot: status=0\n");
+    } else {
+        print_error(b"chroot: ", status);
+    }
+}
+
+/// `exec <path> [args...]`: replace this shell with `execve`.
+///
+/// Arguments are whitespace-separated; a double-quoted argument may contain
+/// spaces, which the smoke needs for `bash -c "echo F6A-OK"`. `argv[0]` is the
+/// executable path and `envp` is empty. On failure the shell stays alive and
+/// prints the negative errno, matching a non-fatal `exec` builtin.
+fn exec1_builtin(rest: &[u8]) {
+    exec_builtin_mode(rest, true);
+}
+
+fn exec_builtin(rest: &[u8]) {
+    exec_builtin_mode(rest, false);
+}
+
+fn exec_builtin_mode(rest: &[u8], direct: bool) {
+    let rest = trim(rest);
+    if rest.is_empty() {
+        write(b"exec: usage exec <path> [args...]\n");
+        return;
+    }
+    let (path, tail) = split_command(rest);
+    if path.is_empty() || path.len() >= BUILTIN_PATH_MAX {
+        write(b"exec: path too long\n");
+        return;
+    }
+    let mut path_buffer = [0u8; BUILTIN_PATH_MAX];
+    path_buffer[..path.len()].copy_from_slice(path);
+    let mut argv = [0u64; EXEC_MAX_ARGS + 2];
+    let mut buffers = [[0u8; EXEC_ARG_SIZE]; EXEC_MAX_ARGS];
+    argv[0] = path_buffer.as_ptr() as u64;
+
+    let mut argc = 0;
+    let mut tail = trim(tail);
+    while !tail.is_empty() {
+        let (argument, rest) = split_argument(tail);
+        tail = trim(rest);
+        if argument.len() >= EXEC_ARG_SIZE {
+            write(b"exec: argument too long\n");
+            return;
+        }
+        if argc == EXEC_MAX_ARGS {
+            write(b"exec: too many arguments\n");
+            return;
+        }
+        buffers[argc][..argument.len()].copy_from_slice(argument);
+        // The zero-initialized byte after the argument is its NUL terminator.
+        argv[argc + 1] = buffers[argc].as_ptr() as u64;
+        argc += 1;
+    }
+    argv[argc + 1] = 0;
+
+    if direct {
+        let result = syscall3(
+            SYS_EXECVE,
+            path_buffer.as_ptr() as u64,
+            argv.as_ptr() as u64,
+            0,
+        ) as i64;
+        print_error(b"exec1: ", result);
+        sys_exit(1);
+    }
+
+    // Run the image in a child so the interactive PID 1 shell survives a
+    // failure and can report the status.
+    let pid = sys_fork();
+    if pid < 0 {
+        print_error(b"exec: fork ", pid);
+        return;
+    }
+    if pid == 0 {
+        let result = syscall3(
+            SYS_EXECVE,
+            path_buffer.as_ptr() as u64,
+            argv.as_ptr() as u64,
+            0,
+        ) as i64;
+        // A successful execve never returns.
+        print_error(b"exec: ", result);
+        sys_exit(1);
+    }
+
+    let mut status: i32 = 0;
+    loop {
+        let reaped = sys_wait4(pid, &mut status, WNOHANG);
+        if reaped < 0 {
+            print_error(b"exec: wait ", reaped);
+            return;
+        }
+        if reaped == pid {
+            write(b"exec: status=");
+            write_u64(((status >> 8) & 0xff) as u64);
+            let signal = status & 0x7f;
+            if signal != 0 && signal != 0x7f {
+                write(b" raw=");
+                write_u64((status as u32) as u64);
+            }
+            write(b"\n");
+            return;
+        }
+        sys_sched_yield();
+    }
+}
+
+/// Split the next whitespace-separated argument, supporting double quotes.
+fn split_argument(line: &[u8]) -> (&[u8], &[u8]) {
+    if line.first() == Some(&b'"') {
+        let mut end = 1;
+        while end < line.len() && line[end] != b'"' {
+            end += 1;
+        }
+        let argument = &line[1..end];
+        let rest = if end < line.len() {
+            &line[end + 1..]
+        } else {
+            &[]
+        };
+        (argument, rest)
+    } else {
+        split_command(line)
     }
 }
 
@@ -1249,9 +1402,12 @@ fn write_u64(mut value: u64) {
 }
 
 const AT_FDCWD: i64 = -100;
+const SYS_EXECVE: u64 = 59;
+const SYS_CHROOT: u64 = 161;
 const SYS_SYNC: u64 = 162;
 const SYS_MOUNT: u64 = 165;
 const SYS_UMOUNT2: u64 = 166;
+const MS_RDONLY: u64 = 1;
 const O_WRONLY: u64 = 1;
 const O_CREAT: u64 = 0o100;
 const O_TRUNC: u64 = 0o1000;
@@ -1262,6 +1418,9 @@ const DIRENT_HEADER: usize = 19;
 const WNOHANG: u64 = 1;
 const BB_MAX_ARGS: usize = 8;
 const BB_ARG_SIZE: usize = 64;
+const BUILTIN_PATH_MAX: usize = 256;
+const EXEC_MAX_ARGS: usize = 16;
+const EXEC_ARG_SIZE: usize = 128;
 
 fn sys_read(byte: &mut u8) -> u64 {
     syscall3(0, 0, byte as *mut u8 as u64, 1)
