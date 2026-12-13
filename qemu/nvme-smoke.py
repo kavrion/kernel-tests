@@ -15,10 +15,12 @@ the shell:
     umount /mnt                   -> umount: status=0
     exit                          -> kernel: userland exit status=0
 
-After QEMU exits the image is inspected on the host with ``debugfs`` (the new
-file and the fixture must be intact) and ``e2fsck -fn`` (the filesystem must be
-clean). The temporary image, root directory and OVMF variables are always
-removed. The test is skipped with a warning when ``mkfs.ext4`` is missing.
+The run must log ``kernel: nvme msix=1`` and a non-zero ``kernel: nvme irq=N``
+after the block I/O, so a silent fallback to polling fails the test. After QEMU
+exits the image is inspected on the host with ``debugfs`` (the new file and the
+fixture must be intact) and ``e2fsck -fn`` (the filesystem must be clean). The
+temporary image, root directory and OVMF variables are always removed. The test
+is skipped with a warning when ``mkfs.ext4`` is missing.
 
 Usage:
     python3 nvme-smoke.py [ESP_DIR]
@@ -225,12 +227,10 @@ def check_msix(driver, session):
             "missing 'kernel: nvme msix=N' line (init must log the MSI-X state)"
         )
     if matches[-1] != b"1":
-        print(
-            "nvme-smoke: warning: NVMe MSI-X is not enabled; "
-            "the polling fallback remains active",
-            flush=True,
+        raise driver.Failure(
+            "NVMe MSI-X is not enabled; the polling fallback is active "
+            "(expected 'kernel: nvme msix=1' with interrupt-driven queues)"
         )
-        return
     irqs = IRQ_PATTERN.findall(raw)
     if not irqs:
         raise driver.Failure(

@@ -21,12 +21,23 @@ and accepts ``F6A-OK`` instead. The command substitution builds the marker so
 the serial echo of the command line cannot match it. Shell quoting in that
 command is handled by the new ``exec`` builtin.
 
-The image is never modified: it is attached read-write only because the shell
-mounts it that way. Set ``ROOTFS_BUS=virtio`` (default) to use virtio-blk, or
-``ROOTFS_BUS=nvme`` for the NVMe path; the kernel auto-mounts the virtio disk
-at ``/mnt`` when it finds ext4. QEMU is always stopped and the temporary OVMF variables are
-removed. The raw serial stream is kept in ``cache/f6/f6-rootfs-smoke.log`` (or
-``SERIAL_LOG``) so a failure leaves the exact boot/exec output on disk.
+Set ``F6_SYSTEMD=1`` to boot the image as PID 1 with a lab configuration: the
+virtio auto-mount is detached and mounted read-write again, ``/proc``, ``/sys``,
+``/dev`` and ``/run`` are pre-mounted, and systemd runs through ``/usr/bin/env``
+with ``container=docker``, ``TERM=dumb`` and console logging. Container mode
+makes systemd skip the cgroup2/inner-API mounts the kernel cannot provide yet,
+while the ``/run`` tmpfs keeps the mount-root statx check happy. Set
+``F6_SYSTEMD_RAW=1`` for the old bare ``exec1 /usr/lib/systemd/systemd`` boot,
+and ``F6_SYSTEMD_MARKER`` to override the success marker. ``F6_STRESS=1`` runs
+the rootfs read-stress script instead (``/usr/local/bin/f6-stress.sh``).
+
+In the normal F6a attempts the image is only read: it is attached read-write
+because the shell may mount it that way. Set ``ROOTFS_BUS=virtio`` (default) to use
+virtio-blk, or ``ROOTFS_BUS=nvme`` for the NVMe path; the kernel auto-mounts the
+virtio disk at ``/mnt`` when it finds ext4. QEMU is always stopped and the
+temporary OVMF variables are removed. The raw serial stream is kept in
+``cache/f6/f6-rootfs-smoke.log`` (or ``SERIAL_LOG``) so a failure leaves the
+exact boot/exec output on disk.
 
 Usage:
     python3 f6-rootfs-smoke.py [ESP_DIR]
@@ -43,6 +54,10 @@ Environment:
     TIMEOUT    default 180 seconds per attempt (boot + commands)
     ACCEL      default tcg
     SERIAL_LOG optional path; defaults to <rootfs dir>/f6-rootfs-smoke.log
+    F6_SYSTEMD default 0; 1 boots /usr/lib/systemd/systemd as PID 1
+    F6_SYSTEMD_RAW default 0; 1 keeps the bare PID-1 command and no lab mounts
+    F6_SYSTEMD_MARKER optional success marker (default "Startup finished in")
+    F6_STRESS  default 0; 1 runs /usr/local/bin/f6-stress.sh after chroot
 """
 
 import importlib.util
@@ -67,11 +82,43 @@ MARKER_MOUNT = b"mount: status=0"
 MARKER_CHROOT = b"chroot: status=0"
 MARKER_SYSTEMD = b"systemd 262"
 MARKER_FALLBACK = b"F6A-OK"
+MARKER_SYSTEMD_BOOT = os.environ.get(
+    "F6_SYSTEMD_MARKER", "Startup finished in"
+).encode("ascii", "replace")
 
 SYSTEMCTL_COMMAND = "exec /usr/bin/systemctl --version"
 # The serial console echoes the command line, so the literal marker must not
 # appear in it: bash builds F6A-OK through a command substitution.
 BASH_COMMAND = 'exec /bin/bash -c "echo F6A-$(echo OK)"'
+
+SYSTEMD_RAW_COMMAND = "exec1 /usr/lib/systemd/systemd"
+# Container mode turns the fatal API mounts into no-ops (the kernel has no
+# working sysfs/cgroup2 target), while TERM=dumb avoids the XTGETTCAP query.
+# stdout/stderr of PID 1 go to the console so systemd logs are always visible.
+SYSTEMD_LAB_COMMAND = (
+    "exec1 /usr/bin/env container=docker SYSTEMD_COLORS=0 "
+    "SYSTEMD_LOG_TARGET=console SYSTEMD_LOG_LEVEL=info TERM=dumb "
+    "LD_PRELOAD=/usr/local/lib/f6-sysconf.so "
+    "/usr/lib/systemd/systemd"
+)
+STRESS_ROUNDS = os.environ.get("F6_STRESS_ROUNDS", "20")
+if not STRESS_ROUNDS.isdigit() or int(STRESS_ROUNDS) <= 0:
+    STRESS_ROUNDS = "20"
+# The rootfs script spots repeated loader/systemd starts; keep this argument
+# short because the interactive shell limits each argv entry to 128 bytes.
+STRESS_COMMAND = (
+    "exec /usr/bin/env F6_STRESS_ROUNDS={} "
+    "/bin/bash /usr/local/bin/f6-stress.sh".format(STRESS_ROUNDS)
+)
+SYSTEMD_FAILURES = (
+    b"Freezing execution.",
+    b"Failed to mount API filesystems.",
+    b"Detected unsupported legacy cgroup hierarchy",
+    b"Failed to allocate manager object.",
+    b"Exiting PID 1...",
+    b"error while loading shared libraries",
+    b"Kernel panic",
+)
 
 # (label, command, required marker) attempts in order. The first one proves a
 # real systemd binary from the rootfs runs; the second is the documented
@@ -80,10 +127,17 @@ ATTEMPTS = (
     ("systemctl", SYSTEMCTL_COMMAND, MARKER_SYSTEMD),
     ("bash", BASH_COMMAND, MARKER_FALLBACK),
 )
+SYSTEMD_RAW = os.environ.get("F6_SYSTEMD_RAW", "0") == "1"
 if os.environ.get("F6_SYSTEMD", "0") == "1":
     ATTEMPTS = (
-        ("systemd", "exec1 /usr/lib/systemd/systemd", b"systemd[1]:"),
+        (
+            "systemd",
+            SYSTEMD_RAW_COMMAND if SYSTEMD_RAW else SYSTEMD_LAB_COMMAND,
+            MARKER_SYSTEMD_BOOT,
+        ),
     )
+if os.environ.get("F6_STRESS", "0") == "1":
+    ATTEMPTS = (("stress", STRESS_COMMAND, b"F6-STRESS-OK"),)
 if os.environ.get("F6_DIRECT", "0") == "1":
     ATTEMPTS = tuple(
         (label, command.replace("exec ", "exec1 "), marker)
@@ -148,13 +202,17 @@ def build_command(qemu_path, ovmf_code, vars_tmp, esp, rootfs, accel, bus):
     return command
 
 
-def wait_for_result(driver, session, position, marker, description):
-    """Wait for `marker`, failing fast when the child exec finishes first.
+def wait_for_result(
+    driver, session, position, marker, description, fail_markers=()
+):
+    """Wait for `marker`, failing fast on child exit or a fatal output line.
 
     The interactive `exec` builtin runs the image in a child and prints
     ``exec: status=N``, so a loader or execve error does not leave QEMU
-    running until the global deadline. QemuSession is reused, including its
-    deadline and private pump helpers.
+    running until the global deadline. `fail_markers` covers PID-1 programs
+    such as systemd that never return but print a fatal diagnostic (a frozen
+    manager, a loader error or a kernel panic). QemuSession is reused,
+    including its deadline and private pump helpers.
     """
     status_pattern = b"exec: status="
     while True:
@@ -166,6 +224,22 @@ def wait_for_result(driver, session, position, marker, description):
         end = session.text.find(marker, position)
         if end >= 0:
             return end + len(marker)
+
+        for fail_marker in fail_markers:
+            fail_start = session.text.find(fail_marker, position)
+            if fail_start < 0:
+                continue
+            line_start = session.text._text.rfind(b"\n", position, fail_start)
+            line_start = position if line_start < 0 else line_start + 1
+            line_end = session.text.find(b"\n", fail_start)
+            if line_end < 0:
+                line_end = len(session.text._text)
+            line = bytes(session.text._text[line_start:line_end]).decode(
+                "utf-8", "replace"
+            )
+            session._fail(
+                "fatal marker before {}: {}".format(description, line)
+            )
 
         status_start = session.text.find(status_pattern, position)
         if status_start >= 0:
@@ -291,6 +365,23 @@ def run_attempt(
             bus == "virtio"
             and (session.text.find(b"kernel: ext4 ok", 0) >= 0 or session.text.find(b"kernel: ext4 mounted", 0) >= 0)
         )
+        systemd_lab = (
+            os.environ.get("F6_SYSTEMD", "0") == "1" and not SYSTEMD_RAW
+        )
+        stress = os.environ.get("F6_STRESS", "0") == "1"
+        if auto_mounted and (systemd_lab or stress):
+            # The boot path attaches the virtio image read-only. PID 1 needs
+            # to write /etc, /var and /run state, so detach it and mount the
+            # same superblock read-write through the shell mount builtin.
+            print("f6-rootfs-smoke: remounting /mnt read-write", flush=True)
+            session.send("umount /mnt", "umount /mnt")
+            end = session.wait_for(
+                b"umount: status=0", position, "umount status line"
+            )
+            position = session.wait_for(
+                driver.PROMPT, end, "shell prompt after umount"
+            )
+            auto_mounted = False
         if auto_mounted:
             print("f6-rootfs-smoke: virtio ext4 already mounted at /mnt", flush=True)
         else:
@@ -309,12 +400,41 @@ def run_attempt(
                 driver.PROMPT, end, "shell prompt after mount"
             )
 
+        if stress:
+            mounts = [("devtmpfs", "/mnt/dev", "devtmpfs")]
+            for source, target, fstype in mounts:
+                command = "mount {} {} {}".format(source, target, fstype)
+                print("f6-rootfs-smoke: " + command, flush=True)
+                session.send(command, command)
+                end = session.wait_for(
+                    b"mount: status=0", position, "mount status for " + target
+                )
+                position = session.wait_for(
+                    driver.PROMPT, end, "shell prompt after " + target
+                )
+
         if os.environ.get("F6_SYSTEMD", "0") == "1":
-            for source, target, fstype in (
+            mounts = [
                 ("proc", "/mnt/proc", "proc"),
                 ("sysfs", "/mnt/sys", "sysfs"),
-                ("devtmpfs", "/mnt/dev", "devtmpfs"),
-            ):
+            ]
+            if systemd_lab:
+                # The kernel's statx only advertises STATX_ATTR_MOUNT_ROOT
+                # for exact mount targets; systemd treats a successful probe
+                # without the attribute as fatal. Make the three mandatory
+                # inner mount points mounts so mount_one() skips them.
+                # /dev/shm is mounted before devtmpfs can hide its target:
+                # the path walker resolves exact mount targets first.
+                mounts += [
+                    ("cgroup2", "/mnt/sys/fs/cgroup", "cgroup2"),
+                    ("tmpfs", "/mnt/dev/shm", "tmpfs"),
+                    ("devpts", "/mnt/dev/pts", "devpts"),
+                    ("devtmpfs", "/mnt/dev", "devtmpfs"),
+                    ("tmpfs", "/mnt/run", "tmpfs"),
+                ]
+            else:
+                mounts.append(("devtmpfs", "/mnt/dev", "devtmpfs"))
+            for source, target, fstype in mounts:
                 command = "mount {} {} {}".format(source, target, fstype)
                 print("f6-rootfs-smoke: " + command, flush=True)
                 session.send(command, command)
@@ -339,7 +459,10 @@ def run_attempt(
             flush=True,
         )
         session.send(command_line, command_line)
-        if os.environ.get("F6_SYSTEMD", "0") == "1":
+        if os.environ.get("F6_SYSTEMD", "0") == "1" and SYSTEMD_RAW:
+            # Bare PID 1 (no container environment) queries terminfo with
+            # XTGETTCAP; answer "xterm" once so it does not wait for the
+            # timeout. Lab mode sets TERM=dumb and never sends the query.
             time.sleep(1.0)
             try:
                 session.proc.stdin.write(b"\x1bP1+r6E616D65=787465726d\x1b\\")
@@ -347,7 +470,14 @@ def run_attempt(
             except OSError:
                 pass
         wait_for_result(
-            driver, session, position, marker, "exec marker {!r}".format(marker)
+            driver,
+            session,
+            position,
+            marker,
+            "exec marker {!r}".format(marker),
+            SYSTEMD_FAILURES
+            if os.environ.get("F6_SYSTEMD", "0") == "1"
+            else (),
         )
         return True
     finally:
