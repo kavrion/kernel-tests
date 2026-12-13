@@ -15,7 +15,7 @@ matriz F0/L0 y el workflow, en [`../ci/README.md`](../ci/README.md).
 
 ## Tests de host
 
-El workspace suma 1749 tests de host (503 en `kernel`; `kernel-tests` no tiene
+El workspace suma 1769 tests de host (503 en `kernel`; `kernel-tests` no tiene
 tests de host propios): las pruebas de este repo son los smokes y la matriz.
 
 ## CI

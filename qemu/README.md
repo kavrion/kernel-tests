@@ -524,3 +524,13 @@ por tema:
 [gráficos](../docs/tecnica/03-smokes/02-graficos.md),
 [almacenamiento y red](../docs/tecnica/03-smokes/03-almacenamiento-y-red.md) y
 [ejecución y criterios](../docs/tecnica/03-smokes/04-ejecucion-y-criterios.md).
+
+## F6 rootfs Arch
+
+`f6-rootfs-smoke.py` monta `cache/f6/arch-rootfs.img` y prueba `chroot` + exec
+de binarios dinámicos (`systemctl --version`, bash). `F6_SYSTEMD=1` arranca
+`/usr/lib/systemd/systemd` como PID1 con el laboratorio de `cache/f6/`
+(`container=docker`, shim de sysconf, cgroup2 pre-montado); el marcador por
+defecto es `Startup finished in`. `F6_STRESS=1` ejecuta el estrés de librerías.
+Systemd llega a montar cgroup2; sigue bloqueado en `/init.scope`/O_PATH y en
+la falta de netlink/udev/logind.
