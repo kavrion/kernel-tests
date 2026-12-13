@@ -56,12 +56,16 @@ Environment:
     SERIAL_LOG optional path; defaults to <rootfs dir>/f6-rootfs-smoke.log
     F6_SYSTEMD default 0; 1 boots /usr/lib/systemd/systemd as PID 1
     F6_SYSTEMD_RAW default 0; 1 keeps the bare PID-1 command and no lab mounts
+    F6_SYSTEMD_LOG_LEVEL default info; systemd log level for the lab run
     F6_SYSTEMD_MARKER optional success marker (default "Startup finished in")
     F6_STRESS  default 0; 1 runs /usr/local/bin/f6-stress.sh after chroot
+    QEMU_EXTRA_ARGS optional extra QEMU arguments (for example ``-nic none``
+                or ``-trace enable=... -D file``); split with shlex
 """
 
 import importlib.util
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -85,6 +89,7 @@ MARKER_FALLBACK = b"F6A-OK"
 MARKER_SYSTEMD_BOOT = os.environ.get(
     "F6_SYSTEMD_MARKER", "Startup finished in"
 ).encode("ascii", "replace")
+SYSTEMD_LOG_LEVEL = os.environ.get("F6_SYSTEMD_LOG_LEVEL", "info")
 
 SYSTEMCTL_COMMAND = "exec /usr/bin/systemctl --version"
 # The serial console echoes the command line, so the literal marker must not
@@ -97,7 +102,7 @@ SYSTEMD_RAW_COMMAND = "exec1 /usr/lib/systemd/systemd"
 # stdout/stderr of PID 1 go to the console so systemd logs are always visible.
 SYSTEMD_LAB_COMMAND = (
     "exec1 /usr/bin/env container=docker SYSTEMD_COLORS=0 "
-    "SYSTEMD_LOG_TARGET=console SYSTEMD_LOG_LEVEL=info TERM=dumb "
+    f"SYSTEMD_LOG_TARGET=console SYSTEMD_LOG_LEVEL={SYSTEMD_LOG_LEVEL} TERM=dumb "
     "LD_PRELOAD=/usr/local/lib/f6-sysconf.so "
     "/usr/lib/systemd/systemd"
 )
@@ -199,6 +204,9 @@ def build_command(qemu_path, ovmf_code, vars_tmp, esp, rootfs, accel, bus):
         "none",
         "-no-reboot",
     ]
+    extra = os.environ.get("QEMU_EXTRA_ARGS", "").strip()
+    if extra:
+        command += shlex.split(extra)
     return command
 
 

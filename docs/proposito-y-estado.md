@@ -88,3 +88,9 @@ sin virtio-net) y `iommu-smoke.py` (F5: inventario ACPI/DMAR con y sin
 - [`matriz-y-variables.md`](matriz-y-variables.md): matriz, variables y
   criterios de ejecución.
 - [`../README.md`](../README.md): índice del repositorio.
+
+
+L3 systemd: el smoke `F6_SYSTEMD=1` alcanza `Reached target Multi-User
+System` y `Startup finished in ...`. Los servicios con sandbox y el login
+serie siguen bloqueados por capabilities/namespaces/seccomp y por los device
+units; el detalle vive en `kernel-meta/HANDOFF.md`.

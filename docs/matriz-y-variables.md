@@ -390,3 +390,20 @@ prompt siguiente.
 La matriz F0/L0 y el workflow de CI se detallan en
 [`operacion-y-reglas.md`](operacion-y-reglas.md#ci) y en
 [`../ci/README.md`](../ci/README.md).
+
+
+## Variables de los smokes F6/systemd
+
+| Variable | Efecto |
+|---|---|
+| `F6_SYSTEMD=1` | Arranca `/usr/lib/systemd/systemd` como PID 1 con el laboratorio de `cache/f6` (montajes, contenedor docker y shim). |
+| `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio. |
+| `F6_SYSTEMD_MARKER` | Marcador de éxito (por defecto `Startup finished in`). |
+| `F6_SYSTEMD_LOG_LEVEL` | Nivel de log de systemd (`info` por defecto; `debug` para diagnosticar). |
+| `F6_STRESS=1` | Ejecuta `/usr/local/bin/f6-stress.sh` tras el chroot; `F6_STRESS_ROUNDS` fija las rondas. |
+| `ROOTFS_BUS` | `virtio` (por defecto) o `nvme` para el disco del rootfs. |
+| `QEMU_EXTRA_ARGS` | Argumentos extra de QEMU separados con `shlex` (por ejemplo `-nic none` o `-gdb tcp::1234`). |
+
+El smoke `F6_SYSTEMD=1` alcanza `Multi-User System` con el kernel actual; los
+servicios con sandbox siguen fallando por capabilities/namespaces/seccomp y no
+hay login serie.
