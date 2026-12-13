@@ -55,6 +55,7 @@ DEFAULT_ACCEL = "tcg"
 ACPI_TABLES = re.compile(rb"kernel: acpi tables=([0-9]+) dsdt=(yes|no) ssdt=([0-9]+)")
 DMAR_UNITS = re.compile(rb"kernel: iommu dmar units=([0-9]+)")
 DMAR_NONE = b"kernel: iommu dmar none"
+REMAP_OK = b"kernel: iommu remap ok"
 BOOT_OK = b"kernel: boot ok"
 
 # Any of these means discovery or the boot path failed; the smoke must not
@@ -68,6 +69,7 @@ ERROR_MARKERS = (
     b"kernel: acpi root",
     b"kernel: acpi no root table",
     b"kernel: iommu error",
+    b"kernel: iommu remap error",
 )
 
 
@@ -143,6 +145,10 @@ def check_iommu_present(raw, failure_type):
         raise failure_type(
             "the DMAR table was parsed but contains no DRHD units"
         )
+    if REMAP_OK not in raw:
+        raise failure_type(
+            "intel-iommu is attached and DMAR parsed but translation was not enabled"
+        )
     return units
 
 
@@ -154,6 +160,10 @@ def check_iommu_absent(raw, failure_type):
             "a DMAR unit was detected without -device intel-iommu (units={})".format(
                 matches[-1].decode("ascii", "replace")
             )
+        )
+    if REMAP_OK in raw:
+        raise failure_type(
+            "translation was enabled without a DMAR unit"
         )
 
 

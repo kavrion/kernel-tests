@@ -164,20 +164,7 @@ fn parent(master: i64, slave: i64, pid: i64) -> ! {
             fail_raw(b"child", status);
         }
 
-        let mut fds = [PollFd {
-            fd: master as i32,
-            events: POLLIN,
-            revents: 0,
-        }];
-        let ready = sys_poll(&mut fds, 1, POLL_TIMEOUT_MS);
-        if ready < 0 {
-            fail(b"poll", ready);
-        }
         attempts += 1;
-        if ready == 0 || fds[0].revents & POLLIN == 0 {
-            continue;
-        }
-
         let read = sys_read(master, &mut received);
         if read < 0 {
             fail(b"read", read);

@@ -38,6 +38,7 @@ Environment:
 
 import importlib.util
 import os
+import re
 import shutil
 import signal
 import socket
@@ -69,6 +70,8 @@ FORBIDDEN = (
     (b"KERNEL PANIC", "kernel panic"),
     (b"kernel: panic", "kernel panic"),
 )
+MSIX_PATTERN = re.compile(rb"kernel: xhci msix=([01])")
+IRQ_PATTERN = re.compile(rb"kernel: xhci irq=([0-9]+)")
 
 
 def load_driver():
@@ -137,6 +140,47 @@ def check_forbidden(driver, session):
     for pattern, description in FORBIDDEN:
         if session.text.find(pattern, 0) >= 0:
             raise driver.Failure("forbidden {} appeared".format(description))
+
+
+def log_bytes(session):
+    """Return the filtered serial stream as bytes for regex parsing."""
+    return "\n".join(session.text.tail_lines(100000)).encode(
+        "utf-8", "replace"
+    )
+
+
+def check_msix(driver, session):
+    """Require MSI-X and an interrupt, unless the device lacks MSI-X.
+
+    QEMU xHCI normally exposes MSI-X via ``qemu-xhci``. When it does not, the
+    kernel logs ``kernel: xhci msix=0`` and this smoke documents the polling
+    degradation instead of failing the keyboard acceptance path.
+    """
+    raw = log_bytes(session)
+    matches = MSIX_PATTERN.findall(raw)
+    if not matches:
+        raise driver.Failure(
+            "missing 'kernel: xhci msix=N' line (init must log the MSI-X state)"
+        )
+    if matches[-1] != b"1":
+        print(
+            "xhci-input-smoke: warning: xHCI MSI-X is not exposed by this "
+            "device; the polling event ring remains authoritative",
+            flush=True,
+        )
+        return
+    irqs = IRQ_PATTERN.findall(raw)
+    if not irqs:
+        raise driver.Failure(
+            "MSI-X is enabled but 'kernel: xhci irq=N' is missing"
+        )
+    if int(irqs[-1]) == 0:
+        raise driver.Failure(
+            "MSI-X is enabled but no xHCI interrupt was delivered after sendkey"
+        )
+    print(
+        "xhci-input-smoke: msix irq={} ok".format(int(irqs[-1])), flush=True
+    )
 
 
 def run_smoke(
@@ -290,6 +334,7 @@ def run_smoke(
         session.wait_for(
             KERNEL_PROMPT, position, "kernel prompt after input"
         )
+        check_msix(driver, session)
         check_forbidden(driver, session)
     finally:
         if monitor is not None:

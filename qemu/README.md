@@ -100,16 +100,19 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 - `bash`, `timeout` y `grep` para `boot-smoke.sh` y `matrix-smoke.sh`.
 - `objcopy`/`objdump` (binutils) solo para `build-kbi.sh`.
 
-## KMA-M0
+## KMA-M1
 
-`kma-smoke.py [ESP_DIR]` arranca la ESP con QEMU/OVMF y exige tres marcadores
-en serie: `kernel: boot ok`, `kernel: kma init=0x4b4d41` y
-`kernel: kma exit=ok`. Falla si aparece `kernel: kma error`. No espera al
-prompt: el cargador se ejecuta después de paging/APs y antes de la primera
-sonda de driver.
+`kma-smoke.py [ESP_DIR]` arranca la ESP con QEMU/OVMF y exige
+`kernel: boot ok`, `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`,
+`kernel: kma imports=ok` y `kernel: kma tampered=rejected` (el fixture
+manipulado no debe cargar). Falla si aparece `kernel: kma error`,
+`imports error` o `tampered=accepted`. No espera al prompt: el
+cargador se ejecuta después de paging/APs y antes de la primera sonda.
 
-El fixture `repos/kernel-libs/kma/fixtures/demo.kmod` va embebido en el kernel y se
-regenera con `repos/kernel-libs/kma/fixtures/regenerate.sh`; no hay que copiarlo a la ESP.
+El fixture `repos/kernel-libs/kma/fixtures/demo.kmod` va embebido en el kernel;
+se firma con `cargo xtask kma-sign repos/kernel-libs/kma/fixtures/demo.kmod`
+(clave de desarrollo, `key_id 031520c1...`) y `demo-bad.kmod` es una copia con
+un byte de `.text` alterado. No hay que copiarlos a la ESP.
 Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg), `CPUS` (1),
 `TIMEOUT` (30) y `SERIAL_LOG`. Con `CPUS=4` valida el mismo camino con APs
 aparcadas.
@@ -119,7 +122,7 @@ python3 repos/kernel-tests/qemu/kma-smoke.py esp
 CPUS=4 TIMEOUT=40 python3 repos/kernel-tests/qemu/kma-smoke.py esp
 KMA=1 SMP=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
 # Matriz con el fallback e1000e (sin virtio-net)
-SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
+SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 IOMMU_IR=1 AML=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
 # Matriz focalizada con inventario ACPI/DMAR
 SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 SCREENSHOT=0 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
 ```
@@ -169,13 +172,13 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 |---|---|---|
 | `boot-smoke.sh` | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, procesos, `kernel> `. Acepta una ESP o una imagen; `CPUS` (1 por defecto) fija `-smp` e `INITRD_MODE=embedded|file` exige el log del initramfs KBI o del fichero. | No |
 | `kbi-smoke.sh` | Construye un KBI con `build-kbi.sh` y arranca una ESP que solo contiene `EFI/BOOT/BOOTX64.EFI` (sin `initramfs.cpio`), exigiendo `initrd: embedded size=` y `kernel: boot ok`. La matriz lo ejecuta con `KBI=1` (por defecto) y `KBI=0` lo omite. | No |
-| `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`), exige `kernel: ap parked=3` y ausencia de `ap error`/`ap timeout`, y después ejecuta `ls`, `cat /hello.txt` y `exit` para probar que el userland sigue vivo. | No |
+| `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`), exige `kernel: ap parked=3`, `kernel: ap online=3`, `kernel: ap ipi ok` y `kernel: tlb shootdown ok` (con CPUS=1 exige `online=0`), rechaza `ap error`/`ap timeout`/`ipi fail`/`shootdown fail` y ejecuta `ls`, `cat /hello.txt` y `exit`. | No |
 | `fbcon-smoke.py` | Vista previa F4.0 de la consola de framebuffer: exige `kernel: fbcon ok`, espera `kernel> `, ejecuta `clear` y `echo FBCON_PROBE_12345` y comprueba el marcador; con `FBCON=0` se omite con código 0. No muestrea píxeles: eso queda en los tests de `kernel-gfx` y en `cargo xtask screenshot`. | No |
 | `drm-smoke.py` | F4.1 `/dev/dri/card0` y dumb buffers: exige `kernel: drm ok`, `card0` en `ls /dev/dri`, ejecuta el builtin `drm` y comprueba `drm: version ok`, `dumb ok`, `map ok`, `flip ok` y `ok`; con `DRM=0` se omite con código 0. El fixture crea un dumb 256x128, lo mapea `MAP_SHARED`, rellena un patrón, hace `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y limpia con `RMFB`/`munmap`/`DESTROY_DUMB`. | No |
 | `gpu-smoke.py` | F4.1b moderno: arranca con `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los mismos marcadores del fixture `drm`; con `GPU=0` o sin `virtio-gpu-pci` en QEMU se omite con código 0. | No |
 | `compositor-smoke.py` | F4.3 presentación: arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: virtio-gpu ok`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok` y ejecuta el builtin `compositor`. El fixture enlaza el rlib real de `kernel-gfx`, compone terminal/editor/monitor en 640x400, copia la superficie al dumb buffer con `pitch / 4`, presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y relee píxeles del mapping. Marcadores: `compositor: drm ok`, `render ok`, `flip ok`, `ok` y `status=0`. Se omite con `COMPOSITOR=0`, sin `virtio-gpu-pci`, sin `python3` o si el cpio no lleva `bin/compositor`. | No |
 | `input-smoke.py` | F4.2b virtio-input: arranca con `virtio-keyboard-pci,disable-legacy=on` y monitor HMP, exige `kernel: virtio-input name=...`, ejecuta el builtin `input`, espera `input: name=`/`input: bits ok`, inyecta `sendkey a` y exige `input: key ok`, `input: ok` e `input: status=0`; con `INPUT=0` o sin `virtio-keyboard-pci` en QEMU se omite con código 0. | No |
-| `xhci-input-smoke.py` | F5 fallback xHCI: arranca con `qemu-xhci` + `usb-kbd` (sin virtio), exige `kernel: virtio-input none` y `kernel: xhci ready`, ejecuta el builtin `input` con `input: name=xhci-kbd`, inyecta `sendkey a` y exige `input: key ok`, `input: ok` e `input: status=0`; rechaza `kernel: xhci error`/`input: fail`. Con `XHCI=0` (por defecto), sin `python3`, sin ESP o sin `qemu-xhci`/`usb-kbd` se omite con código 0. | No |
+| `xhci-input-smoke.py` | F5 fallback xHCI: arranca con `qemu-xhci` + `usb-kbd` (sin virtio), exige `kernel: virtio-input none`, `kernel: xhci ready` y `kernel: xhci msix=1`, ejecuta el builtin `input` con `input: name=xhci-kbd`, inyecta `sendkey a` y exige `input: key ok`, `input: ok`, `input: status=0` y, si hay MSI-X, `xhci irq=N>0`; rechaza `kernel: xhci error`/`input: fail`. Con `XHCI=0` (por defecto), sin `python3`, sin ESP o sin `qemu-xhci`/`usb-kbd` se omite con código 0. | No |
 | `interactive-smoke.py` | Shell interactiva: `ls`, `cat`, `pid`, `fork`, `run`, `exit`; con `BUSYBOX=1`, `bb`, applets y `bsh`. | Opcional |
 | `ash-smoke.py` | Aceptación F1/F2: ash interactiva, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Sí (si falta, se omite con código 0) |
 | `signal-smoke.py` | `sig` (`rt_sigaction`/`rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (0x03) sobre ash. | Sí |
@@ -191,7 +194,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `dhcp-smoke.py` | Cliente DHCP del arranque sobre virtio-net legacy y el DHCP integrado de QEMU user-mode: espera el prompt y exige `kernel: dhcp lease ip=10.0.2.15 gw=... dns=<no vacío>`; después ejecuta `cat /etc/resolv.conf` y exige `nameserver` si el fichero existe. Con `DHCP_FALLBACK=1` arranca con `ipv4=off`, fuerza el timeout de la sonda y exige `kernel: dhcp fallback static`. | No |
 | `net-smoke.py` | UDP sobre virtio-net legacy y red user-mode (F3.2): `socket`, `bind` efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con ping/pong; exige `net: ok` y `net: status=0` y que el servidor reciba el datagrama. Requiere el puerto UDP 45678 libre. | No |
 | `tcp-smoke.py` | TCP cliente sobre virtio-net legacy y red user-mode (F3.2): `socket`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige `tcp: ok` y `tcp: status=0` y que el servidor reciba el `ping`. Requiere el puerto TCP 45679 libre. | No |
-| `e1000e-smoke.py` | Fallback e1000e (F5) sin virtio-net: arranca con `-netdev user,id=n0 -device e1000e,netdev=n0`, exige `kernel: virtio-net none`, `kernel: e1000e mac=... link=up`, `kernel: net device=e1000e`, lease DHCP `10.0.2.15`, `cat /etc/resolv.conf` con nameserver y el UDP echo del builtin `net`; rechaza `e1000e none/error`. Requiere el puerto UDP 45678 libre. La matriz lo activa con `E1000E=1` (por defecto 0). | No |
+| `e1000e-smoke.py` | Fallback e1000e (F5) sin virtio-net: arranca con `-netdev user,id=n0 -device e1000e,netdev=n0`, exige `kernel: virtio-net none`, `kernel: e1000e msix=1`, `kernel: e1000e mac=... link=up`, `kernel: e1000e irq=N` con N>0, `kernel: net device=e1000e`, lease DHCP `10.0.2.15`, `cat /etc/resolv.conf` con nameserver y el UDP echo del builtin `net`; rechaza `e1000e none/error`. Requiere el puerto UDP 45678 libre. La matriz lo activa con `E1000E=1` (por defecto 0). | No |
 | `tcp-server-smoke.py` | TCP servidor pasivo sobre virtio-net legacy y `hostfwd` de QEMU: el guest ejecuta `tcp-server` (`bind`/`listen`/`accept` bloqueante en `0.0.0.0:45679`), el host conecta a `127.0.0.1:45682` (hostfwd `45682->45679`), envía `hello\n` y exige `tcp-server: hello\n`; exige además `tcp-server: ok` y `tcp-server: status=0`. Requiere el puerto TCP 45682 libre. El puerto 45679 del guest es independiente del 45679 del host que usa `tcp-smoke.py`. | No |
 | `9p-smoke.py` | 9p read-write sobre virtio-9p legacy (F3.3-c): share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`, `bb stat -c %F` (`regular file`), fase RW (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate) y verificación del share en el host. | Sí (`bb` y `bb sh`; sin busybox falla) |
 | `persist-smoke.py` | Overlay persistente `/persist` sobre 9p (F3.4): dos arranques sobre el mismo share `host0`, escritura de `/persist/file.txt`, comprobación de `root/upper/file.txt` y `root/lower` en el host y lectura tras el reinicio; exige `kernel: persist overlay ok` en ambos arranques. | Sí (`bb sh`; la matriz lo omite si falta el fixture o `python3`) |
@@ -210,7 +213,10 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `ext4-smoke.py` | ext4 read-only sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | No |
 | `ext4-rw-smoke.py` | ext4 read-write sobre virtio-blk: imagen real de 16 MiB con `mkfs.ext4 -d`, el fixture estático `ext4rw` hace umount/remount RW, crea/escribe, `mkdir`, rename, append, `O_TRUNC`, hard link, symlink/readlink, unlink y rmdir; el host verifica con `debugfs` y `e2fsck -fn`. | No (fixture estático incluido en el initramfs; `debugfs`/`e2fsck` son opcionales para los checks de host) |
 | `nvme-smoke.py` | F5 NVMe real sobre QEMU: imagen ext4 de 16 MiB (`mkfs.ext4 -d`) como namespace de `-device nvme,serial=deadbeef,drive=...`; exige `kernel: nvme ready`, capacidad y `/dev/nvme0n1`, monta en `/mnt` con el builtin `mount`, hace `ls`/`cat`, `write` de un fichero nuevo, `sync`, `umount` y salida; el host valida el fichero con `debugfs` y `e2fsck -fn`. | No; se omite si falta `mkfs.ext4` o QEMU no tiene `nvme`; `debugfs`/`e2fsck` opcionales |
-| `iommu-smoke.py` | F5 inventario ACPI/DMAR: arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`; repite sin `intel-iommu` y acepta `iommu dmar none` o la ausencia de la línea. No programa el IOMMU: solo comprueba el parseo de DRHD/RMRR/ATSR. Con `IOMMU=0` (por defecto), sin `python3` o sin `intel-iommu` en QEMU se omite. | No |
+| `iommu-smoke.py` | F5 ACPI/DMAR + VT-d: arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: iommu remap ok`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`/`iommu remap error`; repite sin `intel-iommu` y acepta `iommu dmar none` o la ausencia de la línea. Con `IOMMU=0` (por defecto), sin `python3` o sin `intel-iommu` en QEMU se omite. | No |
+| `nvme-smoke.py` con `IOMMU_DEV=1` | Añade `-device intel-iommu` al arranque NVMe y exige `kernel: iommu remap ok` además de los marcadores NVMe/`nvme msix=1`/`irq>0`; la matriz lo ejecuta como `nvme+iommu` cuando `NVME=1` e `IOMMU=1`. | No |
+| `iommu-ir-smoke.py` | VT-d interrupt remapping: arranca con `intel-iommu,intremap=on,caching-mode=on` + e1000e y exige `iommu remap ok`, `iommu ir ok`, `iommu domains=N>0`, `e1000e msix=1` e `irq>0`; repite con `intremap=off` y exige que no aparezca `iommu ir`. La matriz lo activa con `IOMMU=1` e `IOMMU_IR=1`. | No |
+| `aml-poweroff-smoke.py` | F5 AML/power: exige `kernel: acpi aml objects=N s5=yes`, envía `poweroff`, espera `kernel: acpi poweroff` y que QEMU termine; rechaza `poweroff: ` y pánicos. La matriz lo activa con `AML=1` (por defecto 1). | No |
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
@@ -518,3 +524,13 @@ por tema:
 [gráficos](../docs/tecnica/03-smokes/02-graficos.md),
 [almacenamiento y red](../docs/tecnica/03-smokes/03-almacenamiento-y-red.md) y
 [ejecución y criterios](../docs/tecnica/03-smokes/04-ejecucion-y-criterios.md).
+
+## F6 rootfs Arch
+
+`f6-rootfs-smoke.py` monta `cache/f6/arch-rootfs.img` y prueba `chroot` + exec
+de binarios dinámicos (`systemctl --version`, bash). `F6_SYSTEMD=1` arranca
+`/usr/lib/systemd/systemd` como PID1 con el laboratorio de `cache/f6/`
+(`container=docker`, shim de sysconf, cgroup2 pre-montado); el marcador por
+defecto es `Startup finished in`. `F6_STRESS=1` ejecuta el estrés de librerías.
+Systemd llega a montar cgroup2; sigue bloqueado en `/init.scope`/O_PATH y en
+la falta de netlink/udev/logind.

@@ -416,7 +416,7 @@ bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **1516 tests** en el workspace (**503** en `kernel`;
+A fecha de este corte suma **1790 tests** en el workspace (**503** en `kernel`;
 `kernel-tests` no tiene tests de host propios). El recuento cambia con cada
 bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a
