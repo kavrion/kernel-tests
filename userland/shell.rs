@@ -775,7 +775,9 @@ fn input_builtin() {
 }
 
 fn run_fixture_builtin(name: &[u8], path: &[u8]) {
-    let arg0 = name;
+    let mut arg0 = [0u8; 32];
+    let len = name.len().min(arg0.len() - 1);
+    arg0[..len].copy_from_slice(&name[..len]);
     let argv: [u64; 2] = [arg0.as_ptr() as u64, 0];
     let pid = sys_fork();
     if pid < 0 {

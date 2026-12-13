@@ -174,6 +174,12 @@ fn parent(master: i64, slave: i64, pid: i64) -> ! {
             fail(b"poll", ready);
         }
         attempts += 1;
+        if occurrences == 0 && (attempts == 10 || attempts == 30) {
+            // Bash may finish its terminal setup after the first write and
+            // flush the input queue; retry until the interactive shell is
+            // actually reading the slave.
+            let _ = write_all(master, command);
+        }
         if ready == 0 || fds[0].revents & POLLIN == 0 {
             continue;
         }
