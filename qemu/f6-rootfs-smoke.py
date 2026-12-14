@@ -547,13 +547,14 @@ def run_attempt(
                 # for exact mount targets; systemd treats a successful probe
                 # without the attribute as fatal. Make the three mandatory
                 # inner mount points mounts so mount_one() skips them.
-                # /dev/shm is mounted before devtmpfs can hide its target:
-                # the path walker resolves exact mount targets first.
+                # devtmpfs provides the /dev/pts and /dev/shm mount points;
+                # mount it before its children so the overmount does not hide
+                # them (the table keeps only the visible mount).
                 mounts += [
                     ("cgroup2", "/mnt/sys/fs/cgroup", "cgroup2"),
-                    ("tmpfs", "/mnt/dev/shm", "tmpfs"),
-                    ("devpts", "/mnt/dev/pts", "devpts"),
                     ("devtmpfs", "/mnt/dev", "devtmpfs"),
+                    ("devpts", "/mnt/dev/pts", "devpts"),
+                    ("tmpfs", "/mnt/dev/shm", "tmpfs"),
                     ("tmpfs", "/mnt/run", "tmpfs"),
                 ]
             else:

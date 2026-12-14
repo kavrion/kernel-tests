@@ -415,13 +415,48 @@ host reescribe `TERM` y consulta al terminal el nombre (XTGETTCAP) y el tamaño
 respuesta, el `ppoll` de espera no expira y systemd se queda tras
 `ProtectSystem=auto selected`.
 
-El getty serie todavía no aparece: sin udev, `dev-ttyS0.device` recibe un job
-de arranque y systemd lo rechaza con `[UNSUPP] Starting of /dev/ttyS0
-unsupported.`; el drop-in `serial-getty@ttyS0.service.d` no se lee (el kernel
-devuelve `EBADF` al abrir los drop-ins de configuración) y el servicio falla
-con `[DEPEND] Dependency failed for Serial Getty on ttyS0.`. Al quitar
-`BindsTo=`/`After=` de la unidad base en una copia de laboratorio, el servicio
-llega a arrancar pero el spawn falla con `Failed to apply the starting ambient
-set: Invalid argument` porque `prctl(PR_CAP_AMBIENT, ...)` no está modelado
-(`EINVAL`). Con un shim que emula esas consultas, el siguiente bloqueo es
-`Failed to spawn executor: Function not implemented` (`clone3`, `ENOSYS`).
+El getty serie todavía no aparece. La causa inmediata de `[UNSUPP] Starting of
+/dev/ttyS0 unsupported.` no es la falta de udev, sino que systemd 262 sólo
+soporta unidades `.device` cuando `udev_available()` ve `/sys` escribible
+(`path_is_read_only_fs("/sys")`); `kernel/src/vfs.rs` monta sysfs forzando
+`MountFlags::RDONLY`, de modo que `fstatfs` publica `ST_RDONLY` y el job se
+rechaza con `-EOPNOTSUPP`. La misma condición explica
+`systemd-udevd-kernel.socket: ConditionPathIsReadWrite=/sys failed.`. El
+análisis completo y el cambio mínimo de montaje están en
+`kernel-fs/docs/tecnica/02-filesystems.md` §9; kernel-fs ya publica el mapa
+`/sys/dev/{char,block}/MAJ:MIN` que libudev usa para resolver `/dev/ttyS0` a
+partir de su `st_rdev`.
+
+Con `/sys` en read-write quedan varios bloqueos fuera de kernel-fs antes de
+que el device unit se active: el monitor de systemd se enlaza al grupo netlink
+2 (que `kernel-net` rechaza), `recvmsg` de netlink no entrega credenciales SCM
+(que libudev exige para aceptar un datagrama), los envíos unicast entre el
+manager y los workers de udevd se descartan y `udevadm trigger` recibe `EROFS`
+al escribir en `/sys/.../uevent` (el replay del inventario al enlazar el socket
+kernel cubre el coldplug de los dispositivos existentes). Además, para que
+systemd habilite el monitor de udev, `dev_is_devtmpfs()` debe encontrar `/dev`
+en `/proc/self/mountinfo`: hoy `statx` publica `MountPoint::id()` y mountinfo
+`index + 1`, y el remontaje de `/mnt` del propio script desplaza los valores.
+Hay que unificar esos IDs en `kernel/src/proc_backend.rs` (o en `statx`); sin
+ello el monitor queda en `MONITOR_GROUP_NONE`. Después,
+el arranque del getty sigue necesitando `prctl(PR_CAP_AMBIENT, ...)` y
+`clone3`: sin ellos el spawn falla con `Failed to apply the starting ambient
+set: Invalid argument` (`EINVAL`) y luego con `Failed to spawn executor:
+Function not implemented` (`ENOSYS`). Quitar `BindsTo=`/`After=` de la unidad
+base en una copia de laboratorio salta el device unit, pero no esos dos
+bloqueos.
+
+Verificación del device unit, una vez aplicado el cambio de montaje:
+
+1. `systemd-udevd-kernel.socket` y `systemd-udevd.service` ya no deben quedar
+   inactivos por `ConditionPathIsReadWrite=/sys`.
+2. `systemctl status dev-ttyS0.device` no debe mostrar `unsupported`; antes del
+   soporte del monitor quedará en `activating`/tentativa.
+3. `udevadm info -a /sys/class/tty/ttyS0` debe leer `dev`, `uevent` y
+   `subsystem`; `udevadm info /dev/ttyS0` debe resolver
+   `/sys/dev/char/4:64` sin `ENOENT`.
+4. Cuando el grupo 2 y las credenciales SCM estén soportados,
+   `systemctl show -p ActiveState dev-ttyS0.device` debe pasar a `active` y el
+   job de `serial-getty@ttyS0.service` debe arrancar.
+5. En el log no deben aparecer `[UNSUPP] Starting of /dev/ttyS0 unsupported`
+   ni `ConditionPathIsReadWrite=/sys failed`.
