@@ -397,13 +397,31 @@ La matriz F0/L0 y el workflow de CI se detallan en
 | Variable | Efecto |
 |---|---|
 | `F6_SYSTEMD=1` | Arranca `/usr/lib/systemd/systemd` como PID 1 con el laboratorio de `cache/f6` (montajes, contenedor docker y shim). |
-| `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio. |
+| `F6_SYSTEMD_NOCONTAINER=1` | Mantiene los pre-montajes pero ejecuta systemd sin `container=docker`; implica `F6_SYSTEMD=1`. |
+| `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio; tiene prioridad sobre `F6_SYSTEMD_NOCONTAINER`. |
+| `F6_SYSTEMD_TERM` | Valor de `TERM` del entorno de laboratorio (`dumb` por defecto). |
+| `F6_SYSTEMD_SHIM` | `1` (por defecto) precarga `/usr/local/lib/f6-sysconf.so`; `0` ejecuta sin shim. |
+| `F6_SYSTEMD_XTGETTCAP` | `auto` (por defecto) responde las consultas XTGETTCAP y CSI 18 de tamaño en los modos RAW/NOCONTAINER o con `TERM` distinto de `dumb`; `1` fuerza y `0` desactiva. |
 | `F6_SYSTEMD_MARKER` | Marcador de éxito (por defecto `Startup finished in`). |
 | `F6_SYSTEMD_LOG_LEVEL` | Nivel de log de systemd (`info` por defecto; `debug` para diagnosticar). |
 | `F6_STRESS=1` | Ejecuta `/usr/local/bin/f6-stress.sh` tras el chroot; `F6_STRESS_ROUNDS` fija las rondas. |
 | `ROOTFS_BUS` | `virtio` (por defecto) o `nvme` para el disco del rootfs. |
 | `QEMU_EXTRA_ARGS` | Argumentos extra de QEMU separados con `shlex` (por ejemplo `-nic none` o `-gdb tcp::1234`). |
 
-El smoke `F6_SYSTEMD=1` alcanza `Multi-User System` con el kernel actual; los
-servicios con sandbox siguen fallando por capabilities/namespaces/seccomp y no
-hay login serie.
+`F6_SYSTEMD_NOCONTAINER=1` alcanza `Multi-User System` con `Detected
+virtualization kvm` y `Startup finished in ...`. El arranque de systemd como
+host reescribe `TERM` y consulta al terminal el nombre (XTGETTCAP) y el tamaño
+(CSI 18 t); el smoke responde ambas consultas por la entrada serie. Sin esa
+respuesta, el `ppoll` de espera no expira y systemd se queda tras
+`ProtectSystem=auto selected`.
+
+El getty serie todavía no aparece: sin udev, `dev-ttyS0.device` recibe un job
+de arranque y systemd lo rechaza con `[UNSUPP] Starting of /dev/ttyS0
+unsupported.`; el drop-in `serial-getty@ttyS0.service.d` no se lee (el kernel
+devuelve `EBADF` al abrir los drop-ins de configuración) y el servicio falla
+con `[DEPEND] Dependency failed for Serial Getty on ttyS0.`. Al quitar
+`BindsTo=`/`After=` de la unidad base en una copia de laboratorio, el servicio
+llega a arrancar pero el spawn falla con `Failed to apply the starting ambient
+set: Invalid argument` porque `prctl(PR_CAP_AMBIENT, ...)` no está modelado
+(`EINVAL`). Con un shim que emula esas consultas, el siguiente bloqueo es
+`Failed to spawn executor: Function not implemented` (`clone3`, `ENOSYS`).

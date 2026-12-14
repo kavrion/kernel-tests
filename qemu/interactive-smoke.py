@@ -273,6 +273,9 @@ class QemuSession:
         self.deadline = deadline
         self.selector = selectors.DefaultSelector()
         self.text = AnsiFilter()
+        # Raw serial bytes before ANSI filtering. Terminal query responders
+        # need the exact escape sequences, which AnsiFilter removes.
+        self.raw = bytearray()
         self.stderr = bytearray()
         self.eof = set()
         self.serial_log = serial_log
@@ -294,6 +297,7 @@ class QemuSession:
                 pass
             return
         if key.data == "serial":
+            self.raw.extend(chunk)
             if self.serial_log is not None:
                 try:
                     self.serial_log.write(chunk)
