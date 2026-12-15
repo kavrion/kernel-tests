@@ -321,23 +321,33 @@ matriz.
 
 ## 13. Filemap (`filemap-smoke.py`)
 
-**Qué valida.** El Bloque 2 de F2 y los pins compartidos de F2.1. Espera
-`kernel> `, envía `filemap` y exige `filemap: ok` y `filemap: status=0` (en
-cualquier orden) más el prompt siguiente. El builtin hace `fork` +
+**Qué valida.** El Bloque 2 de F2, los pins compartidos de F2.1 y el
+`MAP_SHARED|PROT_WRITE` de tmpfs. Espera `kernel> `, envía `filemap` y exige
+`filemap: shared rw ok`, `filemap: ok` y `filemap: status=0` (en cualquier
+orden) más el prompt siguiente. El builtin hace `fork` +
 `execve("/bin/filemap")`; el fixture monta `/proc` si hace falta, mapea
 `/hello.txt` (tmpfs) con `PROT_READ|MAP_PRIVATE`, comprueba el prefijo
-`hello from tmpfs\n`, exige `EINVAL` para un `offset` no alineado y para
-`MAP_SHARED|PROT_WRITE`, y después mapea `/usr/bin/hello-dyn` desde el `CpioFs`
-montado en `/usr` con `PROT_READ|PROT_EXEC` y verifica el magic ELF.
+`hello from tmpfs\n` y exige `EINVAL` para un `offset` no alineado.
 
-Si hay `CpioFs`, además lee `PageCacheRefs:` de `/proc/meminfo`, comprueba que
-un `mmap` read-only añade un pin, que un `MAP_SHARED` read-only comparte el
-frame, que `mprotect` a `PROT_WRITE` sigue devolviendo `EINVAL`, que el hijo de
-`fork` hereda el pin compartido y que `munmap` lo libera; imprime
-`filemap: share ok` y el smoke lo exige cuando ve `filemap: cpio ok`. Si el
-fichero no existe (`ENOENT`), el fixture imprime `filemap: cpio skip`; el smoke
-lo acepta y lo registra en el log, de modo que el camino tmpfs se valida aunque
-el `CpioFs` aún no esté montado.
+Sobre `/hello.txt` (tmpfs, `shared_writable`), `mmap` con
+`PROT_READ|PROT_WRITE|MAP_SHARED` devuelve una dirección válida y comparte la
+página con un segundo `MAP_SHARED` de solo lectura; escribir por el primer
+mapping se ve en el segundo, `msync` acepta `MS_SYNC`, `MS_ASYNC` y
+`MS_ASYNC|MS_INVALIDATE` y escribe de vuelta al inodo mientras el mapping
+sigue vivo, `mprotect` RO->RW sobre el segundo mapping conserva el pin y la
+compartición, y el fixture restaura el contenido original antes de desmapear y
+escribir `filemap: shared rw ok`.
+
+Después mapea `/usr/bin/hello-dyn` desde el `CpioFs` montado en `/usr`: como
+ese inodo no es `shared_writable`, `MAP_SHARED|PROT_WRITE` y `mprotect` a
+`PROT_WRITE` sobre un `MAP_SHARED` de solo lectura siguen devolviendo `EINVAL`
+y un `MAP_PRIVATE` `PROT_READ|PROT_EXEC` verifica el magic ELF. Si hay
+`CpioFs`, además lee `PageCacheRefs:` de `/proc/meminfo`, comprueba que un
+`mmap` read-only añade un pin, que el hijo de `fork` hereda el pin compartido
+y que `munmap` lo libera; imprime `filemap: share ok` y el smoke lo exige
+cuando ve `filemap: cpio ok`. Si el fichero no existe (`ENOENT`), el fixture
+imprime `filemap: cpio skip`; el smoke lo acepta y lo registra en el log, de
+modo que el camino tmpfs se valida aunque el `CpioFs` aún no esté montado.
 
 El padre cosecha con `wait4(WNOHANG)` + `sched_yield` e imprime
 `filemap: status=0`; si el fixture muere por señal añade `raw=<status>`.

@@ -55,9 +55,11 @@ integrados y se conservan como registro de la fase.
     verde con el soporte de `kernel-core::user_space` y las VMAs de `kernel`).
 17. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
     `userland/filemap.rs` y `qemu/filemap-smoke.py` (integrado con
-    `FILEMAP=1`; acepta `filemap: cpio skip` hasta que el kernel monte el
-    initramfs en `/usr`), con la closure dinámica mínima de `cache/rootfs`
-    empaquetada por `userland/build.sh`.
+    `FILEMAP=1`; valida `MAP_SHARED|PROT_WRITE` en tmpfs con writeback/`msync`
+    y `mprotect` RO->RW mediante `filemap: shared rw ok`, y acepta
+    `filemap: cpio skip` si el kernel no monta el initramfs en `/usr`), con la
+    closure dinámica mínima de `cache/rootfs` empaquetada por
+    `userland/build.sh`.
 18. Test e2e del Bloque 3 integrado: builtin `dyn` en `userland/shell.rs`,
     `qemu/dyn-smoke.py` (`DYN=1`) y preflight del `initramfs.cpio` para exigir
     `hello-dyn` y `ld-linux`.

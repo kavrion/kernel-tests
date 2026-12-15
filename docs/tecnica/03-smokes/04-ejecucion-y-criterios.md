@@ -37,7 +37,7 @@ su script; este catálogo resume el contrato y los marcadores.
 | preempt | `preempt-smoke.py` | `PREEMPT` | Preempción por timer de un bucle de ring 3 sin syscalls. | Nada. |
 | fpu | `fpu-smoke.py` | `FPU` | Estado FPU/SSE2 por tarea. | Nada. |
 | high | `high-smoke.py` | `HIGH` | Región alta (base de 64 GiB, 256 MiB), W^X, `EFAULT` y `SIGSEGV`. | Nada. |
-| filemap | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs y `CpioFs`; pins compartidos. | Nada obligatorio; acepta `filemap: cpio skip`. |
+| filemap | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `CpioFs`; pins compartidos. | Nada obligatorio; acepta `filemap: cpio skip`. |
 | fsmeta | `fsmeta-smoke.py` | `FSMETA` | Metadatos F3.1-a: symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; mkdir en preparación y rmdir sin check explícito. | Fixture busybox con applets de metadatos; sin él falla. |
 | fsat | `fsat-smoke.py` | `FSAT` | `*at` con `dirfd` real: `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; `EBADF`/`ENOTDIR` y ruta absoluta con fd inválido. | Nada; `bin/fsat` se empaqueta siempre. |
 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | xattrs por fd y por ruta, `XATTR_CREATE`/`REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; `bin/xattrflock` se empaqueta siempre. |

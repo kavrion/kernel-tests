@@ -47,6 +47,7 @@ sustantivo, separado por responsabilidad:
 | [`ejecucion.md`](ejecucion.md) | Comandos de la matriz y de cada smoke, desde el workspace y desde `kernel-tests`. |
 | [`operacion-y-reglas.md`](operacion-y-reglas.md) | Reglas, tests de host y enlaces de CI. |
 | [`licencia.md`](licencia.md) | Licencia dual y atribución. |
+| [`login-serie.md`](login-serie.md) | Mapa del rootfs/PAM/NSS, huecos y verificación planificada de `serial-getty@ttyS0`; cobertura XTGETTCAP en modo no-contenedor y comandos exactos. |
 
 ### Estructura de la documentación técnica
 
@@ -101,7 +102,7 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | `poll`/`ppoll` y `epoll` básico | Integrado. | `poll-smoke.py`. |
 | Scheduler preemptivo y FPU/SSE2 por tarea | Integrado. | `preempt-smoke.py`, `fpu-smoke.py`. |
 | Región alta de usuario, VMAs y `SIGSEGV` | Integrado. | `high-smoke.py`. |
-| Page cache, `CpioFs` y `mmap` file-backed | Integrado; pins compartidos validados con `/proc/meminfo`. | `filemap-smoke.py`. |
+| Page cache, `CpioFs` y `mmap` file-backed | Integrado; `MAP_SHARED\|PROT_WRITE` en tmpfs con writeback/`msync` y `mprotect` RO->RW, y pins compartidos validados con `/proc/meminfo`. | `filemap-smoke.py`. |
 | Cargador dinámico y `ld.so` | Integrado. | `dyn-smoke.py`. |
 | bash y coreutils dinámicos | Integrado. | `bash-smoke.py`. |
 | PTY, `/dev/pts` y `bash -i` | Integrado. | `pty-smoke.py`. |
@@ -211,7 +212,7 @@ Convención de comandos:
 | `/bin/spin` | `preempt-smoke.py` | `PREEMPT` | La IRQ 32 desaloja un bucle de ring 3 sin syscalls; exige `kernel: preempt `. | Nada. | `python3 repos/kernel-tests/qemu/preempt-smoke.py esp` |
 | `/bin/fpu` | `fpu-smoke.py` | `FPU` | XMM0..XMM7 sobreviven a 1000 `sched_yield` y a la preempción; SSE2 por tarea. | Nada. | `python3 repos/kernel-tests/qemu/fpu-smoke.py esp` |
 | `/bin/highmem` | `high-smoke.py` | `HIGH` | Región alta en la base de 64 GiB con 256 MiB de tamaño, `mmap` anónimo, W^X, `mprotect`/`munmap`, `EFAULT`, `SIGSEGV` y `MAP_FIXED`. | Nada. | `python3 repos/kernel-tests/qemu/high-smoke.py esp` |
-| `/bin/filemap` y, si existe, la closure de `cache/rootfs` | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs y `CpioFs`; `EINVAL` por offset y por `MAP_SHARED` con `PROT_WRITE`; pins compartidos con `/proc/meminfo` y `filemap: share ok`; acepta `filemap: cpio skip`. | Nada obligatorio; sin `CpioFs` solo valida tmpfs. | `python3 repos/kernel-tests/qemu/filemap-smoke.py esp` |
+| `/bin/filemap` y, si existe, la closure de `cache/rootfs` | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, writeback con `msync` y `mprotect` RO->RW) y `CpioFs` (donde `MAP_SHARED\|PROT_WRITE` y `mprotect` RO->RW siguen `EINVAL`); `EINVAL` por offset no alineado; pins compartidos con `/proc/meminfo` y `filemap: share ok`; exige `filemap: shared rw ok`; acepta `filemap: cpio skip`. | Nada obligatorio; sin `CpioFs` solo valida tmpfs. | `python3 repos/kernel-tests/qemu/filemap-smoke.py esp` |
 | busybox con applets de metadatos (`rm`, `mkdir`, `dd`, `ln`, `mv`, `chmod`, `chown`, `stat`, `readlink`, `touch`) | `fsmeta-smoke.py` | `FSMETA` | Symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; exige `600:1000:1000:2`, `symbolic link`, destino `a` y mtime `1234567890`; `mkdir` en preparación y `rmdir` sin check explícito. | Fixture busybox y applets; no se omite si faltan. | `python3 repos/kernel-tests/qemu/fsmeta-smoke.py esp` |
 | `/bin/fsat` | `fsat-smoke.py` | `FSAT` | `openat`/`newfstatat`/`mkdirat`/`symlinkat`/`readlinkat`/`linkat`/`renameat`/`fchmodat`/`fchownat`/`utimensat`/`unlinkat` relativos a un `dirfd` real; `EBADF`, `ENOTDIR` y ruta absoluta con `dirfd` inválido. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
 | `/bin/xattrflock` | `xattrflock-smoke.py` | `XATTRFLOCK` | `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta; `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/xattrflock-smoke.py esp` |

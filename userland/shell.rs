@@ -479,7 +479,9 @@ fn job_builtin() {
 ///
 /// The fixture validates file-backed `mmap` on tmpfs (`/hello.txt`) and on the
 /// initramfs `CpioFs` mounted on `/usr` (`/usr/bin/hello-dyn`), including the
-/// `EINVAL` cases for an unaligned offset and a writable `MAP_SHARED` mapping.
+/// `EINVAL` case for an unaligned offset, writable `MAP_SHARED` with `msync`
+/// and `mprotect` RO->RW on tmpfs (`shared_writable`), and `EINVAL` for
+/// writable `MAP_SHARED`/`mprotect` on the CpioFs inode.
 /// The parent polls with `wait4(WNOHANG)` + `sched_yield` and prints the
 /// decoded exit status as `filemap: status=<code>`; when the child is killed
 /// by a signal the raw wait status is appended so the smoke can tell that

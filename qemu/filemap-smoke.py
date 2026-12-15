@@ -3,12 +3,17 @@
 
 Boots the staged ESP with QEMU/OVMF, waits for the userland shell prompt and
 runs the `filemap` builtin. The builtin forks `/bin/filemap`, which validates
-file-backed `mmap` on tmpfs (`/hello.txt`), the `EINVAL` cases for an unaligned
-file offset and a writable `MAP_SHARED` mapping, and the initramfs `CpioFs`
-mounted on `/usr` (`/usr/bin/hello-dyn`). When the CpioFs mapping exists it
-also validates shared page-cache pins across `fork` using `/proc/meminfo` and
-prints `filemap: share ok`. The fixture prints `filemap: ok`; the parent reaps
-it and prints `filemap: status=0`.
+file-backed `mmap` on tmpfs (`/hello.txt`): read-only mapping, the `EINVAL`
+case for an unaligned file offset, a writable `MAP_SHARED` mapping over the
+tmpfs `shared_writable` inode, sharing with a second `MAP_SHARED` mapping,
+`msync` with valid flags and writeback to the inode, and `mprotect` RO->RW over
+a shared tmpfs VMA. A writable `MAP_SHARED` mapping over the initramfs
+`CpioFs` mounted on `/usr` (`/usr/bin/hello-dyn`) still returns `EINVAL`, as
+does its `mprotect` RO->RW. When the CpioFs mapping exists the fixture also
+validates shared page-cache pins across `fork` using `/proc/meminfo` and prints
+`filemap: share ok`. The fixture prints `filemap: shared rw ok` after the tmpfs
+shared checks and `filemap: ok` after all checks; the parent reaps it and
+prints `filemap: status=0`.
 
 When the kernel has no `CpioFs` mount yet, `/usr/bin/hello-dyn` reports ENOENT
 and the fixture prints `filemap: cpio skip` and keeps going. This is accepted
@@ -50,12 +55,19 @@ DEFAULT_ACCEL = "tcg"
 
 KERNEL_PROMPT = b"kernel> "
 CPIO_SKIP = b"filemap: cpio skip\n"
+SHARED_RW_OK = b"filemap: shared rw ok\n"
 SHARE_OK = b"filemap: share ok\n"
 
-# The fixture prints the success marker after all checks pass; the shell then
-# reaps it and reports the decoded status. The newline keeps a signaled child
-# (`filemap: status=<code> raw=<status>`) from matching as a normal exit.
+# The fixture prints the shared tmpfs marker after the writable MAP_SHARED,
+# msync and mprotect checks, and the success marker after all checks pass; the
+# shell then reaps it and reports the decoded status. The newline keeps a
+# signaled child (`filemap: status=<code> raw=<status>`) from matching as a
+# normal exit.
 FILEMAP_MARKERS = (
+    (
+        SHARED_RW_OK,
+        "shared writable tmpfs marker ('filemap: shared rw ok')",
+    ),
     (b"filemap: ok\n", "filemap success marker ('filemap: ok')"),
     (b"filemap: status=0\n", "reaped status ('filemap: status=0')"),
 )
@@ -196,6 +208,12 @@ def run_smoke(
         position = max(ends)
         end = session.wait_for(
             KERNEL_PROMPT, position, "kernel prompt after filemap"
+        )
+
+        print(
+            "filemap-smoke: shared rw ok "
+            "(mmap RW, sharing, msync, mprotect RO->RW)",
+            flush=True,
         )
 
         # The CpioFs mount is optional for this smoke: record the skip and
