@@ -40,7 +40,7 @@ sustantivo, separado por responsabilidad:
 |---|---|
 | [`proposito-y-estado.md`](proposito-y-estado.md) | Propósito, encaje en el workspace, niveles L0-L4 y estado. |
 | [`smokes-arranque-y-shell.md`](smokes-arranque-y-shell.md) | Arranque UEFI/KBI/KMA, shell, busybox, ash, señales, poll, preempt, FPU, memoria de usuario, loader dinámico, bash, PTY, job control y pthread. |
-| [`smokes-graficos.md`](smokes-graficos.md) | fbcon, DRM, virtio-gpu, virtio-input y compositor. |
+| [`smokes-graficos.md`](smokes-graficos.md) | fbcon, DRM, virtio-gpu, virtio-input, compositor, Mesa llvmpipe y Wayland genérico (estado y bloqueos). |
 | [`smokes-almacenamiento-y-red.md`](smokes-almacenamiento-y-red.md) | virtio-blk/rng, ext4, particiones, overlay, metadatos, red virtual, 9p, `xpm` y persistencia. |
 | [`fixtures-y-userland.md`](fixtures-y-userland.md) | Fixture pthread, closure dinámica de `build.sh`, builtin `run` y syscalls del smoke interactivo. |
 | [`matriz-y-variables.md`](matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables, timeouts y logs. |
@@ -60,7 +60,7 @@ así:
 | [`tecnica/01-piramide-y-objetivos.md`](tecnica/01-piramide-y-objetivos.md) | Propósito, estado, pirámide y criterios generales. |
 | [`tecnica/02-qemu-y-sesiones.md`](tecnica/02-qemu-y-sesiones.md) | QEMU/OVMF, arranque, driver de consola y depuración. |
 | [`tecnica/03-smokes.md`](tecnica/03-smokes.md) | Índice del catálogo de fixtures y smokes; el detalle está en `tecnica/03-smokes/`. |
-| [`tecnica/03-smokes/`](tecnica/03-smokes/) | Subpáginas del catálogo: arranque/shell, gráficos, almacenamiento/red y ejecución/criterios. |
+| [`tecnica/03-smokes/`](tecnica/03-smokes/) | Subpáginas del catálogo: arranque/shell, gráficos, almacenamiento/red, ejecución/criterios, red/seguridad/consola (Secure Boot y TPM) y [`06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md) (Mesa llvmpipe y Wayland genérico). |
 | [`tecnica/04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) | Matriz, variables, timeouts, logs y criterios verdes. |
 | [`tecnica/05-abi-graficos-estres.md`](tecnica/05-abi-graficos-estres.md) | ABI, gráficos e2e y estrés/fuzz. |
 | [`tecnica/06-ci-y-release.md`](tecnica/06-ci-y-release.md) | CI, criterio de merge y puertas de release. |
@@ -129,6 +129,10 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | virtio-gpu moderno sobre `/dev/dri/card0` | Integrado (F4.1b) y smoke en la matriz (`GPU=1`); se omite si QEMU no anuncia `virtio-gpu-pci`. | `gpu-smoke.py`. |
 | virtio-input y `/dev/input/event0` con lectura, `poll` e ioctls evdev | Integrado (F4.2b) y smoke en la matriz (`INPUT=1`); se omite si QEMU no anuncia `virtio-keyboard-pci`. | `input-smoke.py`. |
 | Compositor de usuario y presentación por DRM dumb buffer | Integrado (F4.3) y smoke en la matriz (`COMPOSITOR=1`); enlaza el rlib de `kernel-gfx`, compone 640x400 y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`; se omite sin `virtio-gpu-pci`, `python3` o `bin/compositor`. | `compositor-smoke.py`. |
+| Mesa llvmpipe / EGL/GLES sobre rootfs F6 | Script y probe listos; falla en el kernel actual por la ventana de VA de 256 MiB y `MAX_VMAS = 256`. No cableado en la matriz (`MESA` pendiente). | `mesa-smoke.py` (log `cache/f6/logs/mesa-smoke.log`). |
+| Wayland genérico (logind, seat, systemd --user, D-Bus, weston headless, wl_shm) | Script y probe listos; falla por VA/VMA, `rt_sigtimedwait`/`kcmp`, opciones tmpfs de `fsconfig` pendientes de aplicar en `kernel` y el nodo pathname de `AF_UNIX`. No cableado en la matriz (`WAYLAND` pendiente). | `wayland-smoke.py` (log `cache/f6/logs/wayland-smoke.log`). |
+| Secure Boot (OVMF secboot + claves locales) | Positivo y negativo verificados en el laboratorio con herramientas locales bajo `cache/tools`; no cableado en la matriz (`SECUREBOOT` pendiente). | `secureboot-smoke.py` (logs `cache/sb/logs/`). |
+| TPM 2.0 (firmware/ACPI con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB y uso del TPM por OVMF verificados; el driver TPM del kernel sigue pendiente (`kernel-packaging/docs/tpm2-diseno.md`). No cableado en la matriz (`TPM` pendiente). | `tpm-smoke.py` (logs `cache/sb/logs/`). |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
 PTY (`SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED`, `SIGWINCH`, `jobs`, `bg`,
@@ -236,6 +240,10 @@ Convención de comandos:
 | Dos imágenes de 32 MiB: MBR y GPT con ext4 en la primera partición | `partition-smoke.py` | `PARTITION` | Tabla MBR/GPT, geometría, magic ext4, montaje de la primera partición en `/mnt`, lectura y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; sin ellos se omite. Busybox es opcional: sin él se omiten los checks de `/dev/vda1`. | `python3 repos/kernel-tests/qemu/partition-smoke.py esp` |
 | Demo overlay del kernel + busybox | `overlay-smoke.py` | `OVERLAY` | Lower `hello.txt`/`dir`, copy-up con `echo >`, symlink/readlink/`stat %F`, chmod 640, chown 1000:1000, `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link con `nlink` 2→1 y `cat`, rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (ENOENT). | Fixture busybox (`bb sh` y applet `setfattr`); no usa loop ni root. | `python3 repos/kernel-tests/qemu/overlay-smoke.py esp` |
 | Framebuffer de la ESP | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8 por canal. | `cargo`, QEMU/OVMF; siempre usa `esp/`. | `cargo xtask screenshot` |
+| Rootfs F6 (`cache/f6/arch-rootfs.img`) y probes del laboratorio | `mesa-smoke.py` | **`MESA` pendiente de cablear** | EGL/GLES llvmpipe: `mesa-probe: OK`, `mesa-lab: OK`; bloqueo actual: VA de 256 MiB y `MAX_VMAS=256`. | QEMU/OVMF, `cache/f6/arch-rootfs.img` (2 GiB), KVM recomendado; `ROOTFS_BUS=virtio` o `nvme`. | `python3 repos/kernel-tests/qemu/mesa-smoke.py esp` |
+| Rootfs F6 y systemd 262 de laboratorio | `wayland-smoke.py` | **`WAYLAND` pendiente de cablear** | `logind`/`seat0`, `systemd --user`, D-Bus de usuario, `XDG_RUNTIME_DIR`, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; marcadores `WLCHK-*=ok`. | Imagen F6, `virtio-gpu-pci`/teclado/ratón (opcional `WAYLAND_SMOKE_DEVICES=0`) y shim (`WAYLAND_SMOKE_SHIM=0`). | `python3 repos/kernel-tests/qemu/wayland-smoke.py esp` |
+| ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | **`SECUREBOOT` pendiente de cablear** | PE sin firmar rechazado, PE firmado y KBI firmado arrancan a userland; `sbverify` acepta/rechaza correctamente. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
+| OVMF + `swtpm` (`tpm-crb`) | `tpm-smoke.py` | **`TPM` pendiente de cablear** | ACPI TPM2 CRB leída por QMP, comandos TPM2 en `swtpm` y ausencia de driver TPM en el kernel; logs en `cache/sb/logs/`. | `swtpm`, OVMF, QEMU; `TPM_STRICT=1`/`TPM_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/tpm-smoke.py esp` |
 
 `userland/hello.rs` es el fixture de compatibilidad con `int 0x80`; no tiene smoke de consola propio: `build.sh` lo compila y valida entry, segmentos y `.bss`.
 
@@ -306,6 +314,13 @@ Variables de control:
   `xpm-smoke.py`/`xpm-net-smoke.py`
   usan 240 cuando no se define, aunque la matriz les pasa su `TIMEOUT`).
 - `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`: binario y firmware alternativos.
+- **No cableados en la matriz (wave-1)**: `MESA`, `WAYLAND`, `SECUREBOOT` y
+  `TPM` no existen todavía en `matrix-smoke.sh`; `mesa-smoke.py`,
+  `wayland-smoke.py`, `secureboot-smoke.py` y `tpm-smoke.py` se ejecutan a mano
+  y el cableado queda pendiente. Sus variables propias están en
+  `qemu/README.md` y en
+  [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)
+  y [`tecnica/03-smokes/05-red-seguridad-consola.md`](tecnica/03-smokes/05-red-seguridad-consola.md).
 
 Tiempos orientativos en una máquina de desarrollo (no son un contrato):
 
@@ -340,6 +355,10 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
   `overlay-smoke: OK`
 - `screenshot: OK`
 - `matrix-smoke: OK` para la matriz completa.
+- Smokes de laboratorio (manuales, fuera de la matriz): `mesa-smoke: OK`,
+  `wayland-smoke: OK`, `secureboot-smoke: OK` y `tpm-smoke: OK (firmware TPM2
+  CRB verified; kernel TPM driver absent ...)`; los cuatro pueden salir con
+  `SKIP` y código 0 si faltan sus prerrequisitos (strict con `*_STRICT=1`).
 
 Los marcadores de cada prueba están en su script y en `qemu/README.md`. Un fallo
 sale con código distinto de 0 y no debe considerarse verde aunque el log
@@ -441,6 +460,18 @@ son los smokes de `qemu/` y la matriz.
 
 Límites actuales de la cobertura:
 
+- **Smokes de laboratorio wave-1**: `mesa-smoke.py`, `wayland-smoke.py`,
+  `secureboot-smoke.py` y `tpm-smoke.py` están documentados en
+  [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)
+  y [`tecnica/03-smokes/05-red-seguridad-consola.md`](tecnica/03-smokes/05-red-seguridad-consola.md),
+  pero **no están cableados en `matrix-smoke.sh`** (`MESA`, `WAYLAND`,
+  `SECUREBOOT`, `TPM` pendientes). Mesa/Wayland siguen bloqueados en el kernel
+  actual por la ventana de VA de 256 MiB, `MAX_VMAS = 256`,
+  `rt_sigtimedwait`/`kcmp`, las opciones `tmpfs mode=`/`size=` en la ruta
+  `fsconfig` pendientes de aplicar en `kernel` (ya implementadas en `kernel-fs`
+  y aplicadas en el montaje clásico) y el nodo pathname de `AF_UNIX`. Secure Boot está verificado en positivo/negativo; TPM verifica
+  firmware/ACPI TPM2 con `swtpm` y el driver TPM del kernel sigue pendiente
+  (`repos/kernel-packaging/docs/tpm2-diseno.md`).
 - `SIGSTOP`/`SIGTSTP`/`SIGCONT` están cubiertos por `job-smoke.py` y
   `ptyjob-smoke.py`; `signal-smoke.py` sigue centrado en `SIGINT`, `SIGTERM`,
   `SIGUSR1` y Ctrl-C, no en la suspensión. `ptyjob` no envía Ctrl-C.
@@ -459,8 +490,9 @@ Límites actuales de la cobertura:
   omite si falta el fixture.
 - No hay XSAVE/AVX: el fixture FPU usa solo XMM/SSE2 y una instrucción AVX
   provoca `#UD`.
-- `epoll` es básico: sin `epoll_create`, `EPOLLET`, `EPOLLONESHOT`, `eventfd` ni
-  anidamiento; `ppoll` ignora la máscara de señales.
+- `epoll` soporta `EPOLLET` (por registro) y `EPOLLONESHOT` (rearme por
+  `EPOLL_CTL_MOD`); faltan `epoll_create`, `EPOLLEXCLUSIVE` y anidamiento;
+  `ppoll` ignora la máscara de señales.
 - El job control de PTY de F2.1 está cubierto (`job` y `ptyjob`); `/dev/tty`
   por PTY, `rseq` y `pselect` completos siguen pendientes.
 - La red de F3.2 es local y estática: red user-mode de QEMU, `10.0.2.15/24` con

@@ -32,7 +32,7 @@ Set ``F6_SYSTEMD_NOCONTAINER=1`` to keep the same pre-mounts but drop
 ``container=docker``, so systemd runs as a host init and starts device units
 such as ``dev-ttyS0.device`` and ``serial-getty@ttyS0`` (this flag implies
 ``F6_SYSTEMD=1``). ``F6_SYSTEMD_TERM`` (default ``dumb``) and
-``F6_SYSTEMD_SHIM`` (default ``1``, preloads
+``F6_SYSTEMD_SHIM`` (default ``0``; ``1`` preloads
 ``/usr/local/lib/f6-sysconf.so``) tune the environment, and
 ``F6_SYSTEMD_XTGETTCAP`` (``auto``, ``0`` or ``1``) controls the terminal
 capability replies injected on the serial console (XTGETTCAP name and the CSI
@@ -70,7 +70,7 @@ Environment:
                 container=docker (implies F6_SYSTEMD=1)
     F6_SYSTEMD_RAW default 0; 1 keeps the bare PID-1 command and no lab mounts
     F6_SYSTEMD_TERM default dumb; TERM value for the lab environment
-    F6_SYSTEMD_SHIM default 1; 1 preloads /usr/local/lib/f6-sysconf.so
+    F6_SYSTEMD_SHIM default 0; 1 preloads /usr/local/lib/f6-sysconf.so
     F6_SYSTEMD_XTGETTCAP default auto; auto answers the terminal name and
                 text-area size probes in RAW and NOCONTAINER boots and when
                 TERM is not dumb; 1 forces it, 0 disables it
@@ -118,7 +118,7 @@ SYSTEMD_MODE = (
     os.environ.get("F6_SYSTEMD", "0") == "1" or SYSTEMD_NOCONTAINER
 )
 SYSTEMD_TERM = os.environ.get("F6_SYSTEMD_TERM", "dumb")
-SYSTEMD_SHIM = os.environ.get("F6_SYSTEMD_SHIM", "1") == "1"
+SYSTEMD_SHIM = os.environ.get("F6_SYSTEMD_SHIM", "0") == "1"
 _TERM_CHARS = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 )

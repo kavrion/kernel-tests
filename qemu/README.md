@@ -99,6 +99,58 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   con un aviso.
 - `bash`, `timeout` y `grep` para `boot-smoke.sh` y `matrix-smoke.sh`.
 - `objcopy`/`objdump` (binutils) solo para `build-kbi.sh`.
+- `cache/f6/arch-rootfs.img` (rootfs Arch de laboratorio F6, 2 GiB, con Mesa
+  26.3.1/llvmpipe, libdrm, Wayland, weston, libinput/seatd, systemd 262 y los
+  probes `mesa_probe`/`wl_shm_probe`/`gap_probe` instalados por
+  `cache/f6/install-wayland-lab.sh`) para `mesa-smoke.py` y `wayland-smoke.py`.
+  `ROOTFS_IMG` permite otra ruta y `ROOTFS_BUS=virtio|nvme` elige el bus.
+- OVMF Secure Boot (`OVMF_CODE.secboot.4m.fd`, `OVMF_VARS.4m.fd`), `openssl`,
+  `sbsign`/`sbverify` (`sbsigntools`) y `virt-fw-vars` (`virt-firmware` con
+  `python-cryptography`) para `secureboot-smoke.py`; se pueden dejar en
+  `cache/tools/root` o indicar `SB_TOOLS_DIR`. `objcopy`/`objdump` habilitan el
+  arranque del KBI firmado.
+- `swtpm` para `tpm-smoke.py` (`tpmdev emulator` + `tpm-crb`); `TPM_STRICT=1`
+  convierte un prerrequisito ausente en fallo (código 2). Los logs de Secure
+  Boot y TPM se guardan en `cache/sb/logs/` (work dir `cache/sb`).
+- Los smokes `mesa`, `wayland`, `secureboot` y `tpm` **no están cableados** en
+  `matrix-smoke.sh` (variables `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM` pendientes);
+  se ejecutan a mano con `python3 repos/kernel-tests/qemu/<script>.py esp`.
+
+## Smokes de laboratorio F6 y seguridad
+
+- `mesa-smoke.py [ESP_DIR]`: EGL/GLES llvmpipe sobre `cache/f6/arch-rootfs.img`
+  (virtio-blk o `ROOTFS_BUS=nvme`); monta el rootfs, entra con `chroot` y
+  ejecuta `mesa-lab-probe.sh`; exige `mesa-probe: OK` y `mesa-lab: OK` con
+  renderer `llvmpipe`/`softpipe`. Variables `ROOTFS_IMG`, `ROOTFS_BUS`,
+  `TIMEOUT` (240), `ACCEL`, `SERIAL_LOG` (`cache/f6/logs/mesa-smoke.log`) y
+  `QEMU_EXTRA_ARGS`. Detalle y bloqueos en
+  [`docs/tecnica/03-smokes/06-wayland-mesa.md`](../docs/tecnica/03-smokes/06-wayland-mesa.md).
+- `wayland-smoke.py [ESP_DIR]`: systemd 262 como PID 1 en modo host, login
+  serie y `wayland-lab-probe.sh`; exige los `WLCHK-*` (`session-env`,
+  `session-runtime`, `runtime-dir`, `logind`, `seat`, `user-manager`,
+  `user-bus`, `weston-headless`, `wayland-info`, `wl-shm`). Variables
+  `ROOTFS_IMG`, `ROOTFS_BUS`, `TIMEOUT` (300), `ACCEL`, `SERIAL_LOG`
+  (`cache/f6/logs/wayland-smoke.log`), `WAYLAND_SMOKE_DEVICES` (1),
+  `WAYLAND_SMOKE_SHIM` (0; `1` activa el shim legado), `WAYLAND_SMOKE_COMMAND`,
+  `WAYLAND_SMOKE_REQUIRED`, `WAYLAND_SMOKE_PROMPT` y `QEMU_EXTRA_ARGS`.
+- `secureboot-smoke.py [ESP_DIR]`: OVMF Secure Boot con claves PK/KEK/db
+  desechables y `OVMF_VARS` privada; exige rechazo del PE sin firmar, arranque
+  del PE firmado y del KBI firmado, y comprobaciones `sbverify`. Variables
+  `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL`, `TIMEOUT` (90), `NEG_TIMEOUT` (20),
+  `SB_TOOLS_DIR`, `SBSIGN`, `SBVERIFY`, `VIRT_FW_VARS`, `OPENSSL`,
+  `SB_WORK_DIR` (`cache/sb`), `SB_LOG_DIR`, `SB_KBI`, `SB_KEEP` y `SB_STRICT`.
+  Prerrequisitos ausentes: `SKIP` con 0 (`SB_STRICT=1` falla con 2).
+- `tpm-smoke.py [ESP_DIR]`: `swtpm` + `tpm-crb`; comprueba arranque sin
+  regresión, tabla ACPI TPM2 CRB por QMP `pmemsave`, comandos TPM2 en `swtpm`
+  y que el kernel aún no tiene driver TPM. Variables `OVMF_CODE`, `OVMF_VARS`,
+  `QEMU`, `SWTPM`, `ACCEL`, `TIMEOUT` (90), `TPM_WORK_DIR`, `TPM_STATE_DIR`,
+  `TPM_LOG_DIR`, `TPM_KEEP` y `TPM_STRICT`. Prerrequisitos ausentes: `SKIP` con
+  0 (`TPM_STRICT=1` falla con 2). El diseño del driver pendiente está en
+  `repos/kernel-packaging/docs/tpm2-diseno.md`.
+
+Los cuatro scripts se omiten con código 0 si faltan sus prerrequisitos (o con
+2 si se pide `*_STRICT=1`), salvo un fallo real del guest/probe, que devuelve 1.
+Ninguno está cableado todavía en `matrix-smoke.sh`.
 
 ## KMA-M1
 
@@ -219,7 +271,22 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `aml-poweroff-smoke.py` | F5 AML/power: exige `kernel: acpi aml objects=N s5=yes`, envía `poweroff`, espera `kernel: acpi poweroff` y que QEMU termine; rechaza `poweroff: ` y pánicos. La matriz lo activa con `AML=1` (por defecto 1). | No |
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
+| `mesa-smoke.py` | Laboratorio F4.4: EGL/GLES llvmpipe sobre `cache/f6/arch-rootfs.img`; exige `mesa-probe: OK` y `mesa-lab: OK` con renderer `llvmpipe`/`softpipe`. No cableado en la matriz (`MESA` pendiente). | No |
+| `wayland-smoke.py` | Laboratorio F4.4: systemd/logind/seat, `systemd --user`, D-Bus, `weston --backend=headless`, `wayland-info` y `wl_shm_probe` con marcadores `WLCHK-*=ok`. No cableado en la matriz (`WAYLAND` pendiente). | No (usa la imagen F6) |
+| `secureboot-smoke.py` | Secure Boot con OVMF secboot y claves locales: rechazo del PE sin firmar, arranque del PE y del KBI firmados y `sbverify` coherente. No cableado en la matriz (`SECUREBOOT` pendiente). | No |
+| `tpm-smoke.py` | TPM 2.0 firmware con `swtpm`: ACPI TPM2 CRB por QMP, comandos TPM2 en `swtpm`, sin regresión y sin driver TPM en el kernel. No cableado en la matriz (`TPM` pendiente). | No |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
+
+`mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py` y `tpm-smoke.py` no
+están cableados en `matrix-smoke.sh`: no existen variables `MESA`, `WAYLAND`,
+`SECUREBOOT` ni `TPM` en la matriz. Se lanzan a mano
+(`python3 repos/kernel-tests/qemu/<script>.py esp`) y omiten con código 0 si
+faltan `cache/f6/arch-rootfs.img`, `cache/sb`/herramientas locales o `swtpm`
+(modo estricto `*_STRICT=1` falla con 2). El estado de Mesa/Wayland y sus
+bloqueos está en
+[`docs/tecnica/03-smokes/06-wayland-mesa.md`](../docs/tecnica/03-smokes/06-wayland-mesa.md);
+Secure Boot/TPM, en
+[`docs/tecnica/03-smokes/05-red-seguridad-consola.md`](../docs/tecnica/03-smokes/05-red-seguridad-consola.md).
 
 `matrix-smoke.sh` ejecuta, en este orden: boot TCG, boot KVM si `/dev/kvm` está
 disponible, KBI, KMA (con `KMA=1`), smp-park, fbcon, drm, gpu, compositor, input,
@@ -536,7 +603,7 @@ defecto es `Startup finished in`. `F6_STRESS=1` ejecuta el estrés de librerías
 `F6_SYSTEMD_NOCONTAINER=1` mantiene los mismos pre-montajes y quita
 `container=docker`, de modo que systemd corre como init de host (implica
 `F6_SYSTEMD=1`). `F6_SYSTEMD_TERM` (por defecto `dumb`), `F6_SYSTEMD_SHIM`
-(por defecto `1`, precarga el shim de sysconf) y `F6_SYSTEMD_XTGETTCAP`
+(por defecto `0`; `1` activa el shim legado de sysconf) y `F6_SYSTEMD_XTGETTCAP`
 (`auto`, `0` o `1`) ajustan el entorno. En los modos RAW/NOCONTAINER el smoke
 responde por la entrada serie las consultas de terminal de systemd (XTGETTCAP
 del nombre y CSI 18 del tamaño); sin la respuesta de tamaño, systemd se queda

@@ -82,7 +82,7 @@ sin virtio-net) y `iommu-smoke.py` (F5: inventario ACPI/DMAR con y sin
   propósito, pirámide y criterios generales.
 - [`smokes-arranque-y-shell.md`](smokes-arranque-y-shell.md): arranque, shell,
   señales, memoria de usuario, loader dinámico, PTY y pthread.
-- [`smokes-graficos.md`](smokes-graficos.md): fbcon, DRM, virtio-gpu,
+- [`smokes-graficos.md`](smokes-graficos.md): fbcon, DRM, virtio-gpu, Mesa/Wayland (referencia a [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)),
   virtio-input y compositor.
 - [`smokes-almacenamiento-y-red.md`](smokes-almacenamiento-y-red.md):
   almacenamiento, red, 9p, `xpm` y persistencia.

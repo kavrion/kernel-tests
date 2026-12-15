@@ -246,9 +246,11 @@ termina QEMU y borra el tmpfile de variables OVMF; el éxito se anuncia como
 `poll-smoke: OK`.
 
 **Limitaciones.** `poll`/`ppoll` usan ticks nominales del LAPIC (precisión de un
-tick, sin calibrar); no hay `epoll_create`, `EPOLLET`, `EPOLLONESHOT`,
-`eventfd` ni anidamiento de epoll; `ppoll` ignora la máscara de señales y las
-señales pendientes cancelan con `EINTR`.
+tick, sin calibrar); no hay `epoll_create`, `EPOLLEXCLUSIVE` ni anidamiento de
+epoll; `EPOLLET` y `EPOLLONESHOT` se cubren con tests host del kernel
+(`fd/epoll.rs`, `syscall/f6_tests.rs`, `syscall/f6_epoll_tests.rs`); `eventfd`
+está soportado; `ppoll` ignora la máscara de señales y las señales pendientes
+cancelan con `EINTR`.
 
 ## 10. Preempt (`preempt-smoke.py`)
 

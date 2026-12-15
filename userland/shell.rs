@@ -54,7 +54,7 @@ fn run(line: &[u8]) {
     let (command, rest) = split_command(line);
     match command {
         b"help" => write(
-            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, chroot, exec, sync, write, clear, poweroff, reboot, exit\n",
+            b"builtins: help, echo, hello, pid, fork, run, spin, fpu, sig, poll, highmem, filemap, job, dyn, bash, pty, ptyjob, fsat, xattrflock, mknod, sandbox, ext4rw, net, tcp, tcp-server, drm, compositor, input, pthread, bb, bsh, ls, cat, mount, umount, chroot, exec, sync, write, clear, poweroff, reboot, exit\n",
         ),
         b"echo" => {
             write(rest);
@@ -83,6 +83,7 @@ fn run(line: &[u8]) {
         b"fsat" => fsat_builtin(),
         b"xattrflock" => xattrflock_builtin(),
         b"mknod" => mknod_builtin(),
+        b"sandbox" => sandbox_builtin(),
         b"ext4rw" => ext4rw_builtin(),
         b"net" => net_builtin(),
         b"tcp" => tcp_builtin(),
@@ -735,6 +736,11 @@ fn xattrflock_builtin() {
 /// Replaces the child with `/bin/mknod`, the mknod/FIFO fixture.
 fn mknod_builtin() {
     run_fixture_builtin(b"mknod", b"/bin/mknod\0")
+}
+
+/// Replaces the child with `/bin/sandbox`, the sandbox feature fixture.
+fn sandbox_builtin() {
+    run_fixture_builtin(b"sandbox", b"/bin/sandbox\0")
 }
 
 /// Replaces the child with `/bin/ext4rw`, the read-write ext4 fixture.

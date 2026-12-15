@@ -1,9 +1,12 @@
 # CI y matriz de pruebas — F0/L0
 
-Este directorio contiene la matriz ejecutable de F0/L0 y un boceto del workflow
-de GitHub Actions. El diseño de referencia sigue en
-la documentación del proyecto; aquí se concreta en comandos,
-criterios y artefactos.
+Este directorio contiene la matriz ejecutable de F0/L0. Los workflows reales de
+GitHub Actions viven en la raíz del repo `kavrion/workspace`
+(`.github/workflows/ci.yml` y `.github/workflows/ci-kvm.yml`); el antiguo
+`ci/github-actions.yml` queda solo como referencia histórica superada. El
+diseño de referencia sigue en la documentación del proyecto; aquí se concreta
+en comandos, criterios, artefactos, secretos, etiquetas de runner y
+aprovisionamiento de fixtures.
 
 ## 1. Matriz F0/L0
 
@@ -421,6 +424,14 @@ instala los ficheros `*_4M.fd`, crea los enlaces que espera
 `/usr/share/OVMF/OVMF_CODE.fd` y `OVMF_VARS.fd`, o ejecuta el paso equivalente
 del workflow.
 
+En CI hospedada (Ubuntu) no existe `cache/rootfs` ni `cache/xpm/xpm-local` ni
+`cache/f6/arch-rootfs.img`: son fixtures locales no versionados. El workflow
+hospedado prepara `userland/build/busybox` desde `busybox-static` y omite con
+aviso los pasos que necesitan la closure dinámica (`dyn`, `bash`, `pty`,
+`ptyjob`, `pthread`) o los fixtures de laboratorio. Para ejecutar los smokes
+dinámicos en CI hay que aportar `cache/rootfs` antes de `cargo xtask image`
+(por ejemplo en un runner self-hosted o desde una caché de laboratorio).
+
 ## 3. Desde un checkout limpio
 
 ```bash
@@ -555,7 +566,46 @@ python3 repos/kernel-tests/qemu/overlay-smoke.py
 
 # Forzar solo TCG en una máquina con KVM.
 KVM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Matriz de release completa (host + TCG + KVM si hay /dev/kvm y rootfs).
+scripts/ci-release-matrix.sh
+
+# Matriz de release con opciones completas y tarball de fuentes.
+FULL=1 DIST=1 scripts/ci-release-matrix.sh
 ```
+
+`scripts/ci-release-matrix.sh` es el ejecutor de matriz de release del
+workspace. No usa `git` ni requiere `sudo`; escribe un log por paso en
+`cache/logs/release-matrix-<timestamp>` (o en `LOG_DIR` si se define), imprime
+un resumen `PASS/FAIL/SKIP` y devuelve código distinto de cero si algo falla.
+Variables principales:
+
+| Variable | Defecto | Uso |
+|---|---|---|
+| `DIST` | `0` | `1` ejecuta `CARGO_NET_OFFLINE=true cargo xtask dist --release` |
+| `FULL` | `0` | `1` activa las opciones completas de `matrix-smoke.sh` (`SMP`, `KMA`, `NVMe`, `xHCI`, `e1000e`, `IOMMU`, `AML`) y deja `SECUREBOOT`/`TPM` a `1` salvo override |
+| `SECUREBOOT` | `0` | `1` ejecuta `secureboot-smoke.py` en KVM si hay firmware Secure Boot y herramientas (`openssl`, `sbsign`, `sbverify`, `virt-fw-vars` en `PATH` o `cache/tools/root`) |
+| `TPM` | `0` | `1` ejecuta `tpm-smoke.py` en KVM si hay `swtpm` |
+| `LOG_DIR` | `cache/logs/release-matrix-<timestamp>` | Directorio de logs y resumen |
+| `TIMEOUT` | `120` | Timeout de smokes TCG (`poll`, `filemap`, `pty`, `ptyjob`, `matrix-smoke.sh`) |
+| `KVM_TIMEOUT` | `300` | Timeout de F6 contenedor y Mesa |
+| `KVM_LOGIN_TIMEOUT` | `900` | Timeout de F6 login serie sin contenedor |
+| `MESA_TIMEOUT` | `KVM_TIMEOUT` | Timeout de `mesa-smoke.py` |
+| `WAYLAND_TIMEOUT` | `300` | Timeout de `wayland-smoke.py` |
+| `SB_TIMEOUT` / `TPM_TIMEOUT` | `90` | Timeouts de los smokes Secure Boot y TPM |
+| `ROOTFS_IMG` | `cache/f6/arch-rootfs.img` | Imagen ext4 del laboratorio F6 |
+| `ROOTFS_BUS` | `virtio` | Bus del rootfs F6 (`virtio` o `nvme`) |
+| `SCREENSHOT` | `0` | `1` deja que `matrix-smoke.sh` ejecute `cargo xtask screenshot` |
+
+La matriz TCG del script ejecuta `poll-smoke.py`, `filemap-smoke.py`,
+`pty-smoke.py` y `ptyjob-smoke.py` (estos dos solo si el initramfs contiene la
+closure dinámica de `cache/rootfs`) y `matrix-smoke.sh` con `KVM=0`,
+`SCREENSHOT=0` y flags seguros según los fixtures presentes: sin closure
+desactiva `DYN`, `BASH`, `PTY`, `PTYJOB` y `PTHREAD`; sin `bin/busybox` en el
+cpio desactiva `ASH`, `OVERLAY`, `SIGNAL`, `FSMETA`, `NINEP`, `PERSIST`,
+`XPMNET` y `XPMAUR`; sin `cache/xpm/xpm-local` desactiva `XPM`, `XPMNET` y
+`XPMAUR`. Los smokes KVM solo se ejecutan si `/dev/kvm` es legible y
+escribible y existe `cache/f6/arch-rootfs.img`; si faltan, se marcan `SKIP`.
 
 | Variable | Defecto | Uso |
 |---|---|---|
@@ -850,23 +900,145 @@ comprueba cuatro bandas horizontales en el PPM:
 El éxito se anuncia como `screenshot: OK /tmp/kernel-screenshot.ppm`. Este test
 no necesita servidor gráfico ni `$DISPLAY`.
 
-## 7. Workflow de GitHub Actions
+## 7. Workflows de GitHub Actions
 
-`ci/github-actions.yml` es un boceto, no un workflow activo. Para usarlo,
-cópialo a `.github/workflows/ci.yml` en el repo del workspace.
+Los workflows reales viven en el repo `kavrion/workspace`, no en
+`kernel-tests`:
+
+- `.github/workflows/ci.yml`: CI hospedada sobre `ubuntu-24.04` (solo TCG).
+- `.github/workflows/ci-kvm.yml`: CI de release/nightly en un runner
+  self-hosted con KVM.
+
+Motivo: GitHub Actions solo lee `.github/workflows/` en la raíz del
+repositorio, y el repo workspace es el que tiene el `Cargo.toml` raíz, los
+scripts y la toolchain. `repos/kernel-tests`, `repos/kernel*`, `libs/` y
+`vendor/` son repositorios independientes ignorados por el workspace. Cada job
+hace checkout del workspace y ejecuta `scripts/sync-repos.sh` antes de compilar
+o lanzar smokes; `sync-repos.sh` clona los repos que falten y actualiza la rama
+`dev` indicada en `scripts/repos.list`.
+
+`ci/github-actions.yml` es solo un boceto histórico superado; no es un workflow
+activo y no debe copiarse a `.github/workflows/`. La fuente de verdad son los
+dos workflows del workspace y el ejecutor local `scripts/ci-release-matrix.sh`.
+
+### Permisos y secretos
+
+- Ambos workflows declaran `permissions: contents: read` (mínimo privilegio).
+- Para clonar repositorios privados hermanos se usa el secreto
+  `KAVRION_SYNC_TOKEN` (PAT fine-grained o token de GitHub App con
+  `contents: read` sobre `kavrion/kernel*`, `kavrion/libs` y
+  `kavrion/vendor`). Si el secreto no existe, se usa `github.token`; sirve si
+  los repos son públicos o el token del repositorio tiene acceso de lectura a
+  la organización.
+- El token se pasa al paso de sincronización como configuración temporal de
+  `git` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0`), no como
+  `git config --global` persistente. No se imprime ni se guarda en disco.
+
+### `ci.yml` (hospedada, TCG)
+
+Se dispara en `push` y `pull_request` a `main`/`dev` y en
+`workflow_dispatch`, con grupo de concurrencia por workflow y ref (cancela
+ejecuciones antiguas solo en PR). Instala Rust 1.100.0 con
+`dtolnay/rust-toolchain@master` (componentes `rustfmt`, `clippy`, `rust-src`,
+`llvm-tools-preview`; targets `x86_64-unknown-none` y
+`x86_64-unknown-uefi`).
 
 | Job | Qué ejecuta | Notas |
 |---|---|---|
-| `fmt` | `cargo fmt --all -- --check` | toolchain pinneada |
-| `clippy` | `cargo clippy ... -D warnings` | caché de Rust |
-| `test` | `cargo test --workspace` | tests de host |
-| `uefi-offline` | `cargo xtask uefi --release --offline` | sube el PE UEFI |
-| `boot-smoke-tcg` | `cargo xtask image --release` + `matrix-smoke.sh` con `SCREENSHOT=0` | en runner con `/dev/kvm` también corre KVM; incluye los smokes virtio, ext4, partition, overlay, interactivo, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob y pthread, y, si existe el fixture busybox, el ash y el persist |
-| `screenshot` | `cargo xtask screenshot` | sube PPM y log |
+| `fmt` | `cargo fmt --check` | Tras sincronizar repos |
+| `clippy-workspace` | `cargo clippy --workspace --all-targets --offline -- -D warnings` | Tras sincronizar repos |
+| `clippy-uefi` | `cargo clippy -p kernel --target x86_64-unknown-uefi --features uefi --bin kernel-uefi --offline -- -D warnings` | Stub UEFI |
+| `test` | `cargo test --workspace --offline` | Tests de host |
+| `release-image` | `cargo xtask image --release --offline` | Prepara `userland/build/busybox` desde `busybox-static`; sube `esp/` y el PE UEFI con `if: always()` |
+| `tcg-smokes` | `cargo xtask image --release --offline` y smokes QEMU TCG | Instala QEMU/OVMF/`python3`/`gcc`/`cpio`/`zstd`/`tar`/`fakeroot`/`e2fsprogs`/`util-linux`/`gdisk`/`busybox-static`/`binutils`/`openssl`; selecciona OVMF de Ubuntu por `GITHUB_ENV`; sube `esp/`, `target/kernel-tests/` y `target/ci-logs/` con `if: always()` |
 
-Los runners hosted de GitHub no exponen `/dev/kvm`; para cobertura KVM hace
-falta un runner self-hosted con el dispositivo. El workflow instala
-`qemu-system-x86` y `ovmf`, y selecciona las rutas de OVMF de Ubuntu.
+`tcg-smokes` ejecuta, con `SCREENSHOT=0`, `KVM=0` y `TIMEOUT=120`:
+
+- `poll-smoke.py esp`, `filemap-smoke.py esp`, `pty-smoke.py esp` y
+  `ptyjob-smoke.py esp`, cada uno con su `SERIAL_LOG` en `target/ci-logs/`.
+  `pty` y `ptyjob` inspeccionan el `initramfs.cpio` y se omiten con aviso si
+  falta la closure dinámica de `cache/rootfs`.
+- `matrix-smoke.sh esp` con flags seguros para los fixtures presentes: sin
+  closure dinámica desactiva `DYN`, `BASH`, `PTY`, `PTYJOB` y `PTHREAD`; sin
+  `bin/busybox` en el cpio desactiva `ASH`, `OVERLAY`, `SIGNAL`, `FSMETA`,
+  `NINEP`, `PERSIST`, `XPMNET` y `XPMAUR`; sin `cache/xpm/xpm-local` desactiva
+  `XPM`, `XPMNET` y `XPMAUR`. `NVME`, `IOMMU`, `XHCI`, `E1000E` y `KMA` quedan
+  en su valor por defecto (off) en hosted. `interactive` sigue activo si está
+  disponible; los pasos con fixture ausente se omiten o desactivan.
+
+El runner hospedado no tiene `cache/rootfs` (closure dinámica Arch/glibc),
+`cache/xpm/xpm-local` ni `cache/f6/arch-rootfs.img`. Por eso el workflow no
+inventa esa closure: prepara solo `userland/build/busybox` con
+`busybox-static`, de modo que `userland/build.sh` empaqueta `/bin/busybox` y
+los smokes de busybox/ash/overlay/fsmeta/9p/persist puedan correr. `dyn`,
+`bash`, `pty`, `ptyjob` y `pthread` requieren que el runner tenga
+`cache/rootfs` antes de `cargo xtask image`; si se restaura esa cache, los
+pasos se ejecutan automáticamente (la condition mira el cpio generado).
+
+### `ci-kvm.yml` (self-hosted, KVM)
+
+Se dispara en `workflow_dispatch`, `schedule` nocturno (`30 3 * * *`) y `push`
+a `main`/`dev`. Corre en `[self-hosted, linux, x64, kvm]`, con concurrencia
+serializada (`cancel-in-progress: false`). El checkout usa `clean: false` para
+no borrar `cache/` (ignorado por git) en el runner persistente.
+
+Entradas de `workflow_dispatch`:
+
+- `timeout`: timeout en segundos de F6 contenedor y Mesa/Wayland (por defecto
+  `300`; el login serie usa `3x`, `900` por defecto, o `F6_LOGIN_TIMEOUT`).
+- `full_matrix`: `"true"` ejecuta `scripts/ci-release-matrix.sh` con
+  `FULL=1 SECUREBOOT=1 TPM=1` (host + TCG + KVM + opcionales); `"false"` (por
+  defecto) ejecuta los pasos KVM individuales.
+- `skip_rootfs`: `"true"` omite los smokes F6, Mesa y Wayland que usan
+  `cache/f6/arch-rootfs.img`.
+
+Pasos: verificar `/dev/kvm` legible/escribible; sincronizar repos; instalar
+Rust 1.100.0; comprobar herramientas de host; detectar OVMF (`OVMF_CODE`,
+`OVMF_VARS` y `SECBOOT_OVMF_CODE`); preparar logs y fixtures; construir la
+imagen release con `cargo xtask image --release --offline`; y ejecutar:
+
+| Paso | Comando/env | Condición |
+|---|---|---|
+| F6 contenedor | `F6_SYSTEMD=1 ROOTFS_BUS=virtio TIMEOUT=$timeout ACCEL=kvm SERIAL_LOG=... python3 repos/kernel-tests/qemu/f6-rootfs-smoke.py esp` | `skip_rootfs=false`, existe `cache/f6/arch-rootfs.img` y el script |
+| F6 login serie | `F6_SYSTEMD_NOCONTAINER=1 ROOTFS_BUS=virtio TIMEOUT=3*timeout ACCEL=kvm ... f6-rootfs-smoke.py esp` | Igual que el anterior (o `F6_LOGIN_TIMEOUT`) |
+| Mesa | `ACCEL=kvm ROOTFS_BUS=virtio TIMEOUT=$timeout ... mesa-smoke.py esp` | `skip_rootfs=false`, existen `mesa-smoke.py` y `cache/f6/arch-rootfs.img` |
+| Wayland | `ACCEL=kvm ROOTFS_BUS=virtio TIMEOUT=$timeout ... wayland-smoke.py esp` | `skip_rootfs=false`, existen `wayland-smoke.py` y `cache/f6/arch-rootfs.img` |
+| Secure Boot | `ACCEL=kvm TIMEOUT=90 OVMF_CODE=<secboot> OVMF_VARS=... SB_WORK_DIR=cache/sb ... secureboot-smoke.py esp` | Existe el script, firmware Secure Boot y herramientas `openssl`, `sbsign`, `sbverify`, `virt-fw-vars` en `PATH` o `cache/tools/root` |
+| TPM | `ACCEL=kvm TIMEOUT=90 SWTPM=<bin> ... tpm-smoke.py esp` | Existe el script y `swtpm` en `PATH`, `cache/tools/root` o `SWTPM` |
+
+Si falta `cache/f6/arch-rootfs.img` o `skip_rootfs=true`, los pasos F6/Mesa/
+Wayland emiten `::warning::` y salen con 0 (SKIP). Secure Boot y TPM emiten
+aviso y salen con 0 si faltan herramientas/firmware. Los pasos usan
+`continue-on-error: true` y un paso final comprueba los `outcome` para fallar
+el job si algún smoke ejecutado falló, conservando logs de todos los pasos.
+Siempre se suben `cache/logs/ci-kvm/`, `esp/` y `target/kernel-tests/` como
+artefacto (`if: always()`).
+
+### Aprovisionamiento de fixtures en el runner KVM
+
+Los fixtures no se versionan; el runner self-hosted debe mantenerlos en
+`cache/` (por eso `clean: false`):
+
+- `cache/f6/arch-rootfs.img`: imagen ext4 de laboratorio Arch + systemd 262 +
+  pila Mesa/Wayland y probes (`/usr/local/bin/mesa-lab-probe.sh`,
+  `/usr/local/bin/wayland-lab-probe.sh`, shim `f6-sysconf.so`). Se construye
+  fuera del repo con el bootstrap Arch, `fakeroot` y `mkfs.ext4 -d`; el repo
+  solo consume la imagen. Sin ella, F6/Mesa/Wayland se omiten.
+- `cache/rootfs`: closure dinámica mínima (glibc, `ld.so`, bash/coreutils,
+  `hello-dyn`) que `userland/build.sh` empaqueta en el `initramfs.cpio` cuando
+  existe. Sin ella, `dyn`/`bash`/`pty`/`ptyjob`/`pthread` no pueden ejecutarse.
+- `cache/xpm/xpm-local`: bundle opcional de `xpm` para `xpm-smoke.py` y
+  `xpm-net-smoke.py`.
+- `cache/tools/root`: herramientas extraídas localmente para Secure Boot
+  (`sbsign`, `sbverify`, `virt-fw-vars` y sus dependencias Python); alternativa
+  a instalarlas en el `PATH` del runner. `swtpm` se instala aparte o se extrae
+  en la misma ruta.
+
+El runner debe tener además `qemu-system-x86_64`, OVMF/`edk2-ovmf`, `python3`,
+`gcc`, `cpio`, `tar`, `zstd`, `fakeroot`, `e2fsprogs`, `binutils`, `git` y
+`/dev/kvm` con permisos de lectura/escritura para el usuario del servicio.
+Los detalles de cada smoke están en [`../qemu/README.md`](../qemu/README.md) y
+[`../docs/matriz-y-variables.md`](../docs/matriz-y-variables.md).
 
 ## 8. Futuro: LTP y syzkaller
 
@@ -889,9 +1061,11 @@ la documentación del proyecto, §4, §6 y §11.
   smokes `net`/`tcp` usan la red user-mode local de QEMU y puertos del host.
 - Todo fallo deja log y, si aplica, screenshot.
 - Un test que no se reproduce no cuenta.
-- Gate de merge: `fmt` + `clippy` + `host` + `uefi-offline` + `boot-tcg`
-  (incluye los smokes virtio, ext4, partition, overlay, interactivo, signal,
-  preempt, fpu, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
-  persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob y pthread, y cuando existe
-  el fixture busybox, el ash y el persist) + `screenshot`.
-- La matriz completa y el estrés corren en nightly.
+- Gate de merge en `ci.yml`: `fmt`, `clippy-workspace`, `clippy-uefi`, `test`,
+  `release-image` y `tcg-smokes` (poll, filemap, pty/ptyjob si hay closure y
+  subset seguro de `matrix-smoke.sh`; los pasos sin fixture se omiten o
+  desactivan).
+- La matriz completa hospedada/KVM y el estrés corren en nightly; el runner
+  KVM ejecuta F6 contenedor/login, Mesa, Wayland y, si hay herramientas,
+  Secure Boot y TPM. `cargo xtask screenshot` queda como paso local/opcional
+  (`SCREENSHOT=1` en `scripts/ci-release-matrix.sh`).

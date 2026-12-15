@@ -123,12 +123,12 @@ fi
 
 # --- Compilación -------------------------------------------------------------
 mkdir -p build
-rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/ext4rw.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf build/compositor.elf build/pthread.elf build/initramfs.cpio
+rm -f build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/sandbox.elf build/ext4rw.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf build/compositor.elf build/pthread.elf build/initramfs.cpio
 
 echo
 echo "== rustc =="
 set -x
-for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod ext4rw net tcp tcp-server drm input; do
+for program in hello shell echo spin fpu sig polltest highmem filemap job pty ptyjob fsat xattrflock mknod sandbox ext4rw net tcp tcp-server drm input; do
     "$RUSTC" \
         --edition 2024 \
         --target x86_64-unknown-none \
@@ -202,6 +202,11 @@ cp build/xattrflock.elf build/initramfs-root/bin/xattrflock
 chmod 0755 build/initramfs-root/bin/xattrflock
 cp build/mknod.elf build/initramfs-root/bin/mknod
 chmod 0755 build/initramfs-root/bin/mknod
+cp build/sandbox.elf build/initramfs-root/bin/sandbox
+chmod 0755 build/initramfs-root/bin/sandbox
+mkdir -p build/initramfs-root/usr/bin
+cp build/sandbox.elf build/initramfs-root/usr/bin/sandbox
+chmod 0755 build/initramfs-root/usr/bin/sandbox
 cp build/ext4rw.elf build/initramfs-root/bin/ext4rw
 chmod 0755 build/initramfs-root/bin/ext4rw
 cp build/net.elf build/initramfs-root/bin/net
@@ -407,7 +412,7 @@ echo
 echo "== verificación =="
 
 CPIO_FILE="build/initramfs.cpio"
-ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf)
+ELF_FILES=(build/hello.elf build/shell.elf build/echo.elf build/spin.elf build/fpu.elf build/sig.elf build/polltest.elf build/highmem.elf build/filemap.elf build/job.elf build/pty.elf build/ptyjob.elf build/fsat.elf build/xattrflock.elf build/mknod.elf build/sandbox.elf build/net.elf build/tcp.elf build/tcp-server.elf build/drm.elf build/input.elf)
 if [[ "$compositor_included" == "1" ]]; then
     ELF_FILES+=(build/compositor.elf)
 fi
@@ -512,7 +517,7 @@ echo
 echo "contenido del initramfs:"
 printf '%s\n' "$CPIO_ENTRIES"
 
-required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod bin/net bin/tcp bin/tcp-server bin/drm bin/input)
+required_entries=(init bin bin/echo bin/spin bin/fpu bin/sig bin/polltest bin/highmem bin/filemap bin/job bin/pty bin/ptyjob bin/fsat bin/xattrflock bin/mknod bin/sandbox usr/bin/sandbox bin/net bin/tcp bin/tcp-server bin/drm bin/input)
 if [[ "$compositor_included" == "1" ]]; then
     required_entries+=(bin/compositor)
 fi
