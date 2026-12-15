@@ -186,7 +186,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `preempt-smoke.py` | Preempción por timer con `spin`: exige `kernel: preempt `. | No |
 | `fpu-smoke.py` | Estado FPU/SSE2 por tarea con `fpu`: `fpu ok` y `fpu: status=0`. | No |
 | `high-smoke.py` | Región alta de usuario (base de 64 GiB, 256 MiB) con `highmem`: `mmap`/`mprotect`/`munmap`, W^X (`EINVAL`), `EFAULT` y `SIGSEGV` en hijos; exige `highmem: ok` y `highmem: status=0`. Falla contra un kernel sin la región alta. | No |
-| `filemap-smoke.py` | `mmap` file-backed con `filemap`: `/hello.txt` en tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` de `/usr`; valida pins compartidos con `/proc/meminfo` y exige `filemap: share ok` cuando hay `CpioFs`. Exige `filemap: ok` y `filemap: status=0` y acepta/registra `filemap: cpio skip`. | No |
+| `filemap-smoke.py` | `mmap` file-backed con `filemap`: `/hello.txt` en tmpfs con `MAP_SHARED\|PROT_WRITE`, segundo mapping compartido, writeback con `msync` y `mprotect` RO->RW, más `/usr/bin/hello-dyn` en el `CpioFs` de `/usr` (donde `MAP_SHARED\|PROT_WRITE` y `mprotect` RO->RW siguen `EINVAL`); valida pins compartidos con `/proc/meminfo` y exige `filemap: share ok` cuando hay `CpioFs`. Exige `filemap: shared rw ok`, `filemap: ok` y `filemap: status=0` y acepta/registra `filemap: cpio skip`. | No |
 | `fsmeta-smoke.py` | Metadatos locales F3.1-a con trece comandos `bb`: symlink, hard link, rename, chmod, chown y utimensat; exige `600:1000:1000:2`, `symbolic link`, el destino `a` y `1234567890` y anuncia `fsmeta-smoke: OK`. | Sí (sin fixture falla) |
 | `fsat-smoke.py` | `*at` con `dirfd` real (F3.1-b): `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; exige `fsat: ok` y `fsat: status=0`. | No |
 | `xattrflock-smoke.py` | xattrs y `flock` (F3.1-b): xattrs por fd y por ruta, `XATTR_CREATE`/`REPLACE`, `ENODATA`, `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; exige `xattrflock: ok` y `xattrflock: status=0`. | No |
@@ -532,5 +532,20 @@ de binarios dinámicos (`systemctl --version`, bash). `F6_SYSTEMD=1` arranca
 `/usr/lib/systemd/systemd` como PID1 con el laboratorio de `cache/f6/`
 (`container=docker`, shim de sysconf, cgroup2 pre-montado); el marcador por
 defecto es `Startup finished in`. `F6_STRESS=1` ejecuta el estrés de librerías.
-Systemd llega a montar cgroup2; sigue bloqueado en `/init.scope`/O_PATH y en
-la falta de netlink/udev/logind.
+
+`F6_SYSTEMD_NOCONTAINER=1` mantiene los mismos pre-montajes y quita
+`container=docker`, de modo que systemd corre como init de host (implica
+`F6_SYSTEMD=1`). `F6_SYSTEMD_TERM` (por defecto `dumb`), `F6_SYSTEMD_SHIM`
+(por defecto `1`, precarga el shim de sysconf) y `F6_SYSTEMD_XTGETTCAP`
+(`auto`, `0` o `1`) ajustan el entorno. En los modos RAW/NOCONTAINER el smoke
+responde por la entrada serie las consultas de terminal de systemd (XTGETTCAP
+del nombre y CSI 18 del tamaño); sin la respuesta de tamaño, systemd se queda
+en `terminal_fix_size()` porque el `ppoll` de espera no expira.
+
+El modo sin contenedor llega a `Multi-User System` con `Detected virtualization
+kvm`. El login serie sigue bloqueado: sin udev, `dev-ttyS0.device` no se puede
+activar (`[UNSUPP] Starting of /dev/ttyS0 unsupported.`), el drop-in
+`serial-getty@ttyS0.service.d` no se lee (`EBADF` al abrir drop-ins) y el
+servicio falla por dependencia. Al quitar `BindsTo=`/`After=` de la unidad
+base, el spawn falla en `prctl(PR_CAP_AMBIENT, ...)` (`EINVAL`) y, con un shim
+que lo emula, en `clone3` (`ENOSYS`).

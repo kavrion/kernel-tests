@@ -40,7 +40,7 @@ Pasos, en orden:
 | 11 | preempt | `preempt-smoke.py` | `PREEMPT` | `PREEMPT=0` lo omite; si falta `python3`, se omite con aviso. |
 | 12 | fpu | `fpu-smoke.py` | `FPU` | `FPU=0` lo omite; si falta `python3`, se omite con aviso. |
 | 13 | high | `high-smoke.py` | `HIGH` | `HIGH=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script porque la imagen ya incluye `/bin/highmem`. |
-| 14 | filemap | `filemap-smoke.py` | `FILEMAP` | `FILEMAP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; `filemap: cpio skip` se registra y no falla. |
+| 14 | filemap | `filemap-smoke.py` | `FILEMAP` | `FILEMAP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; exige `filemap: shared rw ok`, `filemap: ok` y `filemap: status=0`; `filemap: cpio skip` se registra y no falla. |
 | 15 | fsmeta | `fsmeta-smoke.py` | `FSMETA` | `FSMETA=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o los applets de metadatos (no hace preflight de busybox); después del filemap. |
 | 16 | fsat | `fsat-smoke.py` | `FSAT` | `FSAT=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsmeta. |
 | 17 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | `XATTRFLOCK=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsat. |

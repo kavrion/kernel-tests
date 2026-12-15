@@ -43,10 +43,11 @@ con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
 `epoll_wait` básicos; preempción por timer, estado FPU/SSE2 por tarea, fixture
 y smoke de la región alta de usuario (base de 64 GiB y 256 MiB de tamaño,
 `mmap`/`mprotect`/`munmap`, `EFAULT` y `SIGSEGV`), fixture y smoke de `mmap`
-file-backed (`/hello.txt` en
-tmpfs y `/usr/bin/hello-dyn` en el `CpioFs` del initramfs), que además valida
-los pins compartidos de page cache con `/proc/meminfo` y exige
-`filemap: share ok` cuando hay `CpioFs`; fixture y smoke de stop/continue
+file-backed (`/hello.txt` en tmpfs, con `MAP_SHARED|PROT_WRITE`, writeback con
+`msync` y `mprotect` RO->RW, y `/usr/bin/hello-dyn` en el `CpioFs` del
+initramfs), que además valida los pins compartidos de page cache con
+`/proc/meminfo` y exige `filemap: share ok` cuando hay `CpioFs`; fixture y
+smoke de stop/continue
 (`/bin/job`: `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y
 `SIGKILL` por grupo); empaquetado de la closure dinámica mínima de
 `cache/rootfs` (incluida la de bash/coreutils del Bloque 4); fixture y smoke de

@@ -48,7 +48,7 @@ kernel-tests/
 │   ├── preempt-smoke.py   # Preempción por timer con el fixture spin
 │   ├── fpu-smoke.py       # Estado FPU/SSE2 por tarea con el fixture fpu
 │   ├── high-smoke.py      # Región alta de usuario con el fixture highmem
-│   ├── filemap-smoke.py   # mmap file-backed y pins compartidos (tmpfs + CpioFs)
+│   ├── filemap-smoke.py   # mmap file-backed, MAP_SHARED escribible en tmpfs y pins compartidos (tmpfs + CpioFs)
 │   ├── fsmeta-smoke.py    # F3.1-a: symlink, hard link, rename y metadatos
 │   ├── fsat-smoke.py      # F3.1-b: *at con dirfd real (openat, linkat, ...)
 │   ├── xattrflock-smoke.py  # F3.1-b: xattrs y flock
@@ -86,7 +86,7 @@ kernel-tests/
     ├── sig.rs             # /bin/sig: rt_sigaction, rt_sigreturn y SIG_IGN
     ├── polltest.rs        # /bin/polltest: poll y epoll_wait bloqueantes
     ├── highmem.rs         # /bin/highmem: región alta, mmap y SIGSEGV
-    ├── filemap.rs         # /bin/filemap: mmap file-backed y pins compartidos
+    ├── filemap.rs         # /bin/filemap: mmap file-backed, MAP_SHARED/msync/mprotect y pins compartidos
     ├── fsat.rs            # /bin/fsat: *at con dirfd real
     ├── xattrflock.rs      # /bin/xattrflock: xattrs y flock
     ├── mknod.rs           # /bin/mknod: mknod/mknodat, FIFO y regulares
@@ -157,7 +157,7 @@ kernel-tests/
 | `preempt-smoke.py` | Ejecuta `spin` y exige al menos una línea `kernel: preempt `; no necesita busybox. |
 | `fpu-smoke.py` | Ejecuta `fpu` y exige `fpu ok`/`fpu: status=0`; valida `FXSAVE`/`FXRSTOR` y `CR4.OSFXSR`; no necesita busybox. |
 | `high-smoke.py` | Ejecuta `highmem` y exige `highmem: ok`/`highmem: status=0`; valida la región alta (base de 64 GiB, 256 MiB), `mmap`/`mprotect`/`munmap`, W^X (`EINVAL`), `EFAULT` y `SIGSEGV`; no necesita busybox y falla si el kernel no soporta la región. |
-| `filemap-smoke.py` | Ejecuta `filemap` y exige `filemap: ok`/`filemap: status=0`; valida `mmap` file-backed sobre tmpfs (`/hello.txt`) y el `CpioFs` en `/usr` (`/usr/bin/hello-dyn`), con `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`; con `CpioFs` valida pins en `/proc/meminfo` y exige `filemap: share ok`; acepta y registra `filemap: cpio skip`; no necesita busybox. |
+| `filemap-smoke.py` | Ejecuta `filemap` y exige `filemap: shared rw ok`, `filemap: ok` y `filemap: status=0`; valida `mmap` file-backed sobre tmpfs (`/hello.txt`, con `MAP_SHARED\|PROT_WRITE`, segundo mapping, `msync` y `mprotect` RO->RW) y el `CpioFs` en `/usr` (`/usr/bin/hello-dyn`, donde `MAP_SHARED\|PROT_WRITE` y `mprotect` RO->RW siguen `EINVAL`), con `EINVAL` para `offset` no alineado; con `CpioFs` valida pins en `/proc/meminfo` y exige `filemap: share ok`; acepta y registra `filemap: cpio skip`; no necesita busybox. |
 | `fsmeta-smoke.py` | Ejecuta trece comandos `bb` sobre `/tmp/fsmeta` y exige `600:1000:1000:2`, `symbolic link`, el destino `a` y `1234567890`; valida symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink` (F3.1-a). Necesita busybox con los applets de metadatos y no se omite si falta el fixture; no necesita `cache/rootfs` ni bash. |
 | `fsat-smoke.py` | Ejecuta `fsat` y exige `fsat: ok`/`fsat: status=0`; valida `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos a un `dirfd` real, más `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido (F3.1-b). No necesita busybox ni `cache/rootfs`. |
 | `xattrflock-smoke.py` | Ejecuta `xattrflock` y exige `xattrflock: ok`/`xattrflock: status=0`; valida xattrs por fd y por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`, `flock` `SH`/`EX`/`NB`/`UN`, `dup` compartiendo OFD y bloqueo real con `fork`+`pipe` (F3.1-b). No necesita busybox ni `cache/rootfs`. |
@@ -200,7 +200,7 @@ Los smokes de consola comparten el driver de `interactive-smoke.py` mediante
 | `sig.rs` | `/bin/sig`: handler de `SIGUSR1` con restorer naked (`rt_sigreturn`), `SIGTERM` con `SIG_IGN` y salida 0. |
 | `polltest.rs` | `/bin/polltest`: bloqueo en `poll(POLLIN, -1)` y `epoll_wait(-1)` hasta que un hijo escribe en un pipe; verifica payload, `events` y `data`, e imprime `poll ok`/`epoll ok`. |
 | `highmem.rs` | `/bin/highmem`: `mmap` anónimo en la región alta (base de 64 GiB, 256 MiB), patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`; imprime `highmem: ok` o `highmem: fail`. |
-| `filemap.rs` | `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs` en `/usr`), magic ELF, `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, pins compartidos con `/proc/meminfo` y `filemap: share ok`; imprime `filemap: cpio ok`/`filemap: cpio skip`, `filemap: ok` o `filemap: fail`. |
+| `filemap.rs` | `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs, con `MAP_SHARED\|PROT_WRITE`, segundo mapping, writeback con `msync` y `mprotect` RO->RW) y `/usr/bin/hello-dyn` (`CpioFs` en `/usr`), magic ELF, `EINVAL` para `offset` no alineado y para `MAP_SHARED\|PROT_WRITE`/`mprotect` sobre inodos sin `shared_writable`, pins compartidos con `/proc/meminfo` y `filemap: share ok`; imprime `filemap: shared rw ok`, `filemap: cpio ok`/`filemap: cpio skip`, `filemap: ok` o `filemap: fail`. |
 | `fsat.rs` | `/bin/fsat`: abre `/tmp` con `openat(AT_FDCWD, O_DIRECTORY)` y usa ese `dirfd` para `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; comprueba `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; imprime `fsat: ok` o `fsat: fail`. |
 | `xattrflock.rs` | `/bin/xattrflock`: xattrs por fd (`fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr`) y por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` compartiendo OFD y bloqueo real con `fork`+`pipe`; imprime `xattrflock: ok` o `xattrflock: fail`. |
 | `mknod.rs` | `/bin/mknod`: `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` con ruta absoluta, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`; imprime `mknod: ok` o `mknod: fail`. |

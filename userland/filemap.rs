@@ -9,10 +9,16 @@
 //! 1. map `/hello.txt` (tmpfs) read-only and check the `hello from tmpfs\n`
 //!    prefix;
 //! 2. reject an unaligned file offset with `EINVAL`;
-//! 3. reject a writable `MAP_SHARED` file mapping with `EINVAL`;
-//! 4. map `/usr/bin/hello-dyn` from the initramfs CpioFs mounted on `/usr`
+//! 3. reject a writable `MAP_SHARED` file mapping over an inode that is not
+//!    `shared_writable` with `EINVAL`;
+//! 4. map `/hello.txt` (tmpfs, `shared_writable`) with `MAP_SHARED|PROT_WRITE`,
+//!    check sharing with a second read-only `MAP_SHARED` mapping, flush with
+//!    `msync` (valid flags) and verify the inode contents while mapped,
+//!    promote the read-only shared mapping with `mprotect` RO->RW and write
+//!    back the original contents;
+//! 5. map `/usr/bin/hello-dyn` from the initramfs CpioFs mounted on `/usr`
 //!    and check the ELF magic; a missing file prints `filemap: cpio skip`;
-//! 5. success prints `filemap: ok`.
+//! 6. success prints `filemap: ok`.
 
 #![no_std]
 #![no_main]
@@ -30,6 +36,8 @@ const SYS_CLOSE: u64 = 3;
 const SYS_MMAP: u64 = 9;
 const SYS_MPROTECT: u64 = 10;
 const SYS_MUNMAP: u64 = 11;
+const SYS_PREAD64: u64 = 17;
+const SYS_MSYNC: u64 = 26;
 const SYS_FORK: u64 = 57;
 const SYS_EXIT: u64 = 60;
 const SYS_WAIT4: u64 = 61;
@@ -38,6 +46,7 @@ const SYS_OPENAT: u64 = 257;
 
 const AT_FDCWD: i64 = -100;
 const O_RDONLY: u64 = 0;
+const O_RDWR: u64 = 2;
 
 const PROT_READ: u64 = 1;
 const PROT_WRITE: u64 = 2;
@@ -45,6 +54,10 @@ const PROT_EXEC: u64 = 4;
 
 const MAP_SHARED: u64 = 1;
 const MAP_PRIVATE: u64 = 2;
+
+const MS_ASYNC: u64 = 0x01;
+const MS_INVALIDATE: u64 = 0x02;
+const MS_SYNC: u64 = 0x04;
 
 const ENOENT: i64 = 2;
 const EBUSY: i64 = 16;
@@ -54,6 +67,8 @@ const PAGE_SIZE: u64 = 4096;
 
 const HELLO_PATH: &[u8] = b"/hello.txt\0";
 const HELLO_CONTENT: &[u8] = b"hello from tmpfs\n";
+const WRITE_PATTERN: &[u8] = b"shared-write";
+const MPROTECT_PATTERN: &[u8] = b"mprotect-rw";
 const DYNAMIC_PATH: &[u8] = b"/usr/bin/hello-dyn\0";
 const MEMINFO_PATH: &[u8] = b"/proc/meminfo\0";
 const PROC_SOURCE: &[u8] = b"proc\0";
@@ -72,7 +87,7 @@ pub extern "C" fn _start() -> ! {
 
     // 1. /hello.txt on tmpfs: a read-only private mapping must expose the
     //    file contents through the page cache.
-    let fd = sys_open(HELLO_PATH);
+    let fd = sys_open(HELLO_PATH, O_RDWR);
     if fd < 0 {
         fail();
     }
@@ -81,14 +96,8 @@ pub extern "C" fn _start() -> ! {
     if mapping < 0 {
         fail();
     }
-    let base = mapping as *const u8;
-    for (index, expected) in HELLO_CONTENT.iter().enumerate() {
-        // SAFETY: the kernel mapped one readable page of /hello.txt at
-        // `base`; the checked prefix fits in that page and inside the file.
-        let byte = unsafe { core::ptr::read_volatile(base.add(index)) };
-        if core::hint::black_box(byte) != *expected {
-            fail();
-        }
+    if !read_bytes(mapping as *const u8, HELLO_CONTENT) {
+        fail();
     }
     if sys_munmap(mapping as u64, PAGE_SIZE) != 0 {
         fail();
@@ -100,9 +109,9 @@ pub extern "C" fn _start() -> ! {
         fail();
     }
 
-    // 3. Writable MAP_SHARED is out of scope for F2: EINVAL, not a silent
-    //    copy.
-    let shared = sys_mmap(
+    // 3. Tmpfs inodes are `shared_writable`: a writable MAP_SHARED mapping
+    //    pins the page-cache page and shares it through a SHARED PTE.
+    let shared_rw = sys_mmap(
         0,
         PAGE_SIZE,
         PROT_READ | PROT_WRITE,
@@ -110,25 +119,114 @@ pub extern "C" fn _start() -> ! {
         fd,
         0,
     );
-    if shared != -EINVAL {
+    if shared_rw <= 0 || (shared_rw as u64) & (PAGE_SIZE - 1) != 0 {
+        fail();
+    }
+    let shared_rw_ptr = shared_rw as *mut u8;
+    if !read_bytes(shared_rw as *const u8, HELLO_CONTENT) {
         fail();
     }
 
+    // A second, read-only MAP_SHARED mapping shares the same pinned page.
+    let second = sys_mmap(0, PAGE_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+    if second <= 0 || (second as u64) & (PAGE_SIZE - 1) != 0 {
+        fail();
+    }
+    let second_ptr = second as *mut u8;
+
+    // Write through the writable mapping; the read-only shared mapping must
+    // observe it immediately because both PTEs point at the cache page.
+    write_bytes(shared_rw_ptr, WRITE_PATTERN);
+    if !read_bytes(second as *const u8, WRITE_PATTERN) {
+        fail();
+    }
+
+    // msync accepts the valid Linux flag combinations and writes the dirty
+    // shared page back to the inode while the mapping stays alive.
+    if sys_msync(shared_rw as u64, PAGE_SIZE, MS_SYNC) != 0 {
+        fail();
+    }
+    if !file_starts_with(fd, WRITE_PATTERN) {
+        fail();
+    }
+    if sys_msync(shared_rw as u64, PAGE_SIZE, MS_ASYNC) != 0 {
+        fail();
+    }
+    if sys_msync(shared_rw as u64, PAGE_SIZE, MS_ASYNC | MS_INVALIDATE) != 0 {
+        fail();
+    }
+    if sys_msync(shared_rw as u64, PAGE_SIZE, 0) != -EINVAL {
+        fail();
+    }
+    if sys_msync(shared_rw as u64, PAGE_SIZE, MS_SYNC | MS_ASYNC) != -EINVAL {
+        fail();
+    }
+
+    // A read-only MAP_SHARED VMA over a `shared_writable` inode can gain write
+    // permission with mprotect without losing the pin or the shared page.
+    if sys_mprotect(second as u64, PAGE_SIZE, PROT_READ | PROT_WRITE) != 0 {
+        fail();
+    }
+    write_bytes(second_ptr, MPROTECT_PATTERN);
+    if !read_bytes(shared_rw as *const u8, MPROTECT_PATTERN) {
+        fail();
+    }
+    if sys_msync(second as u64, PAGE_SIZE, MS_SYNC) != 0 {
+        fail();
+    }
+    if !file_starts_with(fd, MPROTECT_PATTERN) {
+        fail();
+    }
+
+    // Restore the original contents through the shared page and flush them so
+    // later checks in the same boot still see /hello.txt unchanged.
+    write_bytes(second_ptr, HELLO_CONTENT);
+    if !read_bytes(shared_rw as *const u8, HELLO_CONTENT) {
+        fail();
+    }
+    if sys_msync(second as u64, PAGE_SIZE, MS_SYNC) != 0 {
+        fail();
+    }
+    if !file_starts_with(fd, HELLO_CONTENT) {
+        fail();
+    }
+
+    if sys_munmap(shared_rw as u64, PAGE_SIZE) != 0 {
+        fail();
+    }
+    if sys_munmap(second as u64, PAGE_SIZE) != 0 {
+        fail();
+    }
     sys_close(fd);
+    write(b"filemap: shared rw ok\n");
 
     // 4. The initramfs is mounted as CpioFs on /usr; map the dynamic ELF
     //    header read-only and executable. A kernel without that mount reports
     //    ENOENT, which is accepted as a skip so the smoke still validates the
     //    tmpfs path.
-    let fd = sys_open(DYNAMIC_PATH);
+    let fd = sys_open(DYNAMIC_PATH, O_RDONLY);
     if fd == -ENOENT {
         write(b"filemap: cpio skip\n");
     } else if fd < 0 {
         fail();
     } else {
+        // CpioFs does not declare `shared_writable`: a writable MAP_SHARED
+        // mapping must stay EINVAL.
+        let writable_shared = sys_mmap(
+            0,
+            PAGE_SIZE,
+            PROT_READ | PROT_WRITE,
+            MAP_SHARED,
+            fd,
+            0,
+        );
+        if writable_shared != -EINVAL {
+            fail();
+        }
+
         // MAP_SHARED read-only is supported through the same pinned cache
         // pages; granting write access later must stay EINVAL because there is
-        // no writeback.
+        // no writeback for this inode.
         let shared_mapping = sys_mmap(
             0,
             PAGE_SIZE,
@@ -219,13 +317,47 @@ fn write(bytes: &[u8]) -> i64 {
     sys_write(1, bytes.as_ptr() as u64, bytes.len() as u64)
 }
 
+fn read_bytes(base: *const u8, expected: &[u8]) -> bool {
+    for (index, expected_byte) in expected.iter().enumerate() {
+        // SAFETY: the caller passes a live mapping that covers `expected`;
+        // the checked prefix fits inside the mapped page.
+        let byte = unsafe { core::ptr::read_volatile(base.add(index)) };
+        if core::hint::black_box(byte) != *expected_byte {
+            return false;
+        }
+    }
+    true
+}
+
+fn write_bytes(base: *mut u8, bytes: &[u8]) {
+    for (index, byte) in bytes.iter().enumerate() {
+        // SAFETY: the caller passes a writable mapping that covers `bytes`;
+        // the checked prefix fits inside the mapped page.
+        unsafe {
+            core::ptr::write_volatile(base.add(index), *byte);
+        }
+    }
+}
+
+fn file_starts_with(fd: i64, expected: &[u8]) -> bool {
+    let mut buffer = [0u8; 64];
+    if expected.len() > buffer.len() {
+        return false;
+    }
+    let count = sys_pread64(fd, &mut buffer[..expected.len()], 0);
+    if count != expected.len() as i64 {
+        return false;
+    }
+    &buffer[..expected.len()] == expected
+}
+
 fn mount_proc() -> bool {
     let result = sys_mount(PROC_SOURCE, PROC_TARGET, PROC_FSTYPE);
     result == 0 || result == -EBUSY
 }
 
 fn read_page_cache_refs() -> Option<u64> {
-    let fd = sys_open(MEMINFO_PATH);
+    let fd = sys_open(MEMINFO_PATH, O_RDONLY);
     if fd < 0 {
         return None;
     }
@@ -282,6 +414,16 @@ fn sys_read(fd: i64, buffer: &mut [u8]) -> i64 {
     ) as i64
 }
 
+fn sys_pread64(fd: i64, buffer: &mut [u8], offset: u64) -> i64 {
+    syscall4(
+        SYS_PREAD64,
+        fd as u64,
+        buffer.as_mut_ptr() as u64,
+        buffer.len() as u64,
+        offset,
+    ) as i64
+}
+
 fn sys_mount(source: &[u8], target: &[u8], fstype: &[u8]) -> i64 {
     syscall5(
         SYS_MOUNT,
@@ -307,7 +449,7 @@ fn sys_wait4(pid: i64, status: &mut i32, options: u64) -> i64 {
     ) as i64
 }
 
-fn sys_open(path: &[u8]) -> i64 {
+fn sys_open(path: &[u8], flags: u64) -> i64 {
     let mut buffer = [0u8; 64];
     if path.len() > buffer.len() {
         return -EINVAL;
@@ -319,7 +461,7 @@ fn sys_open(path: &[u8]) -> i64 {
         SYS_OPENAT,
         AT_FDCWD as u64,
         buffer.as_ptr() as u64,
-        O_RDONLY,
+        flags,
     ) as i64
 }
 
@@ -352,6 +494,10 @@ fn sys_mprotect(address: u64, length: u64, prot: u64) -> i64 {
 
 fn sys_munmap(address: u64, length: u64) -> i64 {
     syscall3(SYS_MUNMAP, address, length, 0) as i64
+}
+
+fn sys_msync(address: u64, length: u64, flags: u64) -> i64 {
+    syscall3(SYS_MSYNC, address, length, flags) as i64
 }
 
 fn sys_exit(status: u64) -> ! {

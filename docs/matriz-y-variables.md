@@ -235,9 +235,10 @@ busybox (`bb sh`) en la imagen. `poll-smoke.py` acepta las comunes más
 `SERIAL_LOG` (opcional) y no necesita busybox. `fpu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y
 tampoco necesita busybox. `high-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional) y no necesita busybox. `filemap-smoke.py` acepta las comunes más
-`SERIAL_LOG` (opcional), no necesita busybox, acepta `filemap: cpio skip`
-cuando el kernel no expone aún el `CpioFs` en `/usr` y exige
-`filemap: share ok` si aparece `filemap: cpio ok`. `job-smoke.py` acepta las
+`SERIAL_LOG` (opcional), no necesita busybox, exige `filemap: shared rw ok`,
+`filemap: ok` y `filemap: status=0`, acepta `filemap: cpio skip` cuando el
+kernel no expone aún el `CpioFs` en `/usr` y exige `filemap: share ok` si
+aparece `filemap: cpio ok`. `job-smoke.py` acepta las
 comunes más `SERIAL_LOG` (opcional), no necesita busybox y exige `job: ok` y
 `job: status=0`. `dyn-smoke.py` acepta las
 comunes más `SERIAL_LOG` (opcional), no necesita busybox y falla con un mensaje
@@ -397,13 +398,100 @@ La matriz F0/L0 y el workflow de CI se detallan en
 | Variable | Efecto |
 |---|---|
 | `F6_SYSTEMD=1` | Arranca `/usr/lib/systemd/systemd` como PID 1 con el laboratorio de `cache/f6` (montajes, contenedor docker y shim). |
-| `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio. |
+| `F6_SYSTEMD_NOCONTAINER=1` | Mantiene los pre-montajes pero ejecuta systemd sin `container=docker`; implica `F6_SYSTEMD=1`. |
+| `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio; tiene prioridad sobre `F6_SYSTEMD_NOCONTAINER`. |
+| `F6_SYSTEMD_TERM` | Valor de `TERM` del entorno de laboratorio (`dumb` por defecto). |
+| `F6_SYSTEMD_SHIM` | `1` (por defecto) precarga `/usr/local/lib/f6-sysconf.so`; `0` ejecuta sin shim. |
+| `F6_SYSTEMD_XTGETTCAP` | `auto` (por defecto) responde las consultas XTGETTCAP y CSI 18 de tamaño en los modos RAW/NOCONTAINER o con `TERM` distinto de `dumb`; `1` fuerza y `0` desactiva. |
 | `F6_SYSTEMD_MARKER` | Marcador de éxito (por defecto `Startup finished in`). |
 | `F6_SYSTEMD_LOG_LEVEL` | Nivel de log de systemd (`info` por defecto; `debug` para diagnosticar). |
 | `F6_STRESS=1` | Ejecuta `/usr/local/bin/f6-stress.sh` tras el chroot; `F6_STRESS_ROUNDS` fija las rondas. |
 | `ROOTFS_BUS` | `virtio` (por defecto) o `nvme` para el disco del rootfs. |
 | `QEMU_EXTRA_ARGS` | Argumentos extra de QEMU separados con `shlex` (por ejemplo `-nic none` o `-gdb tcp::1234`). |
 
-El smoke `F6_SYSTEMD=1` alcanza `Multi-User System` con el kernel actual; los
-servicios con sandbox siguen fallando por capabilities/namespaces/seccomp y no
-hay login serie.
+`F6_SYSTEMD_NOCONTAINER=1` alcanza `Multi-User System` con `Detected
+virtualization kvm` y `Startup finished in ...`. El arranque de systemd como
+host reescribe `TERM` y consulta al terminal el nombre (XTGETTCAP) y el tamaño
+(CSI 18 t); el smoke responde ambas consultas por la entrada serie. Sin esa
+respuesta, el `ppoll` de espera no expira y systemd se queda tras
+`ProtectSystem=auto selected`.
+
+El getty serie todavía no aparece. El mapa del rootfs/PAM/NSS, los huecos de
+terminal/procfs, la cobertura XTGETTCAP y los comandos exactos para probar
+getty/login están en [`login-serie.md`](login-serie.md).
+
+La condición que habilita las unidades
+`.device` en systemd 262 es `udev_available()` (`path_is_read_only_fs("/sys/")
+<= 0`): con `sysfs` montado respetando los flags del llamante, `fstatfs("/sys")`
+ya no publica `ST_RDONLY`, `dev-ttyS0.device` deja de ser `unsupported` y
+`systemd-udevd-kernel.socket` supera `ConditionPathIsReadWrite=/sys`.
+`path_is_mount_point("/sys")` usa `statx(..., STATX_ATTR_MOUNT_ROOT)` y el
+kernel ya marca el atributo en el objetivo del montaje; no requiere ningún nodo
+nuevo en sysfs. Todo eso vive fuera de `kernel-fs`.
+
+`kernel-fs` ya aporta la parte del árbol que udev consume: `/sys/dev/{char,block}`
+como mapa inverso, `/sys/class/<class>/<device>` como symlink relativo a
+`/sys/devices/virtual/<class>/<device>` (libudev canonicaliza igual la
+enumeración y el `DEVPATH` del replay, sin padres falsos), los atributos `dev`,
+`uevent` y `subsystem` de los cinco tty del replay (`console`, `ptmx`, `tty`,
+`tty1`, `ttyS0`)/block/net/input y `uevent` `0644` escribible. El `DEVPATH`
+`/devices/virtual/tty/ttyS0` coincide con el directorio canónico
+`/sys/devices/virtual/tty/ttyS0` y con el destino de `/sys/class/tty/ttyS0` y
+`/sys/dev/char/4:64`. La escritura valida acciones (`add`, `remove`, `change`,
+`move`, `online`, `offline`, `bind`, `unbind`), UUID y argumentos opcionales,
+acepta `truncate` como kernfs y llama al hook `set_uevent_hook` con
+`Uevent { action, devpath, subsystem, devname, major, minor, uuid }`; el resto
+de atributos y mutaciones devuelve `EROFS` o `EINVAL`. `ttyS0` virtual no
+publica `device` ni `driver`, igual que en Linux, así que la regla que degrada
+`SYSTEMD_READY` (`DRIVERS=="serial8250"`) no aplica. Los tests host de
+`kernel-fs` (26 de `sysfs` sobre 259 totales) cubren árbol, symlinks, los cinco
+tty del replay, `uevent` y hook, `EROFS` e inodos únicos.
+
+Con `/sys` en read-write, el trigger y el árbol sysfs ya no son el bloqueo
+inmediato; faltan piezas fuera de `kernel-fs` antes de que el device unit se
+active y arranque el login:
+
+1. **Grupo netlink 2 y unicast.** El monitor de systemd se enlaza a
+   `MONITOR_GROUP_UDEV` (grupo 2), que `kernel-net` rechaza (solo acepta el
+   grupo kernel 1) y cuyo broadcast devuelve `EPERM`; además udevd reparte
+   trabajo entre manager y workers con envíos unicast que hoy se descartan en
+   `NetlinkSocket::send_to`.
+2. **`SCM_CREDENTIALS`.** `recvmsg` de netlink no entrega credenciales y
+   `sd_device_monitor_receive()` descarta todo datagrama sin ellas, tanto los
+   `uevent` del kernel como los eventos procesados de udev.
+3. **Registro del hook de `uevent`.** `kernel-fs` define `set_uevent_hook`;
+   falta que `kernel/src/net/uevent.rs` registre un callback que formatee y
+   difunda el evento sintético. Mientras tanto, `udevadm trigger` ya devuelve
+   éxito y el replay del inventario al enlazar el socket kernel cubre el
+   coldplug de los dispositivos existentes.
+4. **Login.** Activado `dev-ttyS0.device`, el arranque de
+   `serial-getty@ttyS0.service` y el login siguen necesitando la API nueva de
+   montaje para credenciales (`fsopen`/`fsconfig`/`fsmount`/`move_mount`),
+   `prctl(PR_CAP_AMBIENT, ...)`, `clone3` y la inicialización del TTY/permisos
+   que el log de getty reporta con `Invalid argument`.
+
+El monitor de udev ya no debe quedar en `MONITOR_GROUP_NONE`: `format_mountinfo`
+en `kernel/src/proc_backend.rs` publica como primer campo el mismo
+`MountPoint::id()` que `statx(STATX_MNT_ID)` de `/dev` y respeta la visibilidad
+de `mount_table`/`mount_table_try`; los tests host comparan el ID de
+`mountinfo` con el lookup de montaje de `statx` (`covering_mount`/
+`mount_id_for_path`) para el mismo path y para el caso de `chroot`. `dev_is_devtmpfs()` ya encuentra `/dev`
+en `/proc/self/mountinfo` con el ID correcto tras remontar `/mnt`.
+
+Verificación del device unit en QEMU (pendiente; el operador del smoke es otro
+agente, no se ejecutó QEMU en este cambio):
+
+1. `systemd-udevd-kernel.socket` y `systemd-udevd.service` no deben quedar
+   inactivos por `ConditionPathIsReadWrite=/sys`, y
+   `systemctl status dev-ttyS0.device` no debe mostrar `unsupported`.
+2. `udevadm info -a /sys/class/tty/ttyS0` debe leer `dev`, `uevent` y
+   `subsystem`; `udevadm info /dev/ttyS0` debe resolver
+   `/sys/dev/char/4:64` sin `ENOENT`; `udevadm trigger --type=all --action=add`
+   no debe devolver `EROFS`.
+3. Cuando el grupo 2, `SCM_CREDENTIALS` y los unicast estén soportados,
+   `udevadm monitor` debe mostrar el `add` de `ttyS0` (con el monitor ya
+   habilitado por `dev_is_devtmpfs()` al coincidir `statx`/`mountinfo`);
+   `systemctl show -p ActiveState dev-ttyS0.device` debe pasar a `active` y el
+   job de `serial-getty@ttyS0.service` debe superar los bloqueos de login.
+4. En el log no deben aparecer `[UNSUPP] Starting of /dev/ttyS0 unsupported`
+   ni `ConditionPathIsReadWrite=/sys failed`.

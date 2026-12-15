@@ -264,25 +264,34 @@ ejecutarse contra un kernel sin la región alta: el fixture imprime
 ## mmap file-backed y CpioFs
 
 `qemu/filemap-smoke.py` es el test e2e del `mmap` file-backed y del `CpioFs`
-del initramfs del Bloque 2 de F2, ampliado en F2.1 con pins compartidos.
-Arranca la misma ESP, espera `kernel> `, envía `filemap` y exige
-`filemap: ok` y `filemap: status=0` (en cualquier orden) más el prompt
-siguiente. El builtin hace `fork` + `execve("/bin/filemap")`; el fixture monta
-`/proc`, mapea `/hello.txt` (tmpfs) en solo lectura, comprueba el prefijo
-`hello from tmpfs\n` y lo desmapea, exige `EINVAL` para un `offset` no alineado
-y para `MAP_SHARED|PROT_WRITE`, y después mapea `/usr/bin/hello-dyn` desde el
-`CpioFs` montado en `/usr` con `PROT_READ|PROT_EXEC` y verifica el magic ELF.
-Con `CpioFs`, además lee `PageCacheRefs:` de `/proc/meminfo`, comprueba que el
-mapeo añade un pin, que otro `mmap` `MAP_SHARED` de solo lectura lo comparte,
-que `mprotect(PROT_WRITE)` sigue devolviendo `EINVAL`, que el hijo de `fork`
-hereda el pin compartido y que `munmap` lo libera; imprime
-`filemap: share ok`. Si `/usr/bin/hello-dyn` no existe (`open` devuelve
-`ENOENT`), el fixture imprime `filemap: cpio skip`; el smoke lo acepta y lo
-registra en el log sin fallar, de modo que el camino tmpfs se valida aunque el
-kernel aún no haya montado el cpio. Si aparece `filemap: cpio ok`, el smoke
-exige también `filemap: share ok`. El padre cosecha con `wait4(WNOHANG)` +
-`sched_yield` e imprime `filemap: status=0`; si el fixture muere por señal,
-añade `raw=<status>`. Reutiliza
+del initramfs del Bloque 2 de F2, ampliado en F2.1 con pins compartidos y con
+el contrato `MAP_SHARED|PROT_WRITE` de tmpfs. Arranca la misma ESP, espera
+`kernel> `, envía `filemap` y exige `filemap: shared rw ok`, `filemap: ok` y
+`filemap: status=0` (en cualquier orden) más el prompt siguiente. El builtin
+hace `fork` + `execve("/bin/filemap")`; el fixture monta `/proc`, mapea
+`/hello.txt` (tmpfs) en solo lectura, comprueba el prefijo
+`hello from tmpfs\n` y lo desmapea, y exige `EINVAL` para un `offset` no
+alineado. Sobre el
+inodo tmpfs `shared_writable`, `mmap(PROT_READ|PROT_WRITE, MAP_SHARED)` devuelve
+una dirección válida, comparte la página con un segundo mapping `MAP_SHARED`
+de solo lectura, `msync` acepta `MS_SYNC`/`MS_ASYNC`/`MS_ASYNC|MS_INVALIDATE`
+y escribe de vuelta al inodo (`0` y `MS_SYNC|MS_ASYNC` devuelven `EINVAL`), y
+`mprotect` RO->RW sobre el segundo mapping conserva pin y compartición; luego
+restaura el contenido original y escribe `filemap: shared rw ok`.
+
+Después mapea `/usr/bin/hello-dyn` desde el `CpioFs` montado en `/usr`: como
+ese inodo no es `shared_writable`, `MAP_SHARED|PROT_WRITE` y `mprotect`
+RO->RW sobre un `MAP_SHARED` de solo lectura siguen devolviendo `EINVAL`; con
+`PROT_READ|PROT_EXEC` verifica el magic ELF. Con `CpioFs`, además lee
+`PageCacheRefs:` de `/proc/meminfo`, comprueba que el mapeo añade un pin, que
+el hijo de `fork` hereda el pin compartido y que `munmap` lo libera; imprime
+`filemap: share ok` y `filemap: cpio ok`. Si `/usr/bin/hello-dyn` no existe
+(`open` devuelve `ENOENT`), el fixture imprime `filemap: cpio skip`; el smoke
+lo acepta y lo registra en el log sin fallar, de modo que el camino tmpfs se
+valida aunque el kernel aún no haya montado el cpio. Si aparece
+`filemap: cpio ok`, el smoke exige también `filemap: share ok`. El padre cosecha con
+`wait4(WNOHANG)` + `sched_yield` e imprime `filemap: status=0`; si el fixture
+muere por señal, añade `raw=<status>`. Reutiliza
 `QemuSession`/`AnsiFilter` de `interactive-smoke.py` con `importlib`, usa solo
 la biblioteca estándar y no necesita busybox. Variables: `OVMF_CODE`,
 `OVMF_VARS`, `QEMU`, `TIMEOUT` (global), `ACCEL` y `SERIAL_LOG` (opcional). En

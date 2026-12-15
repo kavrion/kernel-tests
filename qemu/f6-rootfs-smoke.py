@@ -26,10 +26,21 @@ virtio auto-mount is detached and mounted read-write again, ``/proc``, ``/sys``,
 ``/dev`` and ``/run`` are pre-mounted, and systemd runs through ``/usr/bin/env``
 with ``container=docker``, ``TERM=dumb`` and console logging. Container mode
 makes systemd skip the cgroup2/inner-API mounts the kernel cannot provide yet,
-while the ``/run`` tmpfs keeps the mount-root statx check happy. Set
-``F6_SYSTEMD_RAW=1`` for the old bare ``exec1 /usr/lib/systemd/systemd`` boot,
-and ``F6_SYSTEMD_MARKER`` to override the success marker. ``F6_STRESS=1`` runs
-the rootfs read-stress script instead (``/usr/local/bin/f6-stress.sh``).
+while the ``/run`` tmpfs keeps the mount-root statx check happy.
+
+Set ``F6_SYSTEMD_NOCONTAINER=1`` to keep the same pre-mounts but drop
+``container=docker``, so systemd runs as a host init and starts device units
+such as ``dev-ttyS0.device`` and ``serial-getty@ttyS0`` (this flag implies
+``F6_SYSTEMD=1``). ``F6_SYSTEMD_TERM`` (default ``dumb``) and
+``F6_SYSTEMD_SHIM`` (default ``1``, preloads
+``/usr/local/lib/f6-sysconf.so``) tune the environment, and
+``F6_SYSTEMD_XTGETTCAP`` (``auto``, ``0`` or ``1``) controls the terminal
+capability replies injected on the serial console (XTGETTCAP name and the CSI
+18 text-area size). Set ``F6_SYSTEMD_RAW=1`` for the old bare
+``exec1 /usr/lib/systemd/systemd`` boot (it wins over
+``F6_SYSTEMD_NOCONTAINER``), and ``F6_SYSTEMD_MARKER`` to override the success
+marker. ``F6_STRESS=1`` runs the rootfs read-stress script instead
+(``/usr/local/bin/f6-stress.sh``).
 
 In the normal F6a attempts the image is only read: it is attached read-write
 because the shell may mount it that way. Set ``ROOTFS_BUS=virtio`` (default) to use
@@ -55,7 +66,14 @@ Environment:
     ACCEL      default tcg
     SERIAL_LOG optional path; defaults to <rootfs dir>/f6-rootfs-smoke.log
     F6_SYSTEMD default 0; 1 boots /usr/lib/systemd/systemd as PID 1
+    F6_SYSTEMD_NOCONTAINER default 0; 1 keeps the lab mounts but drops
+                container=docker (implies F6_SYSTEMD=1)
     F6_SYSTEMD_RAW default 0; 1 keeps the bare PID-1 command and no lab mounts
+    F6_SYSTEMD_TERM default dumb; TERM value for the lab environment
+    F6_SYSTEMD_SHIM default 1; 1 preloads /usr/local/lib/f6-sysconf.so
+    F6_SYSTEMD_XTGETTCAP default auto; auto answers the terminal name and
+                text-area size probes in RAW and NOCONTAINER boots and when
+                TERM is not dumb; 1 forces it, 0 disables it
     F6_SYSTEMD_LOG_LEVEL default info; systemd log level for the lab run
     F6_SYSTEMD_MARKER optional success marker (default "Startup finished in")
     F6_STRESS  default 0; 1 runs /usr/local/bin/f6-stress.sh after chroot
@@ -90,6 +108,53 @@ MARKER_SYSTEMD_BOOT = os.environ.get(
     "F6_SYSTEMD_MARKER", "Startup finished in"
 ).encode("ascii", "replace")
 SYSTEMD_LOG_LEVEL = os.environ.get("F6_SYSTEMD_LOG_LEVEL", "info")
+SYSTEMD_RAW = os.environ.get("F6_SYSTEMD_RAW", "0") == "1"
+SYSTEMD_NOCONTAINER = (
+    os.environ.get("F6_SYSTEMD_NOCONTAINER", "0") == "1"
+)
+# F6_SYSTEMD_NOCONTAINER is enough to select the systemd boot; it only changes
+# the environment, not the pre-mounts.
+SYSTEMD_MODE = (
+    os.environ.get("F6_SYSTEMD", "0") == "1" or SYSTEMD_NOCONTAINER
+)
+SYSTEMD_TERM = os.environ.get("F6_SYSTEMD_TERM", "dumb")
+SYSTEMD_SHIM = os.environ.get("F6_SYSTEMD_SHIM", "1") == "1"
+_TERM_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+)
+if not SYSTEMD_TERM or any(ch not in _TERM_CHARS for ch in SYSTEMD_TERM):
+    raise SystemExit(
+        "f6-rootfs-smoke: invalid F6_SYSTEMD_TERM={!r}".format(SYSTEMD_TERM)
+    )
+
+# Terminal replies for the serial console. A host PID1 asks for the terminal
+# name with XTGETTCAP and for the text-area size with CSI 18 t; without an
+# answer the size probe blocks (the kernel's ppoll does not expire the wait).
+XTGETTCAP_NAME_XTERM = b"\x1bP1+r6E616D65=787465726d\x1b\\"
+CSI18_QUERY = b"\x1b[18t"
+CSI18_REPLY = b"\x1b[8;24;80t"
+CPR_QUERY = b"\x1b[6n"
+CPR_REPLY = b"\x1b[24;80R"
+TERMINAL_QUERIES = (
+    (b"\x1bP+q6E616D65\x1b\\", XTGETTCAP_NAME_XTERM),
+    (CSI18_QUERY, CSI18_REPLY),
+    (CPR_QUERY, CPR_REPLY),
+)
+_XTGETTCAP_MODE = os.environ.get("F6_SYSTEMD_XTGETTCAP", "auto").lower()
+if _XTGETTCAP_MODE not in ("auto", "0", "1"):
+    raise SystemExit(
+        "f6-rootfs-smoke: invalid F6_SYSTEMD_XTGETTCAP={!r}".format(
+            _XTGETTCAP_MODE
+        )
+    )
+# systemd probes the terminal unless it runs in container mode: a bare PID 1
+# has no TERM, and a host init (no container=) rewrites TERM and then asks the
+# console for its name and size, blocking until both answers arrive.
+SYSTEMD_XTGETTCAP = _XTGETTCAP_MODE == "1" or (
+    _XTGETTCAP_MODE == "auto"
+    and SYSTEMD_MODE
+    and (SYSTEMD_RAW or SYSTEMD_NOCONTAINER or SYSTEMD_TERM != "dumb")
+)
 
 SYSTEMCTL_COMMAND = "exec /usr/bin/systemctl --version"
 # The serial console echoes the command line, so the literal marker must not
@@ -97,15 +162,40 @@ SYSTEMCTL_COMMAND = "exec /usr/bin/systemctl --version"
 BASH_COMMAND = 'exec /bin/bash -c "echo F6A-$(echo OK)"'
 
 SYSTEMD_RAW_COMMAND = "exec1 /usr/lib/systemd/systemd"
-# Container mode turns the fatal API mounts into no-ops (the kernel has no
-# working sysfs/cgroup2 target), while TERM=dumb avoids the XTGETTCAP query.
-# stdout/stderr of PID 1 go to the console so systemd logs are always visible.
-SYSTEMD_LAB_COMMAND = (
-    "exec1 /usr/bin/env container=docker SYSTEMD_COLORS=0 "
-    f"SYSTEMD_LOG_TARGET=console SYSTEMD_LOG_LEVEL={SYSTEMD_LOG_LEVEL} TERM=dumb "
-    "LD_PRELOAD=/usr/local/lib/f6-sysconf.so "
-    "/usr/lib/systemd/systemd"
-)
+
+
+def systemd_lab_command():
+    """Build the lab PID-1 command line for the current environment.
+
+    Container mode turns the fatal API mounts into no-ops (the kernel cannot
+    provide every inner mount yet) and TERM=dumb keeps its logs simple. A
+    host init rewrites TERM in fixup_environment() and probes the terminal
+    regardless. stdout/stderr of PID 1 go to the console and
+    --log-target=console keeps systemd logging there after the early PID1
+    setup. Dropping container=docker keeps the same pre-mounts but lets
+    systemd run as a host init, so device units are supported.
+    """
+    environment = [
+        "SYSTEMD_COLORS=0",
+        "SYSTEMD_LOG_TARGET=console",
+        "SYSTEMD_LOG_LEVEL={}".format(SYSTEMD_LOG_LEVEL),
+        "TERM={}".format(SYSTEMD_TERM),
+    ]
+    if not SYSTEMD_NOCONTAINER:
+        environment.insert(0, "container=docker")
+    if SYSTEMD_SHIM:
+        environment.append("LD_PRELOAD=/usr/local/lib/f6-sysconf.so")
+    # A host init switches the log target to journal-or-kmsg after the early
+    # PID1 setup, which hides every later line from the serial console. The
+    # --log-target=console option is parsed after that switch and keeps the
+    # whole boot visible; it also keeps container-mode logs on the console.
+    return (
+        "exec1 /usr/bin/env {} "
+        "/usr/lib/systemd/systemd --log-target=console"
+    ).format(" ".join(environment))
+
+
+SYSTEMD_LAB_COMMAND = systemd_lab_command()
 STRESS_ROUNDS = os.environ.get("F6_STRESS_ROUNDS", "20")
 if not STRESS_ROUNDS.isdigit() or int(STRESS_ROUNDS) <= 0:
     STRESS_ROUNDS = "20"
@@ -132,8 +222,7 @@ ATTEMPTS = (
     ("systemctl", SYSTEMCTL_COMMAND, MARKER_SYSTEMD),
     ("bash", BASH_COMMAND, MARKER_FALLBACK),
 )
-SYSTEMD_RAW = os.environ.get("F6_SYSTEMD_RAW", "0") == "1"
-if os.environ.get("F6_SYSTEMD", "0") == "1":
+if SYSTEMD_MODE:
     ATTEMPTS = (
         (
             "systemd",
@@ -210,8 +299,34 @@ def build_command(qemu_path, ovmf_code, vars_tmp, esp, rootfs, accel, bus):
     return command
 
 
+def answer_terminal_queries(session, cursor):
+    """Answer terminal probes seen on the raw serial stream.
+
+    ``cursor`` keeps one scan position per query so every probe is answered
+    exactly once. The replies are written to the serial input, which is the
+    terminal side of /dev/console.
+    """
+    for index, (query, reply) in enumerate(TERMINAL_QUERIES):
+        while True:
+            found = session.raw.find(query, cursor[index])
+            if found < 0:
+                break
+            cursor[index] = found + len(query)
+            try:
+                session.proc.stdin.write(reply)
+                session.proc.stdin.flush()
+            except OSError:
+                return
+
+
 def wait_for_result(
-    driver, session, position, marker, description, fail_markers=()
+    driver,
+    session,
+    position,
+    marker,
+    description,
+    fail_markers=(),
+    terminal_cursor=None,
 ):
     """Wait for `marker`, failing fast on child exit or a fatal output line.
 
@@ -228,6 +343,9 @@ def wait_for_result(
         if remaining <= 0:
             session._fail("timed out waiting for " + description)
         session._pump(min(0.2, remaining))
+
+        if terminal_cursor is not None:
+            answer_terminal_queries(session, terminal_cursor)
 
         end = session.text.find(marker, position)
         if end >= 0:
@@ -373,9 +491,7 @@ def run_attempt(
             bus == "virtio"
             and (session.text.find(b"kernel: ext4 ok", 0) >= 0 or session.text.find(b"kernel: ext4 mounted", 0) >= 0)
         )
-        systemd_lab = (
-            os.environ.get("F6_SYSTEMD", "0") == "1" and not SYSTEMD_RAW
-        )
+        systemd_lab = SYSTEMD_MODE and not SYSTEMD_RAW
         stress = os.environ.get("F6_STRESS", "0") == "1"
         if auto_mounted and (systemd_lab or stress):
             # The boot path attaches the virtio image read-only. PID 1 needs
@@ -421,7 +537,7 @@ def run_attempt(
                     driver.PROMPT, end, "shell prompt after " + target
                 )
 
-        if os.environ.get("F6_SYSTEMD", "0") == "1":
+        if SYSTEMD_MODE:
             mounts = [
                 ("proc", "/mnt/proc", "proc"),
                 ("sysfs", "/mnt/sys", "sysfs"),
@@ -431,13 +547,14 @@ def run_attempt(
                 # for exact mount targets; systemd treats a successful probe
                 # without the attribute as fatal. Make the three mandatory
                 # inner mount points mounts so mount_one() skips them.
-                # /dev/shm is mounted before devtmpfs can hide its target:
-                # the path walker resolves exact mount targets first.
+                # devtmpfs provides the /dev/pts and /dev/shm mount points;
+                # mount it before its children so the overmount does not hide
+                # them (the table keeps only the visible mount).
                 mounts += [
                     ("cgroup2", "/mnt/sys/fs/cgroup", "cgroup2"),
-                    ("tmpfs", "/mnt/dev/shm", "tmpfs"),
-                    ("devpts", "/mnt/dev/pts", "devpts"),
                     ("devtmpfs", "/mnt/dev", "devtmpfs"),
+                    ("devpts", "/mnt/dev/pts", "devpts"),
+                    ("tmpfs", "/mnt/dev/shm", "tmpfs"),
                     ("tmpfs", "/mnt/run", "tmpfs"),
                 ]
             else:
@@ -466,26 +583,18 @@ def run_attempt(
             "f6-rootfs-smoke: {} -> {!r}".format(command_line, marker),
             flush=True,
         )
+        terminal_cursor = None
+        if SYSTEMD_XTGETTCAP:
+            terminal_cursor = [len(session.raw)] * len(TERMINAL_QUERIES)
         session.send(command_line, command_line)
-        if os.environ.get("F6_SYSTEMD", "0") == "1" and SYSTEMD_RAW:
-            # Bare PID 1 (no container environment) queries terminfo with
-            # XTGETTCAP; answer "xterm" once so it does not wait for the
-            # timeout. Lab mode sets TERM=dumb and never sends the query.
-            time.sleep(1.0)
-            try:
-                session.proc.stdin.write(b"\x1bP1+r6E616D65=787465726d\x1b\\")
-                session.proc.stdin.flush()
-            except OSError:
-                pass
         wait_for_result(
             driver,
             session,
             position,
             marker,
             "exec marker {!r}".format(marker),
-            SYSTEMD_FAILURES
-            if os.environ.get("F6_SYSTEMD", "0") == "1"
-            else (),
+            SYSTEMD_FAILURES if SYSTEMD_MODE else (),
+            terminal_cursor=terminal_cursor,
         )
         return True
     finally:

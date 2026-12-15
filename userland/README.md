@@ -23,12 +23,15 @@ región alta de usuario (base `0x0000_0010_0000_0000`, 256 MiB) con `mmap`
 anónimo, `mprotect`/`munmap`, `EINVAL` para W^X, `EFAULT` en `write` y
 `SIGSEGV` en hijos que tocan páginas read-only o desmunmapadas, y escribe
 `highmem: ok\n`. `filemap.rs` es `/bin/filemap`: mapea `/hello.txt` (tmpfs) en
-solo lectura, prueba `EINVAL` con `offset` no alineado y con
-`MAP_SHARED|PROT_WRITE`, mapea `/usr/bin/hello-dyn` desde el `CpioFs` del
-initramfs para comprobar el magic ELF (`filemap: cpio ok`, o
-`filemap: cpio skip` si aún no está montado) y, cuando hay `CpioFs`, valida
-los pins compartidos de page cache con `PageCacheRefs:` de `/proc/meminfo`
-(`filemap: share ok`). `drm.rs` es `/bin/drm` (F4.1): abre
+solo lectura, prueba `EINVAL` con `offset` no alineado, valida
+`MAP_SHARED|PROT_WRITE` sobre el tmpfs `shared_writable` (segundo mapping,
+writeback con `msync` y `mprotect` RO->RW), exige `EINVAL` para
+`MAP_SHARED|PROT_WRITE` y `mprotect` RO->RW sobre el `CpioFs`, mapea
+`/usr/bin/hello-dyn` desde el `CpioFs` del initramfs para comprobar el magic
+ELF (`filemap: cpio ok`, o `filemap: cpio skip` si aún no está montado) y,
+cuando hay `CpioFs`, valida los pins compartidos de page cache con
+`PageCacheRefs:` de `/proc/meminfo` (`filemap: share ok`). `drm.rs` es
+`/bin/drm` (F4.1): abre
 `/dev/dri/card0`, ejecuta VERSION/GET_CAP/GETRESOURCES/GETCONNECTOR, crea un
 dumb buffer 256x128 `XRGB8888`, lo mapea `MAP_SHARED` con `PROT_READ|PROT_WRITE`,
 lo rellena con un patrón, añade `ADDFB2`, hace `SETCRTC`/`PAGE_FLIP` síncrono,
@@ -152,7 +155,7 @@ certificados), sin tocar el initramfs versionado ni `build.sh`.
 | `sig.rs` | Programa `/bin/sig`: `rt_sigaction` de `SIGUSR1` con handler + restorer naked (`rt_sigreturn`), comprobación de la entrega y `SIGTERM` ignorado con `SIG_IGN`. |
 | `polltest.rs` | Programa `/bin/polltest`: `poll` y `epoll_wait` bloqueantes sobre pipes, hijo con spin de ~100M iteraciones, verificación de `pollfd.revents` y `epoll_event.data`, y marcadores `poll ok`/`epoll ok`. |
 | `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta (base de 64 GiB, 256 MiB), patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
-| `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED|PROT_WRITE`, magic ELF, pins compartidos con `/proc/meminfo` y marcadores `filemap: cpio ok`/`share ok`/`cpio skip`/`ok`/`fail`. |
+| `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs, con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED\|PROT_WRITE`/`mprotect` sobre inodos sin `shared_writable`, magic ELF, pins compartidos con `/proc/meminfo` y marcadores `filemap: shared rw ok`/`cpio ok`/`share ok`/`cpio skip`/`ok`/`fail`. |
 | `fsat.rs` | Programa `/bin/fsat`: `openat` con `O_DIRECTORY` sobre `/tmp`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos al `dirfd`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; marcadores `fsat: ok`/`fail`. |
 | `xattrflock.rs` | Programa `/bin/xattrflock`: `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; marcadores `xattrflock: ok`/`fail`. |
 | `mknod.rs` | Programa `/bin/mknod`: `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`; marcadores `mknod: ok`/`fail`. |
@@ -462,7 +465,8 @@ La shell usa las llamadas de proceso, consola y archivos; `/bin/sig` añade
 `rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI,
 `/bin/highmem` añade `mmap` (9), `mprotect` (10) y `munmap` (11), y
 `/bin/filemap` usa `openat` (257), `close` (3), `mmap` (9) con `fd` y
-`offset`, `munmap` (11) y `write` (1). `/bin/job` usa `setpgid` (109), `kill`
+`offset`, `mprotect` (10), `munmap` (11), `pread64` (17), `msync` (26) y
+`write` (1). `/bin/job` usa `setpgid` (109), `kill`
 (62) con pid negativo de grupo y `wait4` (61) con `WUNTRACED`/`WCONTINUED`.
 `/bin/pty` usa además `ioctl` (16) con `TIOCSPTLCK` (`0x4004_5431`),
 `TIOCGPTN` (`0x8004_5430`) y `TIOCSCTTY` (`0x540e`), `setsid` (112), `dup2`
@@ -547,7 +551,7 @@ gestiona retroceso y ejecuta estos builtins:
 | `sig` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/sig", argv, NULL)` con `argv = ["sig", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `sig: status=<code>\n`; si el `execve` falla, el hijo imprime `sig: exec error <errno>\n`. El hijo prueba handler + `rt_sigreturn` con `SIGUSR1` y `SIG_IGN` con `SIGTERM`, y escribe `sig handler ok\n` y `sig ignore ok\n`. |
 | `poll` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/polltest", argv, NULL)` con `argv = ["polltest", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `poll: status=<code>\n`; el fixture imprime `poll ok\n` y `epoll ok\n` tras verificar los pipes. |
 | `highmem` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/highmem", argv, NULL)` con `argv = ["highmem", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `highmem: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida la región alta y escribe `highmem: ok\n`. |
-| `filemap` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/filemap", argv, NULL)` con `argv = ["filemap", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `filemap: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida el `mmap` file-backed de tmpfs y `CpioFs`, los pins compartidos con `/proc/meminfo` y escribe `filemap: share ok`/`filemap: ok\n`. |
+| `filemap` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/filemap", argv, NULL)` con `argv = ["filemap", NULL]`. El padre espera con `wait4` (`WNOHANG`) + `sched_yield` e imprime `filemap: status=<code>\n`; si el hijo muere por señal añade ` raw=<status>`. El fixture valida el `mmap` file-backed de tmpfs (con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `CpioFs`, los pins compartidos con `/proc/meminfo` y escribe `filemap: shared rw ok`/`filemap: share ok`/`filemap: ok\n`. |
 | `fsat` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/fsat", argv, NULL)` con `argv = ["fsat", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `fsat: status=<code>\n`; el fixture valida las syscalls `*at` con `dirfd` real y escribe `fsat: ok\n` o `fsat: fail\n`. |
 | `xattrflock` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/xattrflock", argv, NULL)` con `argv = ["xattrflock", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `xattrflock: status=<code>\n`; el fixture valida xattrs y `flock` y escribe `xattrflock: ok\n` o `xattrflock: fail\n`. |
 | `mknod` | Ejecuta `fork` y, en el hijo, `execve(59, "/bin/mknod", argv, NULL)` con `argv = ["mknod", NULL]` mediante `run_fixture_builtin`. El padre espera con `wait4(WNOHANG)` + `sched_yield` e imprime `mknod: status=<code>\n`; el fixture valida `mknod`/`mknodat`, FIFO y regulares y escribe `mknod: ok\n` o `mknod: fail\n`. |
@@ -870,28 +874,46 @@ usarse como gate hasta que la integración de F2 aterrice.
 3. `/bin/filemap` (`filemap.rs`) usa syscalls crudas y
    `core::hint::black_box` para que el compilador no elimine los accesos. En
    orden:
-   - `openat(AT_FDCWD, "/hello.txt", O_RDONLY)` y
+   - `openat(AT_FDCWD, "/hello.txt", O_RDWR)` y
      `mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0)` deben exponer el
      contenido del tmpfs; comprueba el prefijo `hello from tmpfs\n` y
      desmapea con `munmap`.
    - `mmap(..., MAP_PRIVATE, fd, 1)` con `offset` no alineado a 4 KiB debe
      devolver `-EINVAL` (-22).
-   - `mmap(..., PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)` escribible debe
-     devolver `-EINVAL`; en F2 el cache solo comparte páginas limpias.
+   - `mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)` sobre tmpfs
+     (`shared_writable`) debe devolver una dirección válida y alineada y ver
+     el contenido original. Un segundo `mmap` `MAP_SHARED` de solo lectura
+     comparte la misma página: tras escribir `shared-write` por el primer
+     mapping, el segundo lo lee sin desmapear.
+   - `msync` con `MS_SYNC` escribe de vuelta al inodo mientras el mapping
+     sigue vivo y `pread64` ve el patrón; `MS_ASYNC` y
+     `MS_ASYNC|MS_INVALIDATE` devuelven 0; `0` y `MS_SYNC|MS_ASYNC` devuelven
+     `-EINVAL`.
+   - `mprotect` RO->RW sobre el segundo mapping `MAP_SHARED` de tmpfs devuelve
+     0 y conserva pin y compartición: una escritura `mprotect-rw` se ve en el
+     primer mapping y, tras `msync(MS_SYNC)`, en el inodo. Después restaura
+     `hello from tmpfs\n` por el mapping compartido, hace `msync`, lo
+     comprueba por el primer mapping y por `pread64`, desmapea ambos mappings
+     y escribe `filemap: shared rw ok\n`.
    - `openat("/usr/bin/hello-dyn")`: si devuelve `-ENOENT` (-2) imprime
      `filemap: cpio skip\n` y continúa; cualquier otro error falla. Si abre,
-     `mmap(NULL, 4096, PROT_READ|PROT_EXEC, MAP_PRIVATE, fd, 0)` debe
-     exponer el magic ELF (`\x7fELF`), se desmapea y se imprime
-     `filemap: cpio ok\n`.
+     `mmap(..., PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0)` debe devolver
+     `-EINVAL` porque el `CpioFs` no es `shared_writable`; un `MAP_SHARED` de
+     solo lectura seguido de `mprotect(PROT_WRITE)` también devuelve `-EINVAL`.
+     Con `PageCacheRefs:` de `/proc/meminfo`, un `MAP_PRIVATE`
+     `PROT_READ|PROT_EXEC` debe exponer el magic ELF (`\x7fELF`), añadir un
+     pin, compartirlo al hacer `fork` y liberarlo con `munmap`; imprime
+     `filemap: share ok\n` y `filemap: cpio ok\n`.
    - Imprime `filemap: ok\n` y sale con 0. Cualquier resultado distinto del
      esperado imprime `filemap: fail\n` y sale con 1.
 
-Marcadores contractuales: `filemap: ok` y `filemap: status=0`; además, si el
-kernel ya monta el initramfs como `CpioFs` en `/usr`, aparece
-`filemap: cpio ok`. `filemap: cpio skip` es válido y el smoke
-`../qemu/filemap-smoke.py` lo registra sin fallar, para que el fixture pueda
-usarse antes de que aterrice el montaje del Bloque 2. El smoke exige también
-el prompt `kernel> ` siguiente.
+Marcadores contractuales: `filemap: shared rw ok`, `filemap: ok` y
+`filemap: status=0`; además, si el kernel ya monta el initramfs como `CpioFs`
+en `/usr`, aparecen `filemap: share ok` y `filemap: cpio ok`.
+`filemap: cpio skip` es válido y el smoke `../qemu/filemap-smoke.py` lo
+registra sin fallar,
+para que el fixture pueda usarse antes de que aterrice el montaje del
+Bloque 2. El smoke exige también el prompt `kernel> ` siguiente.
 
 ### `dyn`: hello-dyn dinámico con ld.so
 
@@ -1477,14 +1499,19 @@ y código de salida `0`.
    fault de ring 3 en una página no accesible debe terminar el proceso con
    `SIGSEGV` (no colgar el kernel) y `write` sobre una dirección alta sin
    mapear debe devolver `EFAULT` sin tocar memoria del kernel.
-   `/bin/filemap` usa `257` openat, `3` close, `9` mmap con `fd`/`offset` y
-   `11` munmap: el `mmap` file-backed de `/hello.txt` (tmpfs) debe devolver
-   el contenido del page cache, `offset` no alineado y
-   `MAP_SHARED|PROT_WRITE` deben devolver `EINVAL`, y `/usr/bin/hello-dyn`
-   debe resolverse en el `CpioFs` montado en `/usr` con `PROT_READ|PROT_EXEC`
-   (si aún no está montado, `openat` devuelve `ENOENT` y el fixture imprime
-   `filemap: cpio skip`). Con `CpioFs`, `PageCacheRefs:` de `/proc/meminfo`
-   debe subir con el pin, compartirse en `fork` y bajar con `munmap`.
+   `/bin/filemap` usa `257` openat, `3` close, `9` mmap con `fd`/`offset`,
+   `10` mprotect, `11` munmap, `17` pread64, `26` msync y `1` write: el `mmap`
+   file-backed de `/hello.txt` (tmpfs) debe exponer el page cache y `offset`
+   no alineado debe devolver `EINVAL`; sobre tmpfs `MAP_SHARED|PROT_WRITE`
+   debe devolver una dirección válida, compartir la página con un segundo
+   mapping, escribir de vuelta con `msync` (flags válidos) y permitir
+   `mprotect` RO->RW conservando la compartición; sobre el `CpioFs`
+   `MAP_SHARED|PROT_WRITE` y `mprotect` a RW siguen devolviendo `EINVAL`, y
+   `/usr/bin/hello-dyn` debe resolverse en el `CpioFs` montado en `/usr` con
+   `PROT_READ|PROT_EXEC` (si aún no está montado, `openat` devuelve `ENOENT`
+   y el fixture imprime `filemap: cpio skip`). Con `CpioFs`,
+   `PageCacheRefs:` de `/proc/meminfo` debe subir con el pin, compartirse en
+   `fork` y bajar con `munmap`.
    `/bin/job` usa `setpgid` (109), `kill` (62) con
    `SIGSTOP`/`SIGCONT`/`SIGKILL` y `wait4` con `WUNTRACED`/`WCONTINUED`;
    `/bin/ptyjob` añade `TIOCSWINSZ` y el job control de `bash -i` sobre el PTY.
@@ -1552,9 +1579,11 @@ y código de salida `0`.
    imprime `highmem: ok` y sale con 0 (sus hijos internos que tocan páginas
    read-only o desmunmapadas mueren con `SIGSEGV` dentro del propio fixture,
    no en la shell). `filemap` hace lo mismo con `/bin/filemap`: valida el
-   `mmap` file-backed de tmpfs y del `CpioFs`, imprime `filemap: cpio ok` (o
-   `filemap: cpio skip` si `/usr/bin/hello-dyn` aún no existe) y `filemap: ok`,
-   y sale con 0; el padre reporta `filemap: status=0`. `pty` hace lo mismo con
+   `mmap` file-backed de tmpfs (incluidos `MAP_SHARED|PROT_WRITE`, `msync` y
+   `mprotect` RO->RW) y del `CpioFs`, imprime `filemap: shared rw ok`,
+   `filemap: cpio ok` (o `filemap: cpio skip` si `/usr/bin/hello-dyn` aún no
+   existe) y `filemap: ok`, y sale con 0; el padre reporta
+   `filemap: status=0`. `pty` hace lo mismo con
    `/bin/pty`: abre el PTY, ejecuta `bash -i` sobre el esclavo, valida el eco y
    la salida `pty-ok`, imprime `pty: ok` y sale con 0; el padre reporta
    `pty: status=0`. Si falta `/dev/ptmx`, `/dev/pts/<N>` o un ioctl, el fixture
@@ -1590,8 +1619,8 @@ stdin (fd 0) para leer líneas y `execve`; `echo.rs` necesita la entrada
 válida y `write`/`exit`, sin `argc`/`argv`. `fpu.rs` necesita además SSE2
 disponible en ring 3 (`CR4.OSFXSR`) y que el kernel guarde/restaure el estado
 XMM por tarea. `filemap.rs` necesita `openat`, `close`, `mmap` file-backed con
-`fd`/`offset`, `munmap` y `write`, y que el initramfs se pueda montar como
-`CpioFs` en `/usr` para el tramo `cpio`. `fsat.rs` necesita las syscalls `*at`
+`fd`/`offset`, `mprotect`, `munmap`, `pread64`, `msync` y `write`, y que el
+initramfs se pueda montar como `CpioFs` en `/usr` para el tramo `cpio`. `fsat.rs` necesita las syscalls `*at`
 con resolución relativa a un `dirfd` real, incluidos `EBADF` y `ENOTDIR`;
 `xattrflock.rs` necesita xattrs (`setxattr`/`getxattr`/`listxattr`/
 `removexattr` y variantes por fd), `flock` con propietario por

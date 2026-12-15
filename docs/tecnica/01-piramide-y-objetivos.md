@@ -11,7 +11,8 @@ básicas y Ctrl-C, `poll`/`ppoll` bloqueantes y `epoll` básico, preempción por
 timer, estado FPU/SSE2 por tarea, región alta de usuario (base de 64 GiB,
 256 MiB; `mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`), `mmap`
 file-backed
-sobre tmpfs y `CpioFs` del initramfs (`filemap`), F2.1 cerrado (`filemap` con
+sobre tmpfs y `CpioFs` del initramfs (`filemap`, con `MAP_SHARED|PROT_WRITE`,
+writeback/`msync` y `mprotect` RO->RW en tmpfs), F2.1 cerrado (`filemap` con
 pins compartidos y `/proc/meminfo`, `job` con
 `SIGSTOP`/`SIGCONT`/`WUNTRACED`/`WCONTINUED`, `ptyjob` con job control de
 `bash -i`), empaquetado de la closure dinámica de `cache/rootfs` (hello-dyn y
