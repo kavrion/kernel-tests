@@ -59,6 +59,14 @@ Pasos, en orden:
 | 29 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | `PTYJOB=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/ptyjob`, la closure de bash o el job control. |
 | 30 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
 | 31 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
+| — | laboratorio F6/seguridad | `mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py`, `tpm-smoke.py` | **pendientes (`MESA`, `WAYLAND`, `SECUREBOOT`, `TPM`)** | No cableados aún en la matriz; ver [`03-smokes/06-wayland-mesa.md`](03-smokes/06-wayland-mesa.md) y [`03-smokes/05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md). |
+
+**Pendiente de cableado (wave-1)**: `mesa-smoke.py`, `wayland-smoke.py`,
+`secureboot-smoke.py` y `tpm-smoke.py` todavía no tienen variables `MESA`,
+`WAYLAND`, `SECUREBOOT` ni `TPM` en `matrix-smoke.sh`; se ejecutan a mano y sus
+requisitos están en `qemu/README.md` y en
+[`03-smokes/06-wayland-mesa.md`](03-smokes/06-wayland-mesa.md) /
+[`03-smokes/05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md).
 
 Los smokes fbcon, drm, gpu y compositor también usan la ESP y `ACCEL=tcg` en la matriz;
 `compositor` necesita además el rlib de `kernel-gfx` en `build.sh` y el
@@ -144,6 +152,9 @@ subpáginas de [03-smokes.md](03-smokes.md).
   `TIMEOUT`, 60 s por defecto. `persist-smoke.py` aplica `TIMEOUT` a cada uno
   de sus dos arranques y `xpm-smoke.py`/`xpm-net-smoke.py` usan 240 s por
   defecto si no se define, aunque la matriz les pasa su `TIMEOUT`.
+- Los smokes de laboratorio (`mesa`, `wayland`, `secureboot`, `tpm`) no están
+  cableados: `matrix-smoke.sh` no lee `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`.
+  Ejecútalos a mano con `python3 repos/kernel-tests/qemu/<script>.py esp`.
 - El screenshot se controla con `SCREENSHOT` y se ejecuta aparte de los smokes
   de consola.
 - Sube `TIMEOUT` solo para diagnosticar un cuelgue; no lo dejes alto de forma

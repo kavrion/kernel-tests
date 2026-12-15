@@ -56,6 +56,15 @@ su script; este catálogo resume el contrato y los marcadores.
 | pthread | `pthread-smoke.py` | `PTHREAD` | Hilos, mutex, condición y futex compartido. | `gcc`/`cc` y `cache/rootfs`; si falta el fixture, se omite. |
 | partition | `partition-smoke.py` | `PARTITION` | MBR/GPT, primera partición ext4 en `/mnt` y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; si falta alguno, se omite. Busybox es opcional. |
 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8. | `cargo`, QEMU/OVMF y `esp/`. |
+| mesa llvmpipe | `mesa-smoke.py` | `MESA` (pendiente de cablear) | EGL/GLES surfaceless/pbuffer, renderer `llvmpipe`/`softpipe`, píxel de clear y `mesa-probe: OK`/`mesa-lab: OK`. | `cache/f6/arch-rootfs.img`, QEMU/OVMF, KVM recomendado; ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
+| wayland genérico | `wayland-smoke.py` | `WAYLAND` (pendiente de cablear) | `logind`/`seat0`, `systemd --user`, bus de usuario, `XDG_RUNTIME_DIR` tmpfs 0700, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; `WLCHK-*=ok`. | Imagen F6 y dispositivos virtio (desactivables); ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
+| Secure Boot | `secureboot-smoke.py` | `SECUREBOOT` (pendiente de cablear) | Rechazo del PE sin firmar; arranque del PE firmado y del KBI firmado; `sbverify` coherente. | OVMF Secure Boot, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
+| TPM 2.0 firmware | `tpm-smoke.py` | `TPM` (pendiente de cablear) | Sin regresión de arranque; ACPI TPM2 CRB por QMP; comandos TPM2 en `swtpm`; ausencia de driver TPM en el kernel. | `swtpm`, OVMF y QEMU; ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
+
+Los cuatro smokes nuevos (`mesa`, `wayland`, `secureboot`, `tpm`) **no están
+cableados** todavía en `matrix-smoke.sh` ni en CI (`MESA`/`WAYLAND`/`SECUREBOOT`/
+`TPM` pendientes); se ejecutan a mano y sus prerrequisitos ausentes producen
+`SKIP` con código 0 (modo estricto con `*_STRICT=1`).
 
 ## 31. Empaquetado de fixtures (`userland/build.sh`)
 

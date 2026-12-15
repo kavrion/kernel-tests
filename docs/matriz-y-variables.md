@@ -156,6 +156,13 @@ La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
 defecto; `matrix-smoke.sh` le pasa `ACCEL=kvm` cuando `/dev/kvm` está
 disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
 
+**Nota wave-1**: `matrix-smoke.sh` todavía no define `MESA`, `WAYLAND`,
+`SECUREBOOT` ni `TPM`; los cuatro scripts se ejecutan a mano y no están
+cableados en la matriz ni en CI. Los smokes de laboratorio usan
+`cache/f6/arch-rootfs.img` (Mesa/Wayland) o `cache/sb` y `cache/tools/root`
+(Secure Boot/TPM). Los bloqueos actuales del kernel que ven Mesa/Wayland están
+en [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
+
 Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `boot-smoke.sh` usa además `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded`/`file`; vacío por
@@ -401,7 +408,7 @@ La matriz F0/L0 y el workflow de CI se detallan en
 | `F6_SYSTEMD_NOCONTAINER=1` | Mantiene los pre-montajes pero ejecuta systemd sin `container=docker`; implica `F6_SYSTEMD=1`. |
 | `F6_SYSTEMD_RAW=1` | Ejecuta systemd sin los montajes ni el entorno de laboratorio; tiene prioridad sobre `F6_SYSTEMD_NOCONTAINER`. |
 | `F6_SYSTEMD_TERM` | Valor de `TERM` del entorno de laboratorio (`dumb` por defecto). |
-| `F6_SYSTEMD_SHIM` | `1` (por defecto) precarga `/usr/local/lib/f6-sysconf.so`; `0` ejecuta sin shim. |
+| `F6_SYSTEMD_SHIM` | `0` (por defecto) ejecuta sin shim; `1` precarga el shim legado `/usr/local/lib/f6-sysconf.so`. |
 | `F6_SYSTEMD_XTGETTCAP` | `auto` (por defecto) responde las consultas XTGETTCAP y CSI 18 de tamaño en los modos RAW/NOCONTAINER o con `TERM` distinto de `dumb`; `1` fuerza y `0` desactiva. |
 | `F6_SYSTEMD_MARKER` | Marcador de éxito (por defecto `Startup finished in`). |
 | `F6_SYSTEMD_LOG_LEVEL` | Nivel de log de systemd (`info` por defecto; `debug` para diagnosticar). |

@@ -196,9 +196,10 @@ necesita busybox. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
 líneas de la consola, termina QEMU y borra el tmpfile de variables OVMF; en
 éxito imprime `poll-smoke: OK`. Limitaciones: el timeout positivo usa ticks
 nominales del LAPIC (precisión de un tick, sin calibrar), no hay
-`epoll_create`, `EPOLLET`, `EPOLLONESHOT`, `eventfd` ni anidamiento de epoll, y
-`ppoll` ignora la máscara de señales (las señales pendientes siguen cortando
-con `EINTR`).
+`epoll_create`, `EPOLLEXCLUSIVE` ni anidamiento de epoll; `EPOLLET` y
+`EPOLLONESHOT` están cubiertos por tests host del kernel y el smoke no los
+ejercita; `eventfd` está soportado, y `ppoll` ignora la máscara de señales (las
+señales pendientes siguen cortando con `EINTR`).
 
 ## Preempción por timer
 
