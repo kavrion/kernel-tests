@@ -18,7 +18,7 @@ smoke, fixture y variable.
 | Firmas GPG | `qemu/gpg-smoke.py` | Anillo legacy RSA, payload firmado y copia manipulada; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`. | `bb sh`, `gpg` del host, `ldd` y `cache/rootfs/usr/bin/gpg`; sin keyboxd/common.conf. |
 | TLS verificado | `qemu/tls-smoke.py` | CA local, CA incorrecta y certificado para `10.0.2.2`; servidor HTTPS en `0.0.0.0:45681` y cliente hermético; exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`. | `bb sh`, `openssl` del host, puerto 45681 libre y cliente de `cache/rootfs` o compilado contra OpenSSL; se omite con motivo si falta. |
 | Secure Boot | `qemu/secureboot-smoke.py` | Arranca con `OVMF_CODE.secboot.4m.fd` y claves PK/KEK/db desechables (openssl + `virt-fw-vars`) en una copia privada de `OVMF_VARS`; exige rechazo del PE sin firmar (sin banner del kernel, rechazo de firmware), firma y arranque del PE firmado (`sbverify` + prompt/userland), y arranque del KBI firmado con initramfs embebido; `sbverify` debe rechazar el PE sin firmar y aceptar el firmado. | `qemu-system-x86_64`, OVMF Secure Boot, `openssl`, `sbsign`/`sbverify` (`sbsigntools`), `virt-fw-vars` (`virt-firmware` + `python-cryptography`); `objcopy`/`objdump` opcionales para el KBI. Se omiten si faltan (código 0; `SB_STRICT=1` falla con 2). |
-| TPM 2.0 (firmware) | `qemu/tpm-smoke.py` | Arranca con `swtpm` (`tpmdev emulator` + `tpm-crb`) y comprueba: sin regresión de arranque; OVMF expone ACPI `TPM2` con `start_method=7` (CRB) y área de control leída por QMP `pmemsave`; `swtpm` recibe comandos TPM2 (incluido `PCR_Extend`); el kernel aún no tiene driver TPM (`/sys/class/tpm` y `/dev/tpm*` ausentes, sin líneas TPM en el log). | `qemu-system-x86_64`, `swtpm`, OVMF y `python3`; se omite si faltan (código 0; `TPM_STRICT=1` falla con 2). |
+| TPM 2.0 (firmware y kernel) | `qemu/tpm-smoke.py` | Arranca con `swtpm` (`tpmdev emulator` + `tpm-crb`) y comprueba: sin regresión de arranque; OVMF expone ACPI `TPM2` con `start_method=7` (CRB) y área de control leída por QMP `pmemsave`; `swtpm` recibe comandos TPM2 (incluido `PCR_Extend`); el kernel emite `kernel: acpi tpm2 ...`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, publica `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`) y registra `/dev/tpm0`. | `qemu-system-x86_64`, `swtpm`, OVMF y `python3`; se omite si faltan (código 0; `TPM_STRICT=1` falla con 2). |
 
 ## Relación con las guías de dominio
 
@@ -44,10 +44,11 @@ Estado verificado en el laboratorio wave-1:
   alcanzan el banner del kernel y userland). Las herramientas locales
   (`sbsign`/`sbverify`, `virt-fw-vars`, `openssl`) se extraen bajo
   `cache/tools/root` o se localizan con `SB_TOOLS_DIR`.
-- **TPM 2.0 firmware/ACPI verificado**: `tpm-smoke.py` con `swtpm` + `tpm-crb`
-  confirma que OVMF publica la tabla ACPI `TPM2` (CRB, área de control y logs),
-  que el firmware usa el TPM y que el kernel no tiene driver TPM; falta el
-  driver del kernel (diseño en `repos/kernel-packaging/docs/tpm2-diseno.md`).
+- **TPM 2.0 firmware/ACPI y driver del kernel verificados**: `tpm-smoke.py`
+  con `swtpm` + `tpm-crb` confirma que OVMF publica la tabla ACPI `TPM2` (CRB,
+  área de control y logs), que el firmware usa el TPM, y que el kernel parsea
+  ACPI `TPM2`, ejecuta `GetCapability`, lee y extiende PCR 16, publica
+  `/sys/class/tpm/tpm0` (`dev=10:224`, versión 2) y registra `/dev/tpm0`.
 
 Entorno de los smokes:
 
@@ -78,10 +79,11 @@ Entorno de los smokes:
   real.
 - Secure Boot cubre firmware OVMF y PE/KBI firmados con claves de laboratorio;
   no hay firma de producción, `sbctl`, MOK ni medición PCR en usuario.
-- El smoke TPM verifica firmware/ACPI y que el driver del kernel está ausente;
-  no hay `/dev/tpm0`, `tpm2-tools` ni atestación hasta que exista el driver.
+- El smoke TPM cubre CRB, ACPI `TPM2`, PCR 16 y `/dev/tpm0`; quedan fuera TIS
+  (start method 6), TPM 1.2, `/dev/tpmrm0`, log TCG2/`tpm_event_log`,
+  `tpm2-tools`/atestación/sellado y hardware físico.
 - `mesa-smoke.py` y `wayland-smoke.py` (ver
   [`06-wayland-mesa.md`](06-wayland-mesa.md)) no están cableados en la matriz
-  (`MESA`/`WAYLAND`) y siguen bloqueados por VA de 256 MiB, `MAX_VMAS = 256`,
-  `rt_sigtimedwait`/`kcmp`, opciones tmpfs `fsconfig` pendientes de aplicar y el
-  nodo pathname de `AF_UNIX`.
+  (se ejecutan a mano) y pasan en el kernel actual con la región alta de 1 GiB,
+  `MAX_VMAS = 1024`, `WAYLAND_SMOKE_SHIM=0` y `fsconfig` aplicando las opciones
+  tmpfs; `sandbox-smoke.py` también pasa y no está cableado.

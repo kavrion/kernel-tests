@@ -36,5 +36,5 @@ lectura. La versión y el estado detallado viven en
 - Al añadir o cambiar un smoke se actualizan `03-smokes.md`, su subpágina en
   `tecnica/03-smokes/`, `04`, `qemu/README.md`, `docs/README.md` §3,
   `docs/estructura.md`, `docs/matriz-y-variables.md` y `userland/README.md` si
-  trae fixture. Los smokes de laboratorio F6 (`mesa`, `wayland`, `secureboot`,
-  `tpm`) aún no están cableados en `matrix-smoke.sh`.
+  trae fixture. Los smokes de laboratorio/seguridad/sandbox (`mesa`, `wayland`,
+  `secureboot`, `tpm`, `sandbox`) aún no están cableados en `matrix-smoke.sh`.

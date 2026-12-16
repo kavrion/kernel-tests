@@ -94,8 +94,8 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Arranque UEFI, memoria, paging, ACPI/APIC y shell | Integrado. | `boot-smoke.sh`, `interactive-smoke.py`. |
 | Initramfs embebido en el KBI (`.kavrion`) y fallback al fichero | Integrado; ESP solo-KBI y `INITRD_MODE=embedded`, fallback con `INITRD_MODE=file`. | `build-kbi.sh`, `boot-smoke.sh`. |
 | Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG/KVM. | `smp-park-smoke.py`. |
-| Inventario ACPI/DMAR (F5) | Integrado; `AcpiTables` (FACP/DSDT/SSDT) y `Dmar` (DRHD/RMRR/ATSR) se publican en serie y el smoke arranca con y sin `-device intel-iommu` (`IOMMU=1`, por defecto 0). Sin programar el IOMMU. | `iommu-smoke.py`. |
-| Módulo de demostración KMA-M0 | Integrado; el kernel embebe el fixture y ejecuta `init`/`exit` con W^X. | `kma-smoke.py` (`KMA=1` en la matriz). |
+| Inventario ACPI/DMAR y VT-d (F5) | Integrado; `AcpiTables` (FACP/DSDT/SSDT) y `Dmar` (DRHD/RMRR/ATSR) se publican en serie, el kernel programa VT-d (remap/IR/dominios por BDF) y el smoke arranca con y sin `-device intel-iommu` (`IOMMU=1`, por defecto 0). | `iommu-smoke.py`, `iommu-ir-smoke.py`. |
+| Módulo de demostración KMA-M0..M3 | Integrado; el kernel embebe los fixtures y usa `KmaManager` (`init`/`exit`/`Busy`/imports/tampered con W^X). | `kma-smoke.py` (`KMA=1` en la matriz). |
 | Shell, VFS tmpfs, `fork`/`wait4` y `execve` | Integrado. | `interactive-smoke.py`. |
 | ash interactiva, job control, pipes y redirecciones | Integrado. | `ash-smoke.py`. |
 | Señales básicas y Ctrl-C | Integrado. | `signal-smoke.py`. |
@@ -116,10 +116,10 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Metadatos locales F3.1-a: symlink, hard link, rename, chmod, chown, utimensat y mkdir/rmdir | Implementado en tmpfs y smoke en la matriz (`FSMETA=1`). | `fsmeta-smoke.py`. |
 | Syscalls `*at` con `dirfd` real | Integrado (F3.1-b) y smoke en la matriz (`FSAT=1`); deuda en `dirfd` con ruta obsoleta. | `fsat-smoke.py`. |
 | xattrs y `flock` | Integrado (F3.1-b) y smoke en la matriz (`XATTRFLOCK=1`); deuda en `fcntl` locks. | `xattrflock-smoke.py`. |
-| `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); deuda en `O_RDWR` sobre FIFO y nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
+| `mknod`/`mknodat` y FIFOs | Integrado (F3.1-c) y smoke en la matriz (`MKNOD=1`); FIFOs admiten `O_RDWR`; deuda en nodos de carácter/bloque/socket. | `mknod-smoke.py`. |
 | UDP sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smoke en la matriz (`NET=1`); deuda en `O_NONBLOCK`/`MSG_DONTWAIT`, ICMP y red externa. | `net-smoke.py`. |
 | TCP cliente y servidor sobre virtio-net legacy y red user-mode | Integrado (F3.2) y smokes en la matriz (`TCP=1`, `TCPSRV=1`); deuda en retransmisión y ventana. | `tcp-smoke.py`, `tcp-server-smoke.py`. |
-| e1000e (Intel 82574L) sin virtio-net | Integrado (F5) y smoke opcional en la matriz (`E1000E=1`, por defecto 0); exige MAC/link/DHCP, `/etc/resolv.conf` y UDP echo sobre `-device e1000e`. Polling sin MSI-X/IOMMU/offloads. | `e1000e-smoke.py`. |
+| e1000e (Intel 82574L) sin virtio-net | Integrado (F5) y smoke opcional en la matriz (`E1000E=1`, por defecto 0); exige MAC/link/DHCP, `/etc/resolv.conf`, MSI-X (`msix=1`, `irq>0`) y UDP echo sobre `-device e1000e`. Sin offloads/VLAN/jumbo ni varias colas. | `e1000e-smoke.py`. |
 | 9p read-write sobre virtio-9p legacy (`/host`) | Integrado (F3.3-c) y smoke en la matriz (`NINEP=1`); deuda en xattrs, `mknod` char/block/socket, `fsync` desde el VFS y virtio-fs. | `9p-smoke.py`. |
 | Instalación local de `xpm` (binario dinámico, `.xp`, symlink y payload) | Integrado (F3.4) y smoke en la matriz (`XPM=1`); usa `cache/xpm/xpm-local` y `/usr/opt/xpm`. | `xpm-smoke.py`. |
 | Sincronización y búsqueda HTTP de la base de datos de `xpm` | Integrado (F3.2-a) y smoke en la matriz (`XPMNET=1`); servidor HTTP local en `0.0.0.0:45680`, red user-mode de QEMU y virtio-net legacy. La descarga/instalación de paquetes por HTTP está integrada (F3.2-b); TLS/GPG se validan con smokes locales. | `xpm-net-smoke.py`, `tls-smoke.py`, `gpg-smoke.py`. |
@@ -129,10 +129,10 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | virtio-gpu moderno sobre `/dev/dri/card0` | Integrado (F4.1b) y smoke en la matriz (`GPU=1`); se omite si QEMU no anuncia `virtio-gpu-pci`. | `gpu-smoke.py`. |
 | virtio-input y `/dev/input/event0` con lectura, `poll` e ioctls evdev | Integrado (F4.2b) y smoke en la matriz (`INPUT=1`); se omite si QEMU no anuncia `virtio-keyboard-pci`. | `input-smoke.py`. |
 | Compositor de usuario y presentación por DRM dumb buffer | Integrado (F4.3) y smoke en la matriz (`COMPOSITOR=1`); enlaza el rlib de `kernel-gfx`, compone 640x400 y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`; se omite sin `virtio-gpu-pci`, `python3` o `bin/compositor`. | `compositor-smoke.py`. |
-| Mesa llvmpipe / EGL/GLES sobre rootfs F6 | Script y probe listos; falla en el kernel actual por la ventana de VA de 256 MiB y `MAX_VMAS = 256`. No cableado en la matriz (`MESA` pendiente). | `mesa-smoke.py` (log `cache/f6/logs/mesa-smoke.log`). |
-| Wayland genérico (logind, seat, systemd --user, D-Bus, weston headless, wl_shm) | Script y probe listos; falla por VA/VMA, `rt_sigtimedwait`/`kcmp`, opciones tmpfs de `fsconfig` pendientes de aplicar en `kernel` y el nodo pathname de `AF_UNIX`. No cableado en la matriz (`WAYLAND` pendiente). | `wayland-smoke.py` (log `cache/f6/logs/wayland-smoke.log`). |
-| Secure Boot (OVMF secboot + claves locales) | Positivo y negativo verificados en el laboratorio con herramientas locales bajo `cache/tools`; no cableado en la matriz (`SECUREBOOT` pendiente). | `secureboot-smoke.py` (logs `cache/sb/logs/`). |
-| TPM 2.0 (firmware/ACPI con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB y uso del TPM por OVMF verificados; el driver TPM del kernel sigue pendiente (`kernel-packaging/docs/tpm2-diseno.md`). No cableado en la matriz (`TPM` pendiente). | `tpm-smoke.py` (logs `cache/sb/logs/`). |
+| Mesa llvmpipe / EGL/GLES sobre rootfs F6 | Pasa en el laboratorio (llvmpipe, píxel 0,128,255,255) con la región alta de 1 GiB y `MAX_VMAS = 1024`. No cableado en la matriz (se ejecuta a mano). | `mesa-smoke.py` (log `cache/f6/logs/mesa-smoke.log`). |
+| Wayland genérico (logind, seat, systemd --user, D-Bus, weston headless, wl_shm) | Pasa con `WAYLAND_SMOKE_SHIM=0` (todos los `WLCHK`); `F6_SYSTEMD_SHIM=0` por defecto. No cableado en la matriz (se ejecuta a mano). | `wayland-smoke.py` (log `cache/f6/logs/wayland-smoke.log`). |
+| Secure Boot (OVMF secboot + claves locales) | Positivo y negativo verificados en el laboratorio con herramientas locales bajo `cache/tools`; no cableado en la matriz (se ejecuta a mano). | `secureboot-smoke.py` (logs `cache/sb/logs/`). |
+| TPM 2.0 (firmware/ACPI y driver con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` (`10:224`, versión 2), `/dev/tpm0` y actividad de OVMF en `swtpm`; no cableado en la matriz (se ejecuta a mano). | `tpm-smoke.py` (logs `cache/sb/logs/`). |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
 PTY (`SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED`, `SIGWINCH`, `jobs`, `bg`,
@@ -159,10 +159,10 @@ comprueba `subdir/nested.txt` y el tipo regular con `bb stat`, y después crea
 `rw.txt`/`rwdir`/symlink/hard link/FIFO/`trunc.txt`, renombra, aplica `chmod
 600` y `touch -d @1234567890`; al cerrar QEMU verifica el contenido, modo,
 mtime, `nlink` y la ausencia de nombres viejos en el share del host; el paso
-está verde en la matriz. Queda deuda en `O_RDWR` sobre FIFO, nodos de
-carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` con la
-ruta ya borrada o renombrada, `fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT`,
-retransmisión TCP, `O_NONBLOCK` real y red externa. F3.4 cierra la instalación
+está verde en la matriz. Queda deuda en nodos de carácter/bloque/socket, rename
+de directorios sobre overlay, un `dirfd` con la ruta ya borrada o renombrada,
+`fcntl` locks, `O_NONBLOCK`/`MSG_DONTWAIT` generales, retransmisión TCP y red
+externa. F3.4 cierra la instalación
 local de `xpm` y el overlay persistente sobre 9p: `xpm-smoke.py` instala el
 paquete `.xp` con el binario dinámico de `cache/xpm/xpm-local` en una raíz
 temporal y valida versión, salida 0, symlink y payload; `persist-smoke.py`
@@ -208,14 +208,15 @@ Convención de comandos:
 |---|---|---|---|---|---|
 | ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o solo el KBI) | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre; `INITRD_MODE=embedded|file` ad hoc | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. Con `INITRD_MODE` exige el log del initramfs embebido o del fichero. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
 | Stub PE + `initramfs.cpio` | `build-kbi.sh` + `boot-smoke.sh` | `INITRD_MODE=embedded` | Añade `.kavrion` con `objcopy` y arranca sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`; ESP solo-KBI. | `repos/kernel-tests/qemu/build-kbi.sh esp/EFI/BOOT/BOOTX64.EFI repos/kernel-tests/userland/build/initramfs.cpio /tmp/kbi.efi` |
-| KMA-M0 | `kma-smoke.py` | `KMA` (matriz; `0` por defecto) | Carga, relocaliza y ejecuta el fixture embebido; exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`, y rechaza `kernel: kma error`. Con `SMP=1` arranca con `-smp 4`. | ESP, OVMF y `python3`; el fixture va dentro del kernel. | `python3 repos/kernel-tests/qemu/kma-smoke.py esp` |
+| KMA-M0..M3 | `kma-smoke.py` | `KMA` (matriz; `0` por defecto) | Carga, inicializa, comprueba `Busy`, descarga y valida imports/tampered con `KmaManager`; exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`, `kernel: kma imports=ok`, `kernel: kma tampered=rejected` y `kernel: boot ok`, y rechaza `kernel: kma error`. Con `SMP=1` arranca con `-smp 4`. | ESP, OVMF y `python3`; los fixtures van dentro del kernel. | `python3 repos/kernel-tests/qemu/kma-smoke.py esp` |
 | Shell y `/bin/echo` estáticos | `interactive-smoke.py` | `INTERACTIVE`; `BUSYBOX=1` opcional | `ls`, `cat`, `pid`, ciclo `fork`/`wait4`, `run`/`execve` y salida. | Nada; busybox es opcional. | `python3 repos/kernel-tests/qemu/interactive-smoke.py esp` |
 | busybox estático en `userland/build/busybox` | `ash-smoke.py` | `ASH` | ash interactiva, job control, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Fixture busybox y su cpio. | `python3 repos/kernel-tests/qemu/ash-smoke.py esp` |
 | `/bin/sig` y busybox en la imagen | `signal-smoke.py` | `SIGNAL` | `rt_sigaction`/`rt_sigreturn`, `SIG_IGN`, `kill`, `wait4` y Ctrl-C sobre el grupo de primer plano. | Fixture busybox dentro de la ESP (`bb sh`). | `python3 repos/kernel-tests/qemu/signal-smoke.py esp` |
 | `/bin/polltest` | `poll-smoke.py` | `POLL` | `poll`/`ppoll` bloqueantes, `epoll_create1`/`ctl`/`wait`, payload del pipe. | Nada. | `python3 repos/kernel-tests/qemu/poll-smoke.py esp` |
 | `/bin/spin` | `preempt-smoke.py` | `PREEMPT` | La IRQ 32 desaloja un bucle de ring 3 sin syscalls; exige `kernel: preempt `. | Nada. | `python3 repos/kernel-tests/qemu/preempt-smoke.py esp` |
 | `/bin/fpu` | `fpu-smoke.py` | `FPU` | XMM0..XMM7 sobreviven a 1000 `sched_yield` y a la preempción; SSE2 por tarea. | Nada. | `python3 repos/kernel-tests/qemu/fpu-smoke.py esp` |
-| `/bin/highmem` | `high-smoke.py` | `HIGH` | Región alta en la base de 64 GiB con 256 MiB de tamaño, `mmap` anónimo, W^X, `mprotect`/`munmap`, `EFAULT`, `SIGSEGV` y `MAP_FIXED`. | Nada. | `python3 repos/kernel-tests/qemu/high-smoke.py esp` |
+| `/bin/highmem` | `high-smoke.py` | `HIGH` | Región alta en la base de 64 GiB con 1 GiB de tamaño, `mmap` anónimo, W^X, `mprotect`/`munmap`, `EFAULT`, `SIGSEGV` y `MAP_FIXED`. | Nada. | `python3 repos/kernel-tests/qemu/high-smoke.py esp` |
+| `/bin/sandbox` | `sandbox-smoke.py` | — (manual, no cableado) | Namespaces de montaje (`unshare`, tmpfs, `open_tree`/`move_mount`/`mount_setattr`), DAC/sticky/`CAP_SYS_ADMIN`, seccomp BPF (`ERRNO`/`KILL_PROCESS`, herencia exec), file capabilities (`CAP_SETFCAP`/exec/`no_new_privs`), nodo `S_IFSOCK` de AF_UNIX, opciones tmpfs y timeouts de futex; marcadores `sandbox: <check> ok`, `sandbox: ok` y `sandbox: status=0`. | ESP, OVMF y `python3`; sin busybox. | `python3 repos/kernel-tests/qemu/sandbox-smoke.py esp` |
 | `/bin/filemap` y, si existe, la closure de `cache/rootfs` | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, writeback con `msync` y `mprotect` RO->RW) y `CpioFs` (donde `MAP_SHARED\|PROT_WRITE` y `mprotect` RO->RW siguen `EINVAL`); `EINVAL` por offset no alineado; pins compartidos con `/proc/meminfo` y `filemap: share ok`; exige `filemap: shared rw ok`; acepta `filemap: cpio skip`. | Nada obligatorio; sin `CpioFs` solo valida tmpfs. | `python3 repos/kernel-tests/qemu/filemap-smoke.py esp` |
 | busybox con applets de metadatos (`rm`, `mkdir`, `dd`, `ln`, `mv`, `chmod`, `chown`, `stat`, `readlink`, `touch`) | `fsmeta-smoke.py` | `FSMETA` | Symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; exige `600:1000:1000:2`, `symbolic link`, destino `a` y mtime `1234567890`; `mkdir` en preparación y `rmdir` sin check explícito. | Fixture busybox y applets; no se omite si faltan. | `python3 repos/kernel-tests/qemu/fsmeta-smoke.py esp` |
 | `/bin/fsat` | `fsat-smoke.py` | `FSAT` | `openat`/`newfstatat`/`mkdirat`/`symlinkat`/`readlinkat`/`linkat`/`renameat`/`fchmodat`/`fchownat`/`utimensat`/`unlinkat` relativos a un `dirfd` real; `EBADF`, `ENOTDIR` y ruta absoluta con `dirfd` inválido. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/fsat-smoke.py esp` |
@@ -223,7 +224,7 @@ Convención de comandos:
 | `/bin/mknod` | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO (`S_IFIFO`) y regular (`S_IFREG`), `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre la FIFO, EOF al cerrar el último escritor y limpieza con `unlinkat`/`AT_REMOVEDIR`. | Nada; el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/mknod-smoke.py esp` |
 | `/bin/net` | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: `socket(AF_INET, SOCK_DGRAM)`, `bind(0.0.0.0:0)`, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; exige el origen y que el servidor reciba el datagrama. | Servidor UDP del smoke en `0.0.0.0:45678` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/net-smoke.py esp` |
 | `/bin/net` (sin virtio-net) | `e1000e-smoke.py` | `E1000E` | Fallback e1000e: exige `kernel: virtio-net none`, `kernel: e1000e mac=... link=up`, `kernel: dhcp lease ip=10.0.2.15`, `kernel: net device=e1000e`, `cat /etc/resolv.conf` con el nameserver y el UDP echo del builtin `net`. | Puerto UDP 45678 libre; `QEMU` con `-device e1000e`; sin busybox. | `python3 repos/kernel-tests/qemu/e1000e-smoke.py esp` |
-| ESP sin dispositivos extra (dos arranques) | `iommu-smoke.py` | `IOMMU` (0 por defecto) | Inventario ACPI/DMAR: con `-device intel-iommu` exige `kernel: acpi tables=N dsdt=yes|no ssdt=N` y `kernel: iommu dmar units=N` con `N>0`; sin el dispositivo acepta `iommu dmar none` o ausencia. Rechaza `acpi error`, `iommu error`, `boot error` y `panic`. No programa el IOMMU. | `QEMU` con `q35` e `intel-iommu`; sin busybox. | `python3 repos/kernel-tests/qemu/iommu-smoke.py esp` |
+| ESP sin dispositivos extra (dos arranques) | `iommu-smoke.py` | `IOMMU` (0 por defecto) | Inventario ACPI/DMAR y VT-d: con `-device intel-iommu` exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0` y `kernel: iommu remap ok`; sin el dispositivo acepta `iommu dmar none` o ausencia. Rechaza `acpi error`, `iommu error`, `iommu remap error`, `boot error` y `panic`. | `QEMU` con `q35` e `intel-iommu`; sin busybox. | `python3 repos/kernel-tests/qemu/iommu-smoke.py esp` |
 | `/bin/tcp` | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `socket(AF_INET, SOCK_STREAM)`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige que el servidor reciba el `ping`. | Servidor TCP del smoke en `0.0.0.0:45679` (puerto libre); el fixture se empaqueta siempre. | `python3 repos/kernel-tests/qemu/tcp-smoke.py esp` |
 | Share 9p temporal (`hello.txt`, `subdir/nested.txt`) | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura (`ls`/`cat`/`bb stat`) y fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate; verifica el share en el host (contenido, modo `600`, mtime `1234567890`, `nlink = 2`, ausencia de nombres viejos). | QEMU con `virtio-9p-pci` y busybox (`bb` y `bb sh`); sin él falla. | `python3 repos/kernel-tests/qemu/9p-smoke.py esp` |
 | Share 9p temporal con `root/{lower,upper,work}` y la ESP | `persist-smoke.py` | `PERSIST` | Overlay persistente `/persist` sobre 9p: primer arranque escribe `/persist/file.txt`, el host comprueba `root/upper/file.txt` y que `root/lower` no cambia; segundo arranque lee el archivo. Exige `kernel: persist overlay ok` en ambos arranques. | Busybox (`bb sh`); la matriz omite el paso si falta el fixture o `python3`. | `python3 repos/kernel-tests/qemu/persist-smoke.py esp` |
@@ -240,10 +241,10 @@ Convención de comandos:
 | Dos imágenes de 32 MiB: MBR y GPT con ext4 en la primera partición | `partition-smoke.py` | `PARTITION` | Tabla MBR/GPT, geometría, magic ext4, montaje de la primera partición en `/mnt`, lectura y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; sin ellos se omite. Busybox es opcional: sin él se omiten los checks de `/dev/vda1`. | `python3 repos/kernel-tests/qemu/partition-smoke.py esp` |
 | Demo overlay del kernel + busybox | `overlay-smoke.py` | `OVERLAY` | Lower `hello.txt`/`dir`, copy-up con `echo >`, symlink/readlink/`stat %F`, chmod 640, chown 1000:1000, `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link con `nlink` 2→1 y `cat`, rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (ENOENT). | Fixture busybox (`bb sh` y applet `setfattr`); no usa loop ni root. | `python3 repos/kernel-tests/qemu/overlay-smoke.py esp` |
 | Framebuffer de la ESP | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8 por canal. | `cargo`, QEMU/OVMF; siempre usa `esp/`. | `cargo xtask screenshot` |
-| Rootfs F6 (`cache/f6/arch-rootfs.img`) y probes del laboratorio | `mesa-smoke.py` | **`MESA` pendiente de cablear** | EGL/GLES llvmpipe: `mesa-probe: OK`, `mesa-lab: OK`; bloqueo actual: VA de 256 MiB y `MAX_VMAS=256`. | QEMU/OVMF, `cache/f6/arch-rootfs.img` (2 GiB), KVM recomendado; `ROOTFS_BUS=virtio` o `nvme`. | `python3 repos/kernel-tests/qemu/mesa-smoke.py esp` |
-| Rootfs F6 y systemd 262 de laboratorio | `wayland-smoke.py` | **`WAYLAND` pendiente de cablear** | `logind`/`seat0`, `systemd --user`, D-Bus de usuario, `XDG_RUNTIME_DIR`, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; marcadores `WLCHK-*=ok`. | Imagen F6, `virtio-gpu-pci`/teclado/ratón (opcional `WAYLAND_SMOKE_DEVICES=0`) y shim (`WAYLAND_SMOKE_SHIM=0`). | `python3 repos/kernel-tests/qemu/wayland-smoke.py esp` |
-| ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | **`SECUREBOOT` pendiente de cablear** | PE sin firmar rechazado, PE firmado y KBI firmado arrancan a userland; `sbverify` acepta/rechaza correctamente. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
-| OVMF + `swtpm` (`tpm-crb`) | `tpm-smoke.py` | **`TPM` pendiente de cablear** | ACPI TPM2 CRB leída por QMP, comandos TPM2 en `swtpm` y ausencia de driver TPM en el kernel; logs en `cache/sb/logs/`. | `swtpm`, OVMF, QEMU; `TPM_STRICT=1`/`TPM_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/tpm-smoke.py esp` |
+| Rootfs F6 (`cache/f6/arch-rootfs.img`) y probes del laboratorio | `mesa-smoke.py` | — (manual, no cableado) | EGL/GLES llvmpipe: `mesa-probe: OK`, `mesa-lab: OK` (pasa con 1 GiB y 1024 VMAs). | QEMU/OVMF, `cache/f6/arch-rootfs.img` (2 GiB), KVM recomendado; `ROOTFS_BUS=virtio` o `nvme`. | `python3 repos/kernel-tests/qemu/mesa-smoke.py esp` |
+| Rootfs F6 y systemd 262 de laboratorio | `wayland-smoke.py` | — (manual, no cableado) | `logind`/`seat0`, `systemd --user`, D-Bus de usuario, `XDG_RUNTIME_DIR`, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; marcadores `WLCHK-*=ok` (pasa con `WAYLAND_SMOKE_SHIM=0`). | Imagen F6, `virtio-gpu-pci`/teclado/ratón (opcional `WAYLAND_SMOKE_DEVICES=0`); shim desactivado por defecto (`WAYLAND_SMOKE_SHIM=0`). | `python3 repos/kernel-tests/qemu/wayland-smoke.py esp` |
+| ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | — (manual, no cableado) | PE sin firmar rechazado, PE firmado y KBI firmado arrancan a userland; `sbverify` acepta/rechaza correctamente. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
+| OVMF + `swtpm` (`tpm-crb`) | `tpm-smoke.py` | — (manual, no cableado) | ACPI TPM2 CRB leída por QMP, comandos TPM2 en `swtpm`, arranque sin regresión, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, `/sys/class/tpm/tpm0` y `/dev/tpm0`; logs en `cache/sb/logs/`. | `swtpm`, OVMF, QEMU; `TPM_STRICT=1`/`TPM_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/tpm-smoke.py esp` |
 
 `userland/hello.rs` es el fixture de compatibilidad con `int 0x80`; no tiene smoke de consola propio: `build.sh` lo compila y valida entry, segmentos y `.bss`.
 
@@ -264,7 +265,7 @@ Pasos, en orden:
 
 1. Comprueba que la imagen y `qemu-system-x86_64` existen.
 2. Boot smoke con `ACCEL=tcg`.
-2a. KMA-M0 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
+2a. KMA-M0..M3 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
 3. Boot smoke con `ACCEL=kvm` si `/dev/kvm` existe y es legible/escritible;
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar.
@@ -314,11 +315,11 @@ Variables de control:
   `xpm-smoke.py`/`xpm-net-smoke.py`
   usan 240 cuando no se define, aunque la matriz les pasa su `TIMEOUT`).
 - `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`: binario y firmware alternativos.
-- **No cableados en la matriz (wave-1)**: `MESA`, `WAYLAND`, `SECUREBOOT` y
-  `TPM` no existen todavía en `matrix-smoke.sh`; `mesa-smoke.py`,
-  `wayland-smoke.py`, `secureboot-smoke.py` y `tpm-smoke.py` se ejecutan a mano
-  y el cableado queda pendiente. Sus variables propias están en
-  `qemu/README.md` y en
+- **No cableados en la matriz**: `matrix-smoke.sh` no define variables `MESA`,
+  `WAYLAND`, `SECUREBOOT`, `TPM` ni ejecuta `sandbox-smoke.py`; estos smokes se
+  lanzan a mano con `python3 repos/kernel-tests/qemu/<script>.py esp`.
+  `mesa-smoke.py` y `wayland-smoke.py` pasan en el laboratorio (sin shim por
+  defecto); sus variables propias están en `qemu/README.md` y en
   [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)
   y [`tecnica/03-smokes/05-red-seguridad-consola.md`](tecnica/03-smokes/05-red-seguridad-consola.md).
 
@@ -355,10 +356,11 @@ Un smoke aislado está verde cuando imprime su marcador final y sale con 0:
   `overlay-smoke: OK`
 - `screenshot: OK`
 - `matrix-smoke: OK` para la matriz completa.
-- Smokes de laboratorio (manuales, fuera de la matriz): `mesa-smoke: OK`,
-  `wayland-smoke: OK`, `secureboot-smoke: OK` y `tpm-smoke: OK (firmware TPM2
-  CRB verified; kernel TPM driver absent ...)`; los cuatro pueden salir con
-  `SKIP` y código 0 si faltan sus prerrequisitos (strict con `*_STRICT=1`).
+- Smokes de laboratorio/manuales (fuera de la matriz): `mesa-smoke: OK`,
+  `wayland-smoke: OK`, `sandbox-smoke: OK`, `secureboot-smoke: OK` y
+  `tpm-smoke: OK` (ACPI TPM2 CRB, `kernel: tpm2 ready`, PCR 16 extendida,
+  `/sys/class/tpm/tpm0` y `/dev/tpm0`); los de prerrequisitos externos pueden
+  salir con `SKIP` y código 0 si faltan (strict con `*_STRICT=1`).
 
 Los marcadores de cada prueba están en su script y en `qemu/README.md`. Un fallo
 sale con código distinto de 0 y no debe considerarse verde aunque el log
@@ -460,22 +462,22 @@ son los smokes de `qemu/` y la matriz.
 
 Límites actuales de la cobertura:
 
-- **Smokes de laboratorio wave-1**: `mesa-smoke.py`, `wayland-smoke.py`,
-  `secureboot-smoke.py` y `tpm-smoke.py` están documentados en
-  [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)
-  y [`tecnica/03-smokes/05-red-seguridad-consola.md`](tecnica/03-smokes/05-red-seguridad-consola.md),
-  pero **no están cableados en `matrix-smoke.sh`** (`MESA`, `WAYLAND`,
-  `SECUREBOOT`, `TPM` pendientes). Mesa/Wayland siguen bloqueados en el kernel
-  actual por la ventana de VA de 256 MiB, `MAX_VMAS = 256`,
-  `rt_sigtimedwait`/`kcmp`, las opciones `tmpfs mode=`/`size=` en la ruta
-  `fsconfig` pendientes de aplicar en `kernel` (ya implementadas en `kernel-fs`
-  y aplicadas en el montaje clásico) y el nodo pathname de `AF_UNIX`. Secure Boot está verificado en positivo/negativo; TPM verifica
-  firmware/ACPI TPM2 con `swtpm` y el driver TPM del kernel sigue pendiente
-  (`repos/kernel-packaging/docs/tpm2-diseno.md`).
+- **Smokes de laboratorio y sandbox**: `mesa-smoke.py`, `wayland-smoke.py`,
+  `secureboot-smoke.py`, `tpm-smoke.py` y `sandbox-smoke.py` **no están
+  cableados en `matrix-smoke.sh`** (no hay variables `MESA`, `WAYLAND`,
+  `SECUREBOOT` ni `TPM`). Mesa llvmpipe y Wayland genérico pasan en el
+  laboratorio sin shim (`WAYLAND_SMOKE_SHIM=0`, `F6_SYSTEMD_SHIM=0`) con la
+  región alta de 1 GiB y `MAX_VMAS = 1024`; `sandbox-smoke.py` pasa con
+  namespaces, seccomp, file caps y VFS DAC; Secure Boot/TPM pasan y el kernel
+  implementa TPM 2.0 CRB (`ACPI TPM2`, PCR 16, `/dev/tpm0`,
+  `/sys/class/tpm/tpm0`). Quedan TPM 1.2/TIS/`/dev/tpmrm0`/log TCG2 y
+  sellado/atestación.
 - `SIGSTOP`/`SIGTSTP`/`SIGCONT` están cubiertos por `job-smoke.py` y
   `ptyjob-smoke.py`; `signal-smoke.py` sigue centrado en `SIGINT`, `SIGTERM`,
   `SIGUSR1` y Ctrl-C, no en la suspensión. `ptyjob` no envía Ctrl-C.
-- ext4 es solo lectura; no hay journal replay, escritura ni page cache de disco.
+- ext4 cubre RO y RW acotado (`ext4-rw-smoke.py`); no hay journal replay,
+  htree ni persistencia de metadatos mutados en memoria, y el page cache de
+  disco es acotado.
 - El overlay cubre copy-up, whiteout, symlink, copy-up de metadatos (chmod,
   chown y utimensat), hard link, rename de ficheros y set/remove de xattrs
   sobre el archivo copiado; no cubre ACL, copy-up de xattrs del lower, rename
@@ -483,11 +485,11 @@ Límites actuales de la cobertura:
   se usa.
 - F3.1-a cubre metadatos locales sobre tmpfs (symlink, hard link, rename,
   chmod, chown, utimensat y mkdir/rmdir), F3.1-b añade `*at` con `dirfd` real,
-  xattrs y `flock`, y F3.1-c añade `mknod`/`mknodat` y FIFOs. Queda deuda en
-  `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename de directorios
-  sobre overlay, un `dirfd` con la ruta ya borrada o renombrada y `fcntl`
-  locks. `fsmeta-smoke.py` exige busybox con los applets de metadatos y no se
-  omite si falta el fixture.
+  xattrs y `flock`, y F3.1-c añade `mknod`/`mknodat` y FIFOs (con `O_RDWR` vía
+  `PipeDual`). Queda deuda en nodos de carácter/bloque/socket, rename de
+  directorios sobre overlay, un `dirfd` con la ruta ya borrada o renombrada y
+  `fcntl` locks. `fsmeta-smoke.py` exige busybox con los applets de metadatos y
+  no se omite si falta el fixture.
 - No hay XSAVE/AVX: el fixture FPU usa solo XMM/SSE2 y una instrucción AVX
   provoca `#UD`.
 - `epoll` soporta `EPOLLET` (por registro) y `EPOLLONESHOT` (rearme por
@@ -495,11 +497,12 @@ Límites actuales de la cobertura:
   `ppoll` ignora la máscara de señales.
 - El job control de PTY de F2.1 está cubierto (`job` y `ptyjob`); `/dev/tty`
   por PTY, `rseq` y `pselect` completos siguen pendientes.
-- La red de F3.2 es local y estática: red user-mode de QEMU, `10.0.2.15/24` con
-  puerta de enlace `10.0.2.2`, UDP, TCP cliente y el HTTP de F3.2-a. No hay
-  `O_NONBLOCK`/`MSG_DONTWAIT`, `listen`/`accept`, `sendmsg`/`recvmsg`, ICMP,
-  retransmisión TCP, temporizadores, ventana dinámica ni red externa; los
-  smokes requieren los puertos 45678/45679/45680 libres.
+- La red es local y estática: red user-mode de QEMU, `10.0.2.15/24` con puerta
+  de enlace `10.0.2.2`, `AF_INET`/`AF_UNIX`/`AF_NETLINK` con
+  `listen`/`accept`/`accept4`, `sendmsg`/`sendmmsg`/`recvmsg` y
+  `SCM_CREDENTIALS`/`SCM_RIGHTS`. No hay `O_NONBLOCK`/`MSG_DONTWAIT` generales
+  para UDP/TCP, errores ICMP, retransmisión/RTO/ventana dinámica, IPv6 ni red
+  externa; los smokes requieren los puertos 45678/45679/45680 libres.
 - 9p es read-write (`9p-smoke.py`): cubre create/mkdir/symlink/hard link/FIFO/
   rename/chmod/truncate y verifica el share en el host. Siguen fuera los xattrs,
   `mknod` de char/block/socket, `fsync` desde el VFS y virtio-fs. Los nodos de
@@ -532,10 +535,10 @@ Deuda y próximos pasos, en orden:
    (`partition-smoke.py`), 9p RO y 9p RW (`9p-smoke.py`), instalación local de
    `xpm` (`xpm-smoke.py`) y overlay persistente `/persist`
    (`persist-smoke.py`). Siguiente: F5 (hardware real/SMP); AUR real, builds
-   en chroot y virtio-fs quedan en F6. En
-   metadatos queda `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket, rename
-   de directorios sobre overlay, `dirfd` con ruta obsoleta y `fcntl` locks; en
-   red, `O_NONBLOCK`, `listen`/`accept`, retransmisión y red externa.
+   en chroot y virtio-fs quedan para más adelante. En
+   metadatos queda nodos de carácter/bloque/socket, rename de directorios sobre
+   overlay, `dirfd` con ruta obsoleta y `fcntl` locks; en red, `O_NONBLOCK`
+   general, retransmisión y red externa.
 3. Aparcado de F1: SMP, higher-half y crecimiento del heap por frames.
 4. Añadir LTP subset, `strace` diff, syzkaller y la matriz ampliada (SMP, RAM,
    NVMe, UKI) en nightly, según `ci/README.md`.

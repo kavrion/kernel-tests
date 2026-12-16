@@ -49,7 +49,7 @@ integrados y se conservan como registro de la fase.
     (`connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` y
     ping/pong); ambos usan virtio-net legacy y la red user-mode de QEMU y se
     ejecutan entre `mknod` y `job`.
-16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 256 MiB,
+16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 1 GiB,
     `mmap` anónimo, `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en
     `userland/highmem.rs` y `qemu/high-smoke.py` (integrado con `HIGH=1` y
     verde con el soporte de `kernel-core::user_space` y las VMAs de `kernel`).
@@ -126,7 +126,7 @@ del share en el host). F3.4 cierra la instalación local de `xpm` (binario
 dinámico, `.xp`, symlink y payload) y el overlay persistente `/persist` sobre 9p
 con dos arranques. Queda la deuda de 9p en xattrs, `mknod` de char/block/socket,
 `fsync` desde el VFS, `UTIME_NOW` en época y wrappers obsoletos tras rename.
-Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
+Deuda de metadatos tras F3.1-c: nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
 ruta ya no existe (borrada o renombrada) y `fcntl` locks. El siguiente bloque
 es F5 (hardware real/SMP); AUR real, builds en chroot y virtio-fs quedan en F6.

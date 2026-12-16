@@ -8,8 +8,9 @@ scripts de `qemu/` y `python3`.
 **Estado:** F0 completo; aceptación F1; F2.1 cerrado; Bloques 3, 4, 6 y 7
 integrados; F3.1-a/b/c, F3.2, F3.2-a/b, F3.3-a/b/c y F3.4 cerrados; ext4 RW
 acotado, **NVMe real sobre QEMU (F5)**, el fallback **e1000e sin virtio-net** y
-el **inventario ACPI/DMAR** (`AcpiTables` + `Dmar`, `iommu-smoke` con y sin
-`-device intel-iommu`, sin programar el IOMMU) integrados. La matriz funcional
+el **inventario ACPI/DMAR y VT-d** (`AcpiTables` + `Dmar`, VT-d con
+remapping/IR y dominios por BDF; `iommu-smoke`/`iommu-ir-smoke` con y sin
+`-device intel-iommu`) integrados. La matriz funcional
 está verde; la pasada focalizada incluye
 `SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 TIMEOUT=90` y el screenshot pasa.
 

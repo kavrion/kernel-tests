@@ -33,15 +33,17 @@ F3.1-b, F3.1-c, F3.2 (red virtual), F3.2-a/b (sincronización, búsqueda e insta
 la base de datos de `xpm`), F3.3-a (nodos de bloque), F3.3-b (9p RO), F3.3-c
 (9p RW) y F3.4 (instalación local de `xpm` y overlay persistente sobre 9p)
 cerrados; ext4 RW acotado, NVMe real, el fallback e1000e (sin virtio-net) y el
-inventario ACPI/DMAR (`iommu-smoke.py`, sin programar el IOMMU)
-integrados (siguiente: journal replay de ext4, virtio-fs, descarga/instalación
-de paquetes `xpm` por HTTP, TLS/GPG y `xpm-aur`) y F3 en curso**:
+inventario ACPI/DMAR y VT-d (`iommu-smoke.py`/`iommu-ir-smoke.py`)
+integrados; también la descarga/instalación HTTP de paquetes `xpm`, TLS/GPG,
+`xpm-aur` tier 0, TPM/Secure Boot, sandbox y Mesa/Wayland de laboratorio;
+quedan journal replay de ext4, virtio-fs y el AUR real**:
+
 ash interactivo con job control (sin aviso de tty), `statx`, `getdents`
 clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
 `wait4`); `poll`/`ppoll` con bloqueo real y `epoll_create1`/`epoll_ctl`/
 `epoll_wait` básicos; preempción por timer, estado FPU/SSE2 por tarea, fixture
-y smoke de la región alta de usuario (base de 64 GiB y 256 MiB de tamaño,
+y smoke de la región alta de usuario (base de 64 GiB y 1 GiB de tamaño,
 `mmap`/`mprotect`/`munmap`, `EFAULT` y `SIGSEGV`), fixture y smoke de `mmap`
 file-backed (`/hello.txt` en tmpfs, con `MAP_SHARED|PROT_WRITE`, writeback con
 `msync` y `mprotect` RO->RW, y `/usr/bin/hello-dyn` en el `CpioFs` del
@@ -73,7 +75,7 @@ smokes de F3.2 (`dhcp-smoke.py`: lease del DHCP integrado de QEMU y
 `bind`/`listen`/`accept` y `hostfwd`) sobre virtio-net legacy y la red
 user-mode de QEMU, más `e1000e-smoke.py` (F5: MAC/link/DHCP/resolv.conf/UDP
 sin virtio-net) y `iommu-smoke.py` (F5: inventario ACPI/DMAR con y sin
-`-device intel-iommu`, sin programar el IOMMU); F3.3-b añade `9p-smoke.py`
+`-device intel-iommu`, con remapping de traducción/IR y dominios por BDF); F3.3-b añade `9p-smoke.py`
 (9p RO en `/host`) y F3.3-c la fase RW con verificación del share en el host.
 
 ## Documentación relacionada
@@ -92,6 +94,9 @@ sin virtio-net) y `iommu-smoke.py` (F5: inventario ACPI/DMAR con y sin
 
 
 L3 systemd: el smoke `F6_SYSTEMD=1` alcanza `Reached target Multi-User
-System` y `Startup finished in ...`. Los servicios con sandbox y el login
-serie siguen bloqueados por capabilities/namespaces/seccomp y por los device
-units; el detalle vive en `kernel-meta/HANDOFF.md`.
+System` y `Startup finished in ...`; con `F6_SYSTEMD_NOCONTAINER=1` el login
+serie (`serial-getty@ttyS0`) funciona y el shim está desactivado por defecto
+(`F6_SYSTEMD_SHIM=0`). El sandbox (`sandbox-smoke.py`), Secure Boot/TPM,
+Mesa llvmpipe (`mesa-smoke.py`) y Wayland genérico (`wayland-smoke.py` con
+`WAYLAND_SMOKE_SHIM=0`) pasan en el laboratorio; estos smokes se ejecutan a
+mano y no están cableados en `matrix-smoke.sh`.

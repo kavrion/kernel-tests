@@ -156,12 +156,14 @@ La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
 defecto; `matrix-smoke.sh` le pasa `ACCEL=kvm` cuando `/dev/kvm` está
 disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
 
-**Nota wave-1**: `matrix-smoke.sh` todavía no define `MESA`, `WAYLAND`,
-`SECUREBOOT` ni `TPM`; los cuatro scripts se ejecutan a mano y no están
-cableados en la matriz ni en CI. Los smokes de laboratorio usan
-`cache/f6/arch-rootfs.img` (Mesa/Wayland) o `cache/sb` y `cache/tools/root`
-(Secure Boot/TPM). Los bloqueos actuales del kernel que ven Mesa/Wayland están
-en [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
+**Nota de estado**: `matrix-smoke.sh` no define `MESA`, `WAYLAND`,
+`SECUREBOOT` ni `TPM` y tampoco ejecuta `sandbox-smoke.py`; estos smokes se
+lanzan a mano y no están cableados en la matriz ni en CI. Los de laboratorio
+usan `cache/f6/arch-rootfs.img` (Mesa/Wayland) o `cache/sb` y
+`cache/tools/root` (Secure Boot/TPM). Mesa llvmpipe, Wayland genérico (con
+`WAYLAND_SMOKE_SHIM=0`), `sandbox-smoke.py`, Secure Boot y TPM pasan en el
+laboratorio; los detalles están en
+[`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
 
 Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
 `boot-smoke.sh` usa además `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
