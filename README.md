@@ -13,6 +13,11 @@ remapping/IR y dominios por BDF; `iommu-smoke`/`iommu-ir-smoke` con y sin
 `-device intel-iommu`) integrados. La matriz funcional
 está verde; la pasada focalizada incluye
 `SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 TIMEOUT=90` y el screenshot pasa.
+La validación local de la oleada de instalación offline (2026-12-17) llegó a
+`Multi-User System` en ~41 s, sin unidades fallidas, con NetworkManager
+gestionando `lo` y `eth0` y solo `kernel: enosys 467` benigno; el detalle y los
+pendientes están en [`docs/README.md`](docs/README.md) §2 y §8. No hay CI
+remoto: todo se ejecuta en local.
 
 ## Documentación
 
@@ -26,7 +31,7 @@ está verde; la pasada focalizada incluye
 | [`docs/fixtures-y-userland.md`](docs/fixtures-y-userland.md) | Fixture pthread, closure dinámica de `build.sh`, builtin `run` y syscalls del smoke interactivo. |
 | [`docs/matriz-y-variables.md`](docs/matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables comunes y por smoke, timeouts y logs. |
 | [`docs/ejecucion.md`](docs/ejecucion.md) | Comandos de uso: matriz, smokes individuales y arranque con una ESP concreta. |
-| [`docs/operacion-y-reglas.md`](docs/operacion-y-reglas.md) | Reglas de los tests, recuento de tests de host y enlaces de CI. |
+| [`docs/operacion-y-reglas.md`](docs/operacion-y-reglas.md) | Reglas de los tests, recuento de tests de host y validación local. |
 | [`docs/licencia.md`](docs/licencia.md) | Licencia dual y atribución. |
 
 Documentación canónica:
@@ -37,6 +42,6 @@ Documentación canónica:
 | [`docs/estructura.md`](docs/estructura.md) | Árbol, responsabilidad de cada archivo, dónde añadir smokes/fixtures y qué no debe entrar. |
 | [`qemu/README.md`](qemu/README.md) | Requisitos de QEMU/OVMF y detalle de cada smoke. |
 | [`userland/README.md`](userland/README.md) | Fixtures, layout ELF, ABI de syscalls y `build.sh`. |
-| [`ci/README.md`](ci/README.md) | Matriz F0/L0, requisitos, líneas serie y workflow de CI. |
+| [`ci/README.md`](ci/README.md) | Matriz F0/L0, requisitos, líneas serie y validación local (sin CI remoto). |
 
 **Licencia:** doble, GPL-3.0-or-later o comercial Kavrion - X - Xscriptor; véase [`docs/licencia.md`](docs/licencia.md) y [`COMMERCIAL.md`](COMMERCIAL.md).

@@ -30,17 +30,19 @@ están en [04-matriz-y-variables.md](04-matriz-y-variables.md).
 ## 2. Arranque, firmware y ESP
 
 - Máquina `q35`, firmware OVMF, sin legacy BIOS; la base de F0/L0 usa 2 GiB y
-  2 vCPU, y la matriz ampliada cambia CPU/RAM en nightly.
+  2 vCPU, y la matriz ampliada local cambia CPU/RAM.
 - Por defecto se usan `/usr/share/edk2/x64/OVMF_CODE.4m.fd` y
   `OVMF_VARS.4m.fd`. En Arch los instala `edk2-ovmf`; en Debian/Ubuntu exporta
   `OVMF_CODE` y `OVMF_VARS` si están en otra ruta.
 - La ESP debe contener `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`, o solo el
   KBI (`BOOTX64.EFI` con la sección `.kavrion`); `cargo xtask image` la genera
   en `esp/` en la raíz del workspace y `qemu/build-kbi.sh` construye el KBI.
-- El boot smoke comprueba framebuffer, memoria, paging, ACPI/APIC, timer,
-  `kernel: ap parked=` (0 con `CPUS=1`),
-  entrada a ring 3, procesos y el prompt `kernel> `. `boot-smoke.sh` exige
-  `kernel: boot ok` y los patrones de arranque antes del timeout.
+- El boot smoke exige `kernel: boot ok`, `kernel: cpu ok`,
+  `kernel: syscall ok`, framebuffer, memoria, paging, ACPI/APIC,
+  `kernel: apic ok`, `kernel: ap parked=` (0 con `CPUS=1`),
+  `kernel: timer ok`, `kernel: timer post-cr3`, procesos,
+  `kernel: entering userland` y el prompt `kernel> ` antes del timeout.
+  `kernel: acpi rsdp=` y `kernel: acpi mcfg entries=` son informativos.
 - `iommu-smoke.py` reutiliza la misma máquina `q35` y arranca dos veces: con
   `-device intel-iommu` exige `kernel: acpi tables=N dsdt=yes|no ssdt=N` y
   `kernel: iommu dmar units=N` con `N>0`; sin el dispositivo acepta

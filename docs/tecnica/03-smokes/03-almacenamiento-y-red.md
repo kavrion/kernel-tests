@@ -348,9 +348,11 @@ Se ejecutan en la matriz con `NET=1` y `TCP=1` (por defecto), después de
 
 **Limitaciones.** La red user-mode usa `10.0.2.15/24`, puerta de enlace
 `10.0.2.2` y DNS `10.0.2.3`; el DHCP solo se ejecuta en el arranque (sin
-renovación), no hay ICMP ni `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene
-retransmisión, temporizadores ni ventana dinámica. Los smokes cubren UDP, TCP
-cliente y servidor pasivo; requieren los puertos libres en el host.
+renovación), `ping` falla porque no hay sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`,
+no hay `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene retransmisión,
+temporizadores ni ventana dinámica. El DNS externo no es verificable en el
+host. Los smokes cubren UDP, TCP cliente y servidor pasivo; requieren los
+puertos libres en el host.
 
 ## 18bis. e1000e (`e1000e-smoke.py`)
 

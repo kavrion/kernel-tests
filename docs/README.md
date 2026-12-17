@@ -2,7 +2,7 @@
 
 `kernel-tests` reúne las pruebas de integración del sistema completo: arranque
 UEFI en QEMU/OVMF, smokes por consola serie, fixtures de userland para el
-cargador ELF, matriz de humo y boceto de CI. No es un crate del workspace: no
+cargador ELF, matriz de humo y validación local (sin CI remoto). No es un crate del workspace: no
 tiene `Cargo.toml` y no se ejecuta con `cargo test -p kernel-tests`. Los tests se
 lanzan con scripts de `qemu/` y `python3`.
 
@@ -24,12 +24,12 @@ prueba en [`../userland/README.md`](../userland/README.md).
 | [`../README.md`](../README.md) | Índice del repositorio | Enlaces a las páginas de `docs/` |
 | [`README.md`](README.md) | Este portal: estado, inventario, tabla de smokes y mapa de tareas. | Para orientarse y elegir la prueba correcta. |
 | [`tecnica.md`](tecnica.md) | Índice técnico: tabla de archivos y orden de lectura. | Para localizar el dominio correcto antes de leer. |
-| [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, CI/release y próximos pasos. | Cuando necesites el diseño o los comandos de un área concreta. |
+| [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, validación local/release y próximos pasos. | Cuando necesites el diseño o los comandos de un área concreta. |
 | [`estructura.md`](estructura.md) | Árbol, responsabilidad de cada archivo, dónde añadir smokes/fixtures y qué no debe entrar. | Antes de crear un script o un fixture. |
 | [`../qemu/README.md`](../qemu/README.md) | Requisitos de QEMU/OVMF y comportamiento de cada smoke. | Para ejecutar o depurar un smoke aislado. |
 | [`../userland/README.md`](../userland/README.md) | Fixtures, layout ELF, ABI de syscalls, `build.sh` y stack SysV. | Para entender o ampliar un binario de prueba. |
-| [`../ci/README.md`](../ci/README.md) | Matriz F0/L0, requisitos, logs, líneas serie y workflow. | Para CI, gates de merge y runners. |
-| [`../ci/github-actions.yml`](../ci/github-actions.yml) | Boceto de workflow; no está activo. | Al activar CI o comparar jobs. |
+| [`../ci/README.md`](../ci/README.md) | Matriz F0/L0, requisitos, logs, líneas serie y validación local. | Para consultar la matriz, criterios y validación local (no hay CI remoto). |
+| [`../ci/github-actions.yml`](../ci/github-actions.yml) | Boceto histórico de workflow; no está activo ni se usa. | Solo como referencia histórica. |
 
 ### Páginas de dominio del README raíz
 
@@ -45,7 +45,7 @@ sustantivo, separado por responsabilidad:
 | [`fixtures-y-userland.md`](fixtures-y-userland.md) | Fixture pthread, closure dinámica de `build.sh`, builtin `run` y syscalls del smoke interactivo. |
 | [`matriz-y-variables.md`](matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables, timeouts y logs. |
 | [`ejecucion.md`](ejecucion.md) | Comandos de la matriz y de cada smoke, desde el workspace y desde `kernel-tests`. |
-| [`operacion-y-reglas.md`](operacion-y-reglas.md) | Reglas, tests de host y enlaces de CI. |
+| [`operacion-y-reglas.md`](operacion-y-reglas.md) | Reglas, tests de host y validación local. |
 | [`licencia.md`](licencia.md) | Licencia dual y atribución. |
 | [`login-serie.md`](login-serie.md) | Mapa del rootfs/PAM/NSS, huecos y verificación planificada de `serial-getty@ttyS0`; cobertura XTGETTCAP en modo no-contenedor y comandos exactos. |
 
@@ -63,7 +63,7 @@ así:
 | [`tecnica/03-smokes/`](tecnica/03-smokes/) | Subpáginas del catálogo: arranque/shell, gráficos, almacenamiento/red, ejecución/criterios, red/seguridad/consola (Secure Boot y TPM) y [`06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md) (Mesa llvmpipe y Wayland genérico). |
 | [`tecnica/04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) | Matriz, variables, timeouts, logs y criterios verdes. |
 | [`tecnica/05-abi-graficos-estres.md`](tecnica/05-abi-graficos-estres.md) | ABI, gráficos e2e y estrés/fuzz. |
-| [`tecnica/06-ci-y-release.md`](tecnica/06-ci-y-release.md) | CI, criterio de merge y puertas de release. |
+| [`tecnica/06-ci-y-release.md`](tecnica/06-ci-y-release.md) | Validación local, criterio de merge y puertas de release. |
 | [`tecnica/07-proximos-pasos.md`](tecnica/07-proximos-pasos.md) | Próximos pasos y deuda. |
 | [`estructura.md`](estructura.md) | Mapa del código: árbol, responsabilidades, extensión y límites. |
 
@@ -88,6 +88,19 @@ omiten con aviso cuando la matriz detecta que falta, salvo `fsmeta` y `9p`, que
 fallan si no encuentran busybox; `xpm` y `xpm-net` se omiten en la matriz si
 falta su bundle, y `persist` si falta el fixture busybox. Los que exigen una
 closure en la imagen fallan en el preflight del cpio con un mensaje claro.
+
+No hay CI remoto: todas las pruebas y verificaciones se ejecutan en local; los
+workflows del workspace solo pueden ser `workflow_dispatch` manuales y no se
+depende de ellos.
+
+En la oleada de instalación offline (2026-12-17), la validación local pasó
+`cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
+tests de `kernel-packaging`, y la instalación offline con QEMU/OVMF más el
+arranque del disco instalado llegaron a `Multi-User System` en ~41 s, con 0
+unidades fallidas, sin crash de GLib y con `kernel: enosys 467` como único
+aviso `enosys` benigno. NetworkManager gestiona `lo` y `eth0` como
+`connected (externally)`, `ip a`/`route` y `/etc/resolv.conf` con
+`nameserver 10.0.2.3` están presentes, y HTTP/TCP contra `10.0.2.2` funcionan.
 
 | Área | Estado | Dónde se prueba |
 |---|---|---|
@@ -132,7 +145,8 @@ closure en la imagen fallan en el preflight del cpio con un mensaje claro.
 | Mesa llvmpipe / EGL/GLES sobre rootfs F6 | Pasa en el laboratorio (llvmpipe, píxel 0,128,255,255) con la región alta de 1 GiB y `MAX_VMAS = 1024`. No cableado en la matriz (se ejecuta a mano). | `mesa-smoke.py` (log `cache/f6/logs/mesa-smoke.log`). |
 | Wayland genérico (logind, seat, systemd --user, D-Bus, weston headless, wl_shm) | Pasa con `WAYLAND_SMOKE_SHIM=0` (todos los `WLCHK`); `F6_SYSTEMD_SHIM=0` por defecto. No cableado en la matriz (se ejecuta a mano). | `wayland-smoke.py` (log `cache/f6/logs/wayland-smoke.log`). |
 | Secure Boot (OVMF secboot + claves locales) | Positivo y negativo verificados en el laboratorio con herramientas locales bajo `cache/tools`; no cableado en la matriz (se ejecuta a mano). | `secureboot-smoke.py` (logs `cache/sb/logs/`). |
-| TPM 2.0 (firmware/ACPI y driver con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` (`10:224`, versión 2), `/dev/tpm0` y actividad de OVMF en `swtpm`; no cableado en la matriz (se ejecuta a mano). | `tpm-smoke.py` (logs `cache/sb/logs/`). |
+| TPM 2.0 (firmware/ACPI y driver con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB leída por QMP, `kernel: acpi tpm2 rev=`, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` (`10:224`, versión 2), `/dev/tpm0` y actividad de OVMF en `swtpm`; no cableado en la matriz (se ejecuta a mano). | `tpm-smoke.py` (logs `cache/sb/logs/`: `tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`). |
+| Instalación offline QEMU/OVMF y disco instalado | Validado en local: ~41 s hasta `Multi-User System`, 0 unidades fallidas, NetworkManager gestiona `lo` y `eth0` como `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` OK; sin crash GLib y solo `kernel: enosys 467` benigno. Limitaciones: `ping` falla por falta de sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, DNS externo no verificable en el host, LUKS/btrfs fuera del MVP y taint `old-kernel` por `uname` `0.1.0`. | Validación local E2E (fuera de la matriz de `qemu/`). |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
 PTY (`SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED`, `SIGWINCH`, `jobs`, `bg`,
@@ -206,7 +220,7 @@ Convención de comandos:
 
 | Fixture o entrada | Smoke | Variable de matriz | Qué valida | Requiere además | Comando exacto |
 |---|---|---|---|---|---|
-| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o solo el KBI) | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre; `INITRD_MODE=embedded|file` ad hoc | Arranque, framebuffer, memoria, paging, ACPI/APIC, timer, procesos y prompt `kernel> `. Con `INITRD_MODE` exige el log del initramfs embebido o del fichero. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
+| ESP con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio` (o solo el KBI), o imagen de disco | `boot-smoke.sh` | `KVM` solo para el paso KVM; TCG siempre; `INITRD_MODE=embedded|file` ad hoc | Arranque, syscall, framebuffer, memoria, paging, ACPI/APIC, `kernel: ap parked=`, timer, procesos, `kernel: entering userland` y prompt `kernel> `. Con `INITRD_MODE` exige el log del initramfs embebido o del fichero. | `bash`, `timeout`, `grep`; KVM opcional con `ACCEL=kvm`. | `bash repos/kernel-tests/qemu/boot-smoke.sh esp` |
 | Stub PE + `initramfs.cpio` | `build-kbi.sh` + `boot-smoke.sh` | `INITRD_MODE=embedded` | Añade `.kavrion` con `objcopy` y arranca sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`; ESP solo-KBI. | `repos/kernel-tests/qemu/build-kbi.sh esp/EFI/BOOT/BOOTX64.EFI repos/kernel-tests/userland/build/initramfs.cpio /tmp/kbi.efi` |
 | KMA-M0..M3 | `kma-smoke.py` | `KMA` (matriz; `0` por defecto) | Carga, inicializa, comprueba `Busy`, descarga y valida imports/tampered con `KmaManager`; exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`, `kernel: kma imports=ok`, `kernel: kma tampered=rejected` y `kernel: boot ok`, y rechaza `kernel: kma error`. Con `SMP=1` arranca con `-smp 4`. | ESP, OVMF y `python3`; los fixtures van dentro del kernel. | `python3 repos/kernel-tests/qemu/kma-smoke.py esp` |
 | Shell y `/bin/echo` estáticos | `interactive-smoke.py` | `INTERACTIVE`; `BUSYBOX=1` opcional | `ls`, `cat`, `pid`, ciclo `fork`/`wait4`, `run`/`execve` y salida. | Nada; busybox es opcional. | `python3 repos/kernel-tests/qemu/interactive-smoke.py esp` |
@@ -243,8 +257,8 @@ Convención de comandos:
 | Framebuffer de la ESP | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8 por canal. | `cargo`, QEMU/OVMF; siempre usa `esp/`. | `cargo xtask screenshot` |
 | Rootfs F6 (`cache/f6/arch-rootfs.img`) y probes del laboratorio | `mesa-smoke.py` | — (manual, no cableado) | EGL/GLES llvmpipe: `mesa-probe: OK`, `mesa-lab: OK` (pasa con 1 GiB y 1024 VMAs). | QEMU/OVMF, `cache/f6/arch-rootfs.img` (2 GiB), KVM recomendado; `ROOTFS_BUS=virtio` o `nvme`. | `python3 repos/kernel-tests/qemu/mesa-smoke.py esp` |
 | Rootfs F6 y systemd 262 de laboratorio | `wayland-smoke.py` | — (manual, no cableado) | `logind`/`seat0`, `systemd --user`, D-Bus de usuario, `XDG_RUNTIME_DIR`, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; marcadores `WLCHK-*=ok` (pasa con `WAYLAND_SMOKE_SHIM=0`). | Imagen F6, `virtio-gpu-pci`/teclado/ratón (opcional `WAYLAND_SMOKE_DEVICES=0`); shim desactivado por defecto (`WAYLAND_SMOKE_SHIM=0`). | `python3 repos/kernel-tests/qemu/wayland-smoke.py esp` |
-| ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | — (manual, no cableado) | PE sin firmar rechazado, PE firmado y KBI firmado arrancan a userland; `sbverify` acepta/rechaza correctamente. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
-| OVMF + `swtpm` (`tpm-crb`) | `tpm-smoke.py` | — (manual, no cableado) | ACPI TPM2 CRB leída por QMP, comandos TPM2 en `swtpm`, arranque sin regresión, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, `/sys/class/tpm/tpm0` y `/dev/tpm0`; logs en `cache/sb/logs/`. | `swtpm`, OVMF, QEMU; `TPM_STRICT=1`/`TPM_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/tpm-smoke.py esp` |
+| ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | — (manual, no cableado) | PE sin firmar rechazado, PE firmado con initramfs externo o embebido arranca a userland; `sbverify` acepta/rechaza correctamente; con `SB_KBI=1` (por defecto) arranca el KBI firmado si hay `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump`; logs en `cache/sb/logs/`. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI; `SB_STRICT=1` y `SB_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
+| OVMF + `swtpm` (`tpm-crb`) | `tpm-smoke.py` | — (manual, no cableado) | ACPI TPM2 CRB leída por QMP, comandos TPM2 en `swtpm`, arranque sin regresión, `kernel: acpi tpm2 rev=`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, `/sys/class/tpm/tpm0` (`10:224`, versión 2) y `/dev/tpm0`; logs en `cache/sb/logs/` (`tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`). | `swtpm`, OVMF, QEMU; `TPM_WORK_DIR`/`TPM_STATE_DIR`/`TPM_LOG_DIR`, `TPM_STRICT=1`/`TPM_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/tpm-smoke.py esp` |
 
 `userland/hello.rs` es el fixture de compatibilidad con `int 0x80`; no tiene smoke de consola propio: `build.sh` lo compila y valida entry, segmentos y `.bss`.
 
@@ -265,25 +279,32 @@ Pasos, en orden:
 
 1. Comprueba que la imagen y `qemu-system-x86_64` existen.
 2. Boot smoke con `ACCEL=tcg`.
-2a. KMA-M0..M3 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
+2a. KBI embebido (`kbi-smoke.sh`) con `ACCEL=tcg` salvo `KBI=0`.
+2b. KMA-M0..M3 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
+2c. Parking de APs TCG (`smp-park-smoke.py`, `CPUS=4`) salvo `SMP=0`.
 3. Boot smoke con `ACCEL=kvm` si `/dev/kvm` existe y es legible/escritible;
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
-   falla en vez de continuar.
-4. virtio, ext4, partition, overlay, interactivo, ash, signal, poll, preempt,
-   fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist,
-   xpm, xpm-net, job, dyn, bash, pty, ptyjob y pthread, todos con `ACCEL=tcg` y
-   el mismo `TIMEOUT` (salvo partition, que usa un timeout por arranque MBR/GPT,
-   persist, que lo aplica por arranque, y xpm/xpm-net, cuyos scripts definen
-   240 s por defecto aunque la matriz les pasa su `TIMEOUT`).
+   falla en vez de continuar; tras el boot KVM repite el parking de APs.
+4. fbcon, drm, gpu, compositor, input, xhci input si `XHCI=1`, virtio, ext4,
+   ext4 rw, AML poweroff, nvme si `NVME=1`, iommu si `IOMMU=1` (e `iommu-ir`
+   con `IOMMU_IR=1`), partition, overlay, interactivo, ash, signal, poll,
+   preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, dhcp, net,
+   tcp, e1000e si `E1000E=1`, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur,
+   gpg, tls, job, dyn, bash, pty, ptyjob y pthread, todos con `ACCEL=tcg` y
+   el mismo `TIMEOUT` (salvo partition, iommu, persist y xpm/xpm-net, que
+   aplican o definen timeouts propios: 90 s en script para nets/iommu/nvme y
+   240 s para xpm/xpm-net si no se define `TIMEOUT`; la matriz les pasa su
+   `TIMEOUT`).
    `fsmeta` va después de `filemap` y antes de `fsat`; no hace preflight de
    busybox, así que si falta el fixture falla en vez de omitirse. `fsat`,
-   `xattrflock`, `mknod`, `net`, `tcp`, `9p`, `persist`, `xpm` y `xpm-net` van
-   entre `fsmeta` y `job`; `net`/`tcp` usan virtio-net legacy, la red user-mode
-   de QEMU y los puertos 45678/45679 del host, y no necesitan busybox ni
-   `cache/rootfs`. `xpm-net` usa la misma red y virtio-net legacy con el puerto
-   45680, y sí requiere `cache/xpm/xpm-local` y busybox (`bb sh`). `9p` usa
-   virtio-9p legacy, ejecuta la fase de lectura y la fase RW y no hace preflight
-   de busybox: `bb` y `bb sh` son obligatorios y, sin `/bin/busybox`, falla.
+   `xattrflock`, `mknod`, `dhcp`, `net`, `tcp`, `e1000e`, `tcp-server`, `9p`,
+   `persist`, `xpm`, `xpm-net`, `xpm-aur`, `gpg` y `tls` van entre `fsmeta` y
+   `job`; `net`/`tcp` usan virtio-net legacy, la red user-mode de QEMU y los
+   puertos 45678/45679 del host, y no necesitan busybox ni `cache/rootfs`.
+   `xpm-net` usa la misma red y virtio-net legacy con el puerto 45680, y sí
+   requiere `cache/xpm/xpm-local` y busybox (`bb sh`). `9p` usa virtio-9p
+   legacy, ejecuta la fase de lectura y la fase RW y no hace preflight de
+   busybox: `bb` y `bb sh` son obligatorios y, sin `/bin/busybox`, falla.
    `persist` reutiliza virtio-9p legacy con dos arranques y requiere busybox.
    `xpm` y `xpm-net` requieren el fixture externo `cache/xpm/xpm-local`; la
    matriz los omite si falta.
@@ -299,12 +320,15 @@ sus propios logs.
 
 Variables de control:
 
-- `SCREENSHOT`, `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`,
-  `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`,
-  `TCP`, `NINEP`, `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`,
-  `PTYJOB`, `PTHREAD`, `VIRTIO`, `EXT4`, `PARTITION`: `1` por defecto; `0`
-  omite el paso.
-- `KVM`: `1` por defecto; `0` evita el boot KVM aunque exista `/dev/kvm`.
+- `SCREENSHOT`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `VIRTIO`,
+  `EXT4`, `EXT4RW`, `AML`, `PARTITION`, `OVERLAY`, `INTERACTIVE`, `ASH`,
+  `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`,
+  `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
+  `XPM`, `XPMNET`, `XPMAUR`, `GPG`, `TLS`, `JOB`, `DYN`, `BASH`, `PTY`,
+  `PTYJOB`, `PTHREAD`: `1` por defecto; `0` omite el paso.
+- `KVM`, `SMP`, `KBI`, `IOMMU_IR`: `1` por defecto; `KVM=0` evita el boot KVM
+  aunque exista `/dev/kvm`, `SMP=0` omite el parking de APs y `KBI=0` omite el
+  KBI embebido.
 - `KMA`, `XHCI`, `NVME`, `IOMMU`, `E1000E`: `0` por defecto; `1` añade el
   smoke correspondiente (el de IOMMU arranca dos veces, con y sin
   `-device intel-iommu`).
@@ -316,8 +340,9 @@ Variables de control:
   usan 240 cuando no se define, aunque la matriz les pasa su `TIMEOUT`).
 - `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`: binario y firmware alternativos.
 - **No cableados en la matriz**: `matrix-smoke.sh` no define variables `MESA`,
-  `WAYLAND`, `SECUREBOOT`, `TPM` ni ejecuta `sandbox-smoke.py`; estos smokes se
-  lanzan a mano con `python3 repos/kernel-tests/qemu/<script>.py esp`.
+  `WAYLAND`, `SECUREBOOT`, `TPM` ni `SANDBOX` y no ejecuta `sandbox-smoke.py`;
+  estos smokes se lanzan a mano con
+  `python3 repos/kernel-tests/qemu/<script>.py esp`. No hay CI remoto.
   `mesa-smoke.py` y `wayland-smoke.py` pasan en el laboratorio (sin shim por
   defecto); sus variables propias están en `qemu/README.md` y en
   [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md)
@@ -383,8 +408,9 @@ arrancar QEMU. `persist` se omite si falta busybox; si el fixture existe pero la
 no lo lleva, falla. Si falta
 `python3`, la matriz omite los pasos con un aviso; la excepción es
 `INTERACTIVE=1` explícito, que falla porque el usuario pidió ese paso. El gate
-de merge de `ci/README.md` exige, además de la matriz, `fmt`, `clippy`, los
-tests de host, el build UEFI offline y el screenshot.
+de merge local de `ci/README.md` exige, además de la matriz, `fmt`, clippy
+host+UEFI, los tests de host, los tests de `kernel-packaging`, el build UEFI
+offline y el screenshot; no hay CI remoto.
 
 ## 6. Mapa orientado a tareas
 
@@ -431,16 +457,21 @@ source scripts/env.sh
 
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --offline -- -D warnings
+cargo clippy -p kernel --target x86_64-unknown-uefi --features uefi \
+  --bin kernel-uefi --offline -- -D warnings
 cargo test --workspace --offline
+bash repos/kernel-packaging/tests/run.sh
 
 cargo xtask image
 bash repos/kernel-tests/userland/build.sh
 ```
 
 `cargo test --workspace --offline` ejecuta la suite de host de todos los crates.
-A fecha de este corte suma **1790 tests** en el workspace (**503** en `kernel`;
-`kernel-tests` no tiene tests de host propios). El recuento cambia con cada
-bloque y no es un contrato de este repo.
+En la última validación local de esta oleada están verdes
+`cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
+tests de `kernel-packaging` (`bash repos/kernel-packaging/tests/run.sh`).
+`kernel-tests` no tiene tests de host propios; el recuento de tests cambia con
+cada bloque y no es un contrato de este repo.
 `cargo xtask image` construye el PE UEFI y el initramfs, y copia el resultado a
 `esp/`. Si `userland/build/initramfs.cpio` no existe, lo genera antes de
 empaquetar.
@@ -465,7 +496,8 @@ Límites actuales de la cobertura:
 - **Smokes de laboratorio y sandbox**: `mesa-smoke.py`, `wayland-smoke.py`,
   `secureboot-smoke.py`, `tpm-smoke.py` y `sandbox-smoke.py` **no están
   cableados en `matrix-smoke.sh`** (no hay variables `MESA`, `WAYLAND`,
-  `SECUREBOOT` ni `TPM`). Mesa llvmpipe y Wayland genérico pasan en el
+  `SECUREBOOT`, `TPM` ni `SANDBOX`) ni en CI remoto (no existe). Mesa llvmpipe
+  y Wayland genérico pasan en el
   laboratorio sin shim (`WAYLAND_SMOKE_SHIM=0`, `F6_SYSTEMD_SHIM=0`) con la
   región alta de 1 GiB y `MAX_VMAS = 1024`; `sandbox-smoke.py` pasa con
   namespaces, seccomp, file caps y VFS DAC; Secure Boot/TPM pasan y el kernel
@@ -502,8 +534,16 @@ Límites actuales de la cobertura:
   de enlace `10.0.2.2`, `AF_INET`/`AF_UNIX`/`AF_NETLINK` con
   `listen`/`accept`/`accept4`, `sendmsg`/`sendmmsg`/`recvmsg` y
   `SCM_CREDENTIALS`/`SCM_RIGHTS`. No hay `O_NONBLOCK`/`MSG_DONTWAIT` generales
-  para UDP/TCP, errores ICMP, retransmisión/RTO/ventana dinámica, IPv6 ni red
-  externa; los smokes requieren los puertos 45678/45679/45680 libres.
+  para UDP/TCP, retransmisión/RTO/ventana dinámica, IPv6 ni red externa; los
+  smokes requieren los puertos 45678/45679/45680 libres. `ping` falla porque el
+  kernel no ofrece sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, y el DNS externo no es
+  verificable en el host.
+- **Instalación y disco instalado**: la instalación offline y el arranque del
+  disco instalado están validados en QEMU/OVMF (ver §2), con `eth0` gestionada
+  por NetworkManager y HTTP/TCP a `10.0.2.2`; LUKS y btrfs quedan fuera del MVP
+  (ext4-only). El taint `old-kernel` aparece porque `uname` informa `0.1.0`.
+- En el arranque del disco instalado el único aviso `kernel: enosys` observado
+  fue `467` (`open_tree_attr`), benigno; no hubo crash de GLib.
 - 9p es read-write (`9p-smoke.py`): cubre create/mkdir/symlink/hard link/FIFO/
   rename/chmod/truncate y verifica el share en el host. Siguen fuera los xattrs,
   `mknod` de char/block/socket, `fsync` desde el VFS y virtio-fs. Los nodos de
@@ -527,7 +567,13 @@ Límites actuales de la cobertura:
   si falta busybox. La closure dinámica de `cache/rootfs` no es opcional para
   `dyn`, `bash` y `pty`: sin ella esos pasos fallan en el preflight del cpio.
 
-Deuda y próximos pasos, en orden:
+Pendientes obligatorios del propietario para el paso a producto:
+
+1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
+2. Disminuir el tiempo de arranque del kernel.
+3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+
+Deuda y próximos pasos de pruebas, en orden:
 
 1. F2 restante: `/dev/tty` por PTY y detalles de `pselect`; `rseq` tiene
    validación y `EOPNOTSUPP` (sin registro real); la page
@@ -543,7 +589,8 @@ Deuda y próximos pasos, en orden:
    general, retransmisión y red externa.
 3. Aparcado de F1: SMP, higher-half y crecimiento del heap por frames.
 4. Añadir LTP subset, `strace` diff, syzkaller y la matriz ampliada (SMP, RAM,
-   NVMe, UKI) en nightly, según `ci/README.md`.
+   NVMe, UKI) en ejecución local programada, según `ci/README.md`; no hay CI
+   remoto.
 
 ## 9. Documentos relacionados y mantenimiento
 
@@ -551,12 +598,12 @@ Deuda y próximos pasos, en orden:
 |---|---|
 | [`../README.md`](../README.md) | Índice breve del repositorio y enlaces a las páginas de dominio. |
 | [`tecnica.md`](tecnica.md) | Índice técnico y orden de lectura. |
-| [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, CI/release y próximos pasos. |
+| [`tecnica/`](tecnica/) | Detalle por dominio: pirámide, QEMU, smokes, matriz, ABI/gráficos/estrés, validación local/release y próximos pasos. |
 | [`estructura.md`](estructura.md) | Árbol, extensiones y límites del repo. |
 | [`../qemu/README.md`](../qemu/README.md) | Requisitos y detalle de cada smoke. |
 | [`../userland/README.md`](../userland/README.md) | Fixtures, ELF, ABI y `build.sh`. |
-| [`../ci/README.md`](../ci/README.md) | Matriz, logs, gates y workflow. |
-| [`../ci/github-actions.yml`](../ci/github-actions.yml) | Boceto de workflow. |
+| [`../ci/README.md`](../ci/README.md) | Matriz, logs, criterios y validación local. |
+| [`../ci/github-actions.yml`](../ci/github-actions.yml) | Boceto histórico de workflow, no usado. |
 
 Mantenimiento del índice:
 

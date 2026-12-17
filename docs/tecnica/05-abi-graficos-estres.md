@@ -1,6 +1,6 @@
 # 05 — ABI, gráficos y estrés
 
-[← Índice](../tecnica.md) · [Anterior: matriz y variables](04-matriz-y-variables.md) · [Siguiente: CI y release →](06-ci-y-release.md)
+[← Índice](../tecnica.md) · [Anterior: matriz y variables](04-matriz-y-variables.md) · [Siguiente: validación local y release →](06-ci-y-release.md)
 
 ## 1. ABI
 

@@ -126,7 +126,8 @@ y `WLCHK-DONE=ok`. El smoke exige todos los checks por defecto
 (`session-env`, `session-runtime`, `runtime-dir`, `logind`, `seat`,
 `user-manager`, `user-bus`, `weston-headless`, `wayland-info`, `wl-shm`) y
 falla enumerando los que no están en `ok`, las líneas de `Assertion`/mapeo de
-librerías y los `kernel: enosys <n>` encontrados.
+librerías y los `kernel: enosys <n>` encontrados. El aviso `kernel: enosys 467`
+(`open_tree_attr`) es benigno y no bloquea la sesión.
 
 **Entorno.** `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ROOTFS_IMG`, `ROOTFS_BUS`,
 `TIMEOUT` (300 s), `ACCEL`, `SERIAL_LOG` (por defecto
@@ -161,6 +162,11 @@ Límites vigentes que no bloquean estos smokes:
   siguen con ENOSYS tolerado. UTS namespaces (`CLONE_NEWUTS`/`unshare`/
   `setns`, `sethostname`/`setdomainname`, `/proc/.../ns/uts`) también están
   soportados para `ProtectHostname`.
+- En la validación local de la oleada de instalación offline (QEMU/OVMF, disco
+  instalado, ~41 s a `Multi-User System`) no hubo crash de GLib y el único
+  `kernel: enosys` observado fue `467` (`open_tree_attr`), benigno. Esta
+  validación no reejecuta Mesa/Wayland; los resultados de §3 y §4 corresponden
+  al kernel release del 2026-12-15.
 - DRM/KMS mantiene las limitaciones de `docs/11-deuda-y-limites.md`: sin
   cursor, flip asíncrono, modifiers, PRIME (`EOPNOTSUPP`), syncobj ni leases;
   un plano primario a pantalla completa.
@@ -176,19 +182,21 @@ Límites vigentes que no bloquean estos smokes:
 `tpm-smoke.py` y `sandbox-smoke.py` se ejecutan a mano con
 `python3 repos/kernel-tests/qemu/<script>.py esp`. `f6-rootfs-smoke.py` y
 `wayland-smoke.py` usan `F6_SYSTEMD_SHIM=0` y `WAYLAND_SMOKE_SHIM=0` por
-defecto.
+defecto. No hay CI remoto: la matriz y los smokes se ejecutan en local; los
+workflows solo pueden ser `workflow_dispatch` manuales y no se depende de
+ellos.
 
-Si se decide cablearlos en matriz/CI:
+Si se decide cablearlos en la matriz local:
 
 - Añadir variables `MESA`, `WAYLAND`, `SECUREBOOT`, `TPM` y `SANDBOX` (por
-  defecto `0` en la matriz general; `1` en el job KVM/release nocturno). Omitir
+  defecto `0` en la matriz general; `1` en la ejecución local de release). Omitir
   con código 0 si falta `cache/f6/arch-rootfs.img` (Mesa/Wayland),
   `cache/sb`/herramientas locales (Secure Boot/TPM), igual que hace
   `f6-rootfs-smoke.py`.
 - Pasar `ACCEL=kvm`, `TIMEOUT` (240 s Mesa, 300 s Wayland) y `SERIAL_LOG` a
   `cache/f6/logs/`; los scripts ya aceptan `QEMU`, `OVMF_CODE`, `OVMF_VARS`,
   `ESP_DIR` y `ROOTFS_IMG`.
-- En CI TCG, usar timeouts amplios o marcar ambos smokes como KVM-only: la
+- En TCG local, usar timeouts amplios o marcar ambos smokes como KVM-only: la
   imagen del lab (2 GiB, ~1.1 GiB usados) no está en el repo y el arranque
   systemd + probes es lento sin KVM.
 - No fijar `ROOTFS_IMG` al backup `arch-rootfs.img.pre-wayland`; ese archivo es

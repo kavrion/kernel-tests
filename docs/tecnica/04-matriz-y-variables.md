@@ -153,7 +153,8 @@ subpáginas de [03-smokes.md](03-smokes.md).
   defecto si no se define, aunque la matriz les pasa su `TIMEOUT`.
 - Los smokes de laboratorio/sandbox (`mesa`, `wayland`, `secureboot`, `tpm`,
   `sandbox`) no están cableados: `matrix-smoke.sh` no lee
-  `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX`. Ejecútalos a mano con
+  `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX` y tampoco hay CI remoto.
+  Ejecútalos a mano con
   `python3 repos/kernel-tests/qemu/<script>.py esp`; `F6_SYSTEMD_SHIM=0` y
   `WAYLAND_SMOKE_SHIM=0` son los valores por defecto.
 - El screenshot se controla con `SCREENSHOT` y se ejecuta aparte de los smokes
@@ -220,19 +221,19 @@ y en el script si falta `cache/xpm/xpm-local` o el fixture busybox; si el puerto
 el puerto 45678/45679 está ocupado: fallan antes de arrancar QEMU. Si falta
 `python3`, la matriz omite los pasos con un aviso; la excepción es
 `INTERACTIVE=1` explícito, que falla porque el usuario pidió ese paso. El
-criterio de merge añade `fmt`, `clippy`, los tests de host, el build UEFI
-offline y el screenshot; el detalle está en
-[06-ci-y-release.md](06-ci-y-release.md).
+criterio de merge local añade `fmt`, clippy host+UEFI, los tests de host, los
+tests de `kernel-packaging`, el build UEFI offline y el screenshot; el detalle
+está en [06-ci-y-release.md](06-ci-y-release.md). No hay CI remoto.
 
-## 7. Matriz completa (nightly)
+## 7. Matriz completa (local programada)
 
-La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
-2 vCPU y 2 GiB.
+La matriz siguiente es la completa y se ejecuta en local antes de release; no
+hay CI remoto. F0/L0 solo cubre TCG/KVM con 2 vCPU y 2 GiB.
 
 | Dimensión | Valores |
 |---|---|
 | Aceleración | TCG, KVM |
-| CPUs | 1, 4 (8 nightly) |
+| CPUs | 1, 4 (8 en local programada) |
 | RAM | 512 MiB, 4 GiB, 16 GiB |
 | Disco | virtio-blk, NVMe |
 | Entrada | virtio-input, xHCI |

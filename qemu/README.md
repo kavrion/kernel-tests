@@ -108,10 +108,13 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `sbsign`/`sbverify` (`sbsigntools`) y `virt-fw-vars` (`virt-firmware` con
   `python-cryptography`) para `secureboot-smoke.py`; se pueden dejar en
   `cache/tools/root` o indicar `SB_TOOLS_DIR`. `objcopy`/`objdump` habilitan el
-  arranque del KBI firmado.
+  arranque del KBI firmado (`SB_KBI=1` por defecto; si faltan herramientas,
+  `initramfs.cpio` o `build-kbi.sh`, solo se omite el KBI). `SB_STRICT=1`
+  convierte un prerrequisito ausente en fallo (código 2).
 - `swtpm` para `tpm-smoke.py` (`tpmdev emulator` + `tpm-crb`); `TPM_STRICT=1`
   convierte un prerrequisito ausente en fallo (código 2). Los logs de Secure
-  Boot y TPM se guardan en `cache/sb/logs/` (work dir `cache/sb`).
+  Boot y TPM se guardan en `cache/sb/logs/` (work dir `cache/sb`, configurable
+  con `SB_WORK_DIR`/`SB_LOG_DIR` y `TPM_WORK_DIR`/`TPM_LOG_DIR`).
 - Los smokes `mesa`, `wayland`, `secureboot`, `tpm` y `sandbox` **no están
   cableados** en `matrix-smoke.sh` (no hay variables `MESA`/`WAYLAND`/
   `SECUREBOOT`/`TPM`/`SANDBOX`); se ejecutan a mano con
@@ -136,19 +139,27 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   `WAYLAND_SMOKE_SHIM` (0; `1` activa el shim legado), `WAYLAND_SMOKE_COMMAND`,
   `WAYLAND_SMOKE_REQUIRED`, `WAYLAND_SMOKE_PROMPT` y `QEMU_EXTRA_ARGS`.
 - `secureboot-smoke.py [ESP_DIR]`: OVMF Secure Boot con claves PK/KEK/db
-  desechables y `OVMF_VARS` privada; exige rechazo del PE sin firmar, arranque
-  del PE firmado y del KBI firmado, y comprobaciones `sbverify`. Variables
-  `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL`, `TIMEOUT` (90), `NEG_TIMEOUT` (20),
-  `SB_TOOLS_DIR`, `SBSIGN`, `SBVERIFY`, `VIRT_FW_VARS`, `OPENSSL`,
-  `SB_WORK_DIR` (`cache/sb`), `SB_LOG_DIR`, `SB_KBI`, `SB_KEEP` y `SB_STRICT`.
-  Prerrequisitos ausentes: `SKIP` con 0 (`SB_STRICT=1` falla con 2).
+  desechables y `OVMF_VARS` privada; exige rechazo del PE sin firmar
+  (`sbverify` y arranque negativo), arranque del PE firmado con initramfs
+  externo o embebido y, con `SB_KBI=1` (por defecto), arranque del KBI firmado
+  si existen `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump` (si
+  faltan, omite solo el KBI). Variables
+  `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg por defecto), `TIMEOUT` (90),
+  `NEG_TIMEOUT` (20), `SB_TOOLS_DIR`, `SBSIGN`, `SBVERIFY`, `VIRT_FW_VARS`,
+  `OPENSSL`, `SB_WORK_DIR` (`cache/sb`), `SB_LOG_DIR` (`cache/sb/logs/`),
+  `SB_KBI`, `SB_KEEP` y `SB_STRICT`. Logs: `secureboot-unsigned.log`,
+  `secureboot-signed.log` y `secureboot-kbi.log`. Prerrequisitos ausentes:
+  `SKIP` con 0 (`SB_STRICT=1` falla con 2).
 - `tpm-smoke.py [ESP_DIR]`: `swtpm` + `tpm-crb`; comprueba arranque sin
-  regresión, tabla ACPI TPM2 CRB por QMP `pmemsave`, comandos TPM2 en `swtpm`,
-  `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`,
+  regresión, tabla ACPI TPM2 CRB por QMP `pmemsave`, comandos TPM2 en `swtpm`
+  (`PCR_Extend`) y estado no vacío, `kernel: acpi tpm2 rev=`,
+  `kernel: acpi rsdp=`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`,
   `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`) y `/dev/tpm0`.
-  Variables `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `SWTPM`, `ACCEL`, `TIMEOUT` (90),
-  `TPM_WORK_DIR`, `TPM_STATE_DIR`, `TPM_LOG_DIR`, `TPM_KEEP` y `TPM_STRICT`.
-  Prerrequisitos ausentes: `SKIP` con 0 (`TPM_STRICT=1` falla con 2).
+  Variables `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `SWTPM`, `ACCEL` (tcg por
+  defecto), `TIMEOUT` (90), `TPM_WORK_DIR`, `TPM_STATE_DIR`, `TPM_LOG_DIR`,
+  `TPM_KEEP` y `TPM_STRICT`. Logs: `tpm-boot.log`, `tpm-swtpm.log` y
+  `tpm-acpi.txt`. Prerrequisitos ausentes: `SKIP` con 0 (`TPM_STRICT=1` falla
+  con 2).
 - `sandbox-smoke.py [ESP_DIR]`: ejecuta `/bin/sandbox`; valida namespace de
   montaje (`unshare`, tmpfs, `open_tree`/`move_mount`/`mount_setattr`), DAC y
   sticky, seccomp BPF (`ERRNO`/`KILL_PROCESS` y herencia exec), file caps,
@@ -232,7 +243,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 
 | Script | Qué prueba | Necesita busybox |
 |---|---|---|
-| `boot-smoke.sh` | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, procesos, `kernel> `. Acepta una ESP o una imagen; `CPUS` (1 por defecto) fija `-smp` e `INITRD_MODE=embedded|file` exige el log del initramfs KBI o del fichero. | No |
+| `boot-smoke.sh` | Arranque UEFI: exige `kernel: boot ok`, `cpu ok`, `syscall ok`, `framebuffer`, `memory free_mib=`, `paging root=`, `paging active`, `acpi madt cpus=`, `acpi fadt ok`, `apic ok`, `ap parked=`, `timer ok`, `timer post-cr3`, `processes ok`, `entering userland` y `kernel> `. Acepta una ESP (incluida solo-KBI) o una imagen de disco; `CPUS=1` y `ACCEL=tcg` por defecto; `INITRD_MODE=embedded|file` exige `initrd: embedded size=` o `initrd: file size=` y `kernel: initrd len=`. | No |
 | `kbi-smoke.sh` | Construye un KBI con `build-kbi.sh` y arranca una ESP que solo contiene `EFI/BOOT/BOOTX64.EFI` (sin `initramfs.cpio`), exigiendo `initrd: embedded size=` y `kernel: boot ok`. La matriz lo ejecuta con `KBI=1` (por defecto) y `KBI=0` lo omite. | No |
 | `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`), exige `kernel: ap parked=3`, `kernel: ap online=3`, `kernel: ap ipi ok` y `kernel: tlb shootdown ok` (con CPUS=1 exige `online=0`), rechaza `ap error`/`ap timeout`/`ipi fail`/`shootdown fail` y ejecuta `ls`, `cat /hello.txt` y `exit`. | No |
 | `fbcon-smoke.py` | Vista previa F4.0 de la consola de framebuffer: exige `kernel: fbcon ok`, espera `kernel> `, ejecuta `clear` y `echo FBCON_PROBE_12345` y comprueba el marcador; con `FBCON=0` se omite con código 0. No muestrea píxeles: eso queda en los tests de `kernel-gfx` y en `cargo xtask screenshot`. | No |
@@ -284,8 +295,8 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `sandbox-smoke.py` | Sandbox: namespace de montaje (`unshare`, tmpfs, `open_tree`/`move_mount`/`mount_setattr`), VFS DAC/sticky, seccomp BPF, file capabilities/`no_new_privs`, nodo AF_UNIX, opciones tmpfs y futex con timeout; marcadores `sandbox: * ok` y `sandbox: status=0`. No cableado en la matriz (manual). | No |
 | `mesa-smoke.py` | Laboratorio F4.4: EGL/GLES llvmpipe sobre `cache/f6/arch-rootfs.img`; exige `mesa-probe: OK` y `mesa-lab: OK` con renderer `llvmpipe`/`softpipe` (pasa con 1 GiB/1024 VMAs). No cableado en la matriz (manual). | No |
 | `wayland-smoke.py` | Laboratorio F4.4: systemd/logind/seat, `systemd --user`, D-Bus, `weston --backend=headless`, `wayland-info` y `wl_shm_probe` con marcadores `WLCHK-*=ok`; pasa con `WAYLAND_SMOKE_SHIM=0`. No cableado en la matriz (manual). | No (usa la imagen F6) |
-| `secureboot-smoke.py` | Secure Boot con OVMF secboot y claves locales: rechazo del PE sin firmar, arranque del PE y del KBI firmados y `sbverify` coherente. No cableado en la matriz (manual). | No |
-| `tpm-smoke.py` | TPM 2.0 con `swtpm`: ACPI TPM2 CRB por QMP, comandos TPM2 en `swtpm`, sin regresión, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` y `/dev/tpm0`. No cableado en la matriz (manual). | No |
+| `secureboot-smoke.py` | Secure Boot con OVMF secboot y claves locales: rechazo del PE sin firmar, arranque del PE firmado y, con `SB_KBI=1` (por defecto) si hay herramientas, del KBI firmado; `sbverify` coherente. No cableado en la matriz (manual). | No |
+| `tpm-smoke.py` | TPM 2.0 con `swtpm`: ACPI TPM2 CRB por QMP, comandos TPM2 en `swtpm`, sin regresión, `kernel: acpi tpm2 rev=`, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` y `/dev/tpm0`. No cableado en la matriz (manual). | No |
 | `matrix-smoke.sh` | Orquesta todos los anteriores y, opcionalmente, el screenshot. | Según el paso |
 
 `sandbox-smoke.py`, `mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py`

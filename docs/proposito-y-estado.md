@@ -99,4 +99,29 @@ serie (`serial-getty@ttyS0`) funciona y el shim está desactivado por defecto
 (`F6_SYSTEMD_SHIM=0`). El sandbox (`sandbox-smoke.py`), Secure Boot/TPM,
 Mesa llvmpipe (`mesa-smoke.py`) y Wayland genérico (`wayland-smoke.py` con
 `WAYLAND_SMOKE_SHIM=0`) pasan en el laboratorio; estos smokes se ejecutan a
-mano y no están cableados en `matrix-smoke.sh`.
+mano y no están cableados en `matrix-smoke.sh` ni en CI remoto (no existe).
+
+## Validación local de la instalación offline
+
+En la oleada de instalación offline (2026-12-17), la validación local pasó
+`cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
+tests de `kernel-packaging`. La instalación offline con QEMU/OVMF y el arranque
+del disco instalado llegaron a `Multi-User System` en ~41 s, con 0 unidades
+fallidas, NetworkManager gestionando `lo` y `eth0` como `connected
+(externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y
+HTTP/TCP contra `10.0.2.2` OK; no hubo crash de GLib y el único `kernel: enosys`
+fue `467`, benigno.
+
+Limitaciones vigentes: `ping` falla por falta de sockets ICMP
+`SOCK_DGRAM`/`SOCK_RAW`; el DNS externo no es verificable en el host; LUKS y
+btrfs quedan fuera del MVP; aparece taint `old-kernel` porque `uname` informa
+`0.1.0`.
+
+Pendientes obligatorios del propietario:
+
+1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
+2. Disminuir el tiempo de arranque del kernel.
+3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+
+No hay CI remoto: todos los tests y la matriz se ejecutan en local; los
+workflows solo pueden ser `workflow_dispatch` manuales y no se usan como gate.

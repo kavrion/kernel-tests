@@ -14,7 +14,7 @@ lectura. La versión y el estado detallado viven en
 | [`03-smokes.md`](tecnica/03-smokes.md) | Índice del catálogo de fixtures y smokes; el detalle por tema está en [`tecnica/03-smokes/`](tecnica/03-smokes/), incluido [`06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md) (Mesa/Wayland) y Secure Boot/TPM en [`05-red-seguridad-consola.md`](tecnica/03-smokes/05-red-seguridad-consola.md). | Para elegir una prueba o añadir cobertura. |
 | [`04-matriz-y-variables.md`](tecnica/04-matriz-y-variables.md) | Orden de `matrix-smoke.sh`, variables, KVM/TCG, timeouts, logs y criterios verdes. | Antes de tocar la matriz o interpretar un fallo. |
 | [`05-abi-graficos-estres.md`](tecnica/05-abi-graficos-estres.md) | Cobertura ABI, gráficos e2e y estrés/fuzz. | Al planificar conformidad, escritorio o robustez. |
-| [`06-ci-y-release.md`](tecnica/06-ci-y-release.md) | Jobs de CI, criterio de merge y puertas de release. | Antes de abrir un PR o publicar una fase. |
+| [`06-ci-y-release.md`](tecnica/06-ci-y-release.md) | Validación local (sin CI remoto), criterio de merge y puertas de release. | Antes de validar una fase o publicar un release. |
 | [`07-proximos-pasos.md`](tecnica/07-proximos-pasos.md) | Lista acumulada de próximos pasos y deuda. | Para retomar el trabajo o priorizar la siguiente fase. |
 
 ## Orden de lectura
@@ -25,7 +25,7 @@ lectura. La versión y el estado detallado viven en
    gráficos, almacenamiento/red o ejecución/criterios).
 4. `04`: matriz, variables y criterios verdes.
 5. `05`: ABI, gráficos y estrés.
-6. `06`: CI y release.
+6. `06`: validación local y release.
 7. `07`: próximos pasos.
 
 ## Convenciones

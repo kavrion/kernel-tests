@@ -15,7 +15,7 @@ su script; este catálogo resume el contrato y los marcadores.
 
 | Smoke | Script | Variable de matriz | Qué valida | Requisitos |
 |---|---|---|---|---|
-| boot | `boot-smoke.sh` | `KVM`, `INITRD_MODE` (ad hoc) | Arranque UEFI, framebuffer, memoria, paging, ACPI/APIC, timer, ring 3 y prompt `kernel> `. Con `CPUS=4` valida además `kernel: ap parked=3`. Con `INITRD_MODE` igual a `embedded` o `file` exige el log del initramfs embebido o del fichero. | ESP o imagen (o solo KBI), OVMF, `bash`, `timeout`, `grep`. |
+| boot | `boot-smoke.sh` | `KVM`, `INITRD_MODE` (ad hoc) | Arranque UEFI: `kernel: boot ok`, `cpu ok`, `syscall ok`, framebuffer, memoria, paging, ACPI/APIC, `kernel: ap parked=` (0 con `CPUS=1`), timer, procesos, `kernel: entering userland` y prompt `kernel> `. Con `INITRD_MODE` igual a `embedded` o `file` exige el log del initramfs embebido o del fichero. | ESP o imagen (o solo KBI), OVMF, `bash`, `timeout`, `grep`. |
 | KBI | `kbi-smoke.sh` (usa `build-kbi.sh` + `boot-smoke.sh`) | `KBI` en matriz | Añade `.kavrion` al PE y arranca una ESP sin `initramfs.cpio`; exige `initrd: embedded size=`, `kernel: initrd len=`, `kernel: boot ok` y `kernel> `. | `objcopy`, `objdump`, ESP/KBI, OVMF. |
 | KMA-M0..M3 | `kma-smoke.py` | `KMA` (0 por defecto) | Usa `KmaManager` con los fixtures embebidos: exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`, `kernel: kma imports=ok`, `kernel: kma tampered=rejected` y `kernel: boot ok`; falla con `kernel: kma error`. Con `SMP=1` usa `-smp 4`. | ESP, OVMF, `python3`; fixtures dentro del kernel. |
 | smp-park | `smp-park-smoke.py` | `SMP` | Gate F5/ADR-0021: `-smp 4`, `kernel: acpi madt cpus=4`, `kernel: ap parked=3`, ausencia de `ap error`/`ap timeout` y userland vivo (`ls`, `cat /hello.txt`, `exit`). | ESP, OVMF y `python3`; `CPUS` permite otro número de vCPUs. |
@@ -59,14 +59,14 @@ su script; este catálogo resume el contrato y los marcadores.
 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8. | `cargo`, QEMU/OVMF y `esp/`. |
 | mesa llvmpipe | `mesa-smoke.py` | — (manual) | EGL/GLES surfaceless/pbuffer, renderer `llvmpipe`/`softpipe`, píxel de clear y `mesa-probe: OK`/`mesa-lab: OK`; pasa con 1 GiB/1024 VMAs. | `cache/f6/arch-rootfs.img`, QEMU/OVMF, KVM recomendado; ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
 | wayland genérico | `wayland-smoke.py` | — (manual) | `logind`/`seat0`, `systemd --user`, bus de usuario, `XDG_RUNTIME_DIR` tmpfs 0700, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; `WLCHK-*=ok`; pasa con `WAYLAND_SMOKE_SHIM=0`. | Imagen F6 y dispositivos virtio (desactivables); ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
-| Secure Boot | `secureboot-smoke.py` | — (manual) | Rechazo del PE sin firmar; arranque del PE firmado y del KBI firmado; `sbverify` coherente. | OVMF Secure Boot, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
+| Secure Boot | `secureboot-smoke.py` | — (manual) | Rechazo del PE sin firmar; arranque del PE firmado y, con `SB_KBI=1` (por defecto) si hay herramientas, del KBI firmado; `sbverify` coherente. | OVMF Secure Boot, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
 | TPM 2.0 | `tpm-smoke.py` | — (manual) | Sin regresión de arranque; ACPI TPM2 CRB por QMP; comandos TPM2 en `swtpm`; `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` y `/dev/tpm0`. | `swtpm`, OVMF y QEMU; ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
 
 `sandbox-smoke.py`, `mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py`
-y `tpm-smoke.py` **no están cableados** en `matrix-smoke.sh` ni en CI (no hay
-variables `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX`); se ejecutan a mano y
-los de prerrequisitos externos producen `SKIP` con código 0 (modo estricto con
-`*_STRICT=1`).
+y `tpm-smoke.py` **no están cableados** en `matrix-smoke.sh` ni en CI remoto
+(no existe; no hay variables `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX`);
+se ejecutan a mano y los de prerrequisitos externos producen `SKIP` con
+código 0 (modo estricto con `*_STRICT=1`).
 
 ## 31. Empaquetado de fixtures (`userland/build.sh`)
 

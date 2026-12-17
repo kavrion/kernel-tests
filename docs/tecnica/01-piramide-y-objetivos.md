@@ -37,6 +37,22 @@ FIFO/rename/chmod/truncate y verificación del share en el host), F3.4
 shell interactiva. La descarga e instalación de paquetes `xpm` por HTTP, TLS,
 la verificación GPG y `xpm-aur` tier 0 están integrados; el AUR real y el mirror externo siguen pendientes (F6/red).
 
+**Validación local de la oleada de instalación offline (2026-12-17).**
+`cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
+tests de `kernel-packaging` pasaron; la instalación offline y el arranque del
+disco instalado en QEMU/OVMF llegaron a `Multi-User System` en ~41 s con 0
+unidades fallidas, NetworkManager gestionando `lo` y `eth0` como
+`connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con
+`nameserver 10.0.2.3` y HTTP/TCP contra `10.0.2.2` OK, sin crash de GLib y con
+`kernel: enosys 467` como único `enosys` benigno. Limitaciones: `ping` falla
+por falta de sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, el DNS externo no es
+verificable en el host, LUKS/btrfs quedan fuera del MVP y aparece taint
+`old-kernel` porque `uname` informa `0.1.0`.
+
+Pendientes obligatorios del propietario: identidad del kernel Kavrion sin
+romper la compatibilidad Linux, reducir el tiempo de arranque del kernel y
+garantizar la instalación completa de todo lo que contempla `xinstall`.
+
 ## 2. Propósito
 
 Verificar el sistema completo, no solo unidades: que la imagen arranque, que el
@@ -65,7 +81,10 @@ ABI funcione con binarios Arch reales y que el escritorio no se rompa.
   `tcp` usan la red user-mode local de QEMU.
 - Todo fallo deja log y, si aplica, screenshot; un test que no se puede
   reproducir no cuenta.
-- La matriz completa corre en nightly; el smoke test, en cada PR.
+- No hay CI remoto: todo se ejecuta en local. La matriz completa se ejecuta en
+  local antes de release y el subconjunto de humo, en la validación de cada
+  cambio; los workflows solo pueden ser `workflow_dispatch` manuales y no se
+  usan como gate ni dependencia.
 
 ## 5. Documentación relacionada
 
@@ -73,4 +92,4 @@ ABI funcione con binarios Arch reales y que el escritorio no se rompa.
 - [`estructura.md`](../estructura.md): árbol y límites del repo.
 - [`qemu/README.md`](../../qemu/README.md): requisitos y smokes.
 - [`userland/README.md`](../../userland/README.md): fixtures y ABI.
-- [`ci/README.md`](../../ci/README.md): matriz y CI.
+- [`ci/README.md`](../../ci/README.md): matriz y validación local (sin CI remoto).

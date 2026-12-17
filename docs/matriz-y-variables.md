@@ -148,7 +148,8 @@ compilar, la matriz lo omite con un aviso. `BASH` es una
 variable especial de bash: para omitir el paso hay que exportarla en el entorno
 del comando (`BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh`), porque el
 script recupera el valor original desde `/proc/$$/environ`.
-La matriz F0/L0 y el boceto de GitHub Actions están en `ci/`.
+La matriz F0/L0 y sus criterios están en `ci/`; no hay CI remoto y el boceto
+`ci/github-actions.yml` es histórico y no está activo.
 
 ## Variables y notas por smoke
 
@@ -158,7 +159,7 @@ disponible. Los logs de la matriz quedan en `target/kernel-tests/`.
 
 **Nota de estado**: `matrix-smoke.sh` no define `MESA`, `WAYLAND`,
 `SECUREBOOT` ni `TPM` y tampoco ejecuta `sandbox-smoke.py`; estos smokes se
-lanzan a mano y no están cableados en la matriz ni en CI. Los de laboratorio
+lanzan a mano y no están cableados en la matriz ni en CI remoto (no existe). Los de laboratorio
 usan `cache/f6/arch-rootfs.img` (Mesa/Wayland) o `cache/sb` y
 `cache/tools/root` (Secure Boot/TPM). Mesa llvmpipe, Wayland genérico (con
 `WAYLAND_SMOKE_SHIM=0`), `sandbox-smoke.py`, Secure Boot y TPM pasan en el
@@ -397,9 +398,9 @@ lleva `usr/bin/pthread`, libc o `ld.so`, o si el kernel no implementa
 `pthread: join ok`, `pthread: cond ok`, `pthread: ok`, `pthread: status=0` y el
 prompt siguiente.
 
-La matriz F0/L0 y el workflow de CI se detallan en
-[`operacion-y-reglas.md`](operacion-y-reglas.md#ci) y en
-[`../ci/README.md`](../ci/README.md).
+La matriz F0/L0 y la validación local se detallan en
+[`operacion-y-reglas.md`](operacion-y-reglas.md#validación-local) y en
+[`../ci/README.md`](../ci/README.md). No hay CI remoto.
 
 
 ## Variables de los smokes F6/systemd

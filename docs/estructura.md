@@ -131,7 +131,7 @@ kernel-tests/
 | `docs/tecnica/03-smokes/06-wayland-mesa.md` | Laboratorio F6 (`cache/f6`), `mesa-smoke.py`, `wayland-smoke.py`, resultados actuales (pasan sin shim) y wiring manual en la matriz. |
 | `docs/tecnica/04-matriz-y-variables.md` | Orden de la matriz, variables, KVM/TCG, timeouts, logs y criterios verdes. |
 | `docs/tecnica/05-abi-graficos-estres.md` | Cobertura ABI, gráficos e2e y estrés/fuzz. |
-| `docs/tecnica/06-ci-y-release.md` | CI, criterio de merge y puertas de release. |
+| `docs/tecnica/06-ci-y-release.md` | Validación local, criterio de merge y puertas de release. |
 | `docs/tecnica/07-proximos-pasos.md` | Próximos pasos y deuda acumulada. |
 | `docs/estructura.md` | Árbol, responsabilidades, puntos de extensión, tests y límites de este repo. |
 | `rust-toolchain.toml` | Fija Rust 1.100.0 y los targets `x86_64-unknown-none`/`x86_64-unknown-uefi`. |
@@ -143,7 +143,7 @@ kernel-tests/
 | Archivo | Responsabilidad |
 |---|---|
 | `ci/README.md` | Matriz F0/L0 ejecutable: comandos, criterios, requisitos, variables, líneas serie esperadas, logs y criterio de merge. |
-| `ci/github-actions.yml` | Boceto de workflow (fmt, clippy, test, UEFI offline, boot TCG, screenshot). No se ejecuta desde este repo; se copia a `.github/workflows/ci.yml` al activarlo. |
+| `ci/github-actions.yml` | Boceto histórico de workflow (fmt, clippy, test, UEFI offline, boot TCG, screenshot). No está activo ni se usa: no hay CI remoto y toda la validación se ejecuta en local; si se conserva algún workflow, queda limitado a `workflow_dispatch` manual. |
 
 `ci/` no contiene lógica de prueba: documenta y orquesta lo que ya existe en
 `qemu/` y en `kernel-tools`.
@@ -152,17 +152,17 @@ kernel-tests/
 
 | Archivo | Responsabilidad |
 |---|---|
-| `boot-smoke.sh` | Acepta una ESP (o solo el KBI), una imagen o un directorio, arranca QEMU/OVMF (`CPUS=1` por defecto) y exige los patrones de arranque (`kernel: boot ok`, `arch`, `syscall`, framebuffer, memoria, paging, ACPI, APIC, timer, `kernel: ap parked=`, procesos, `kernel> `). Con `INITRD_MODE=embedded|file` exige además `initrd: embedded size=` o `initrd: file size=` y `kernel: initrd len=`. Usa `ACCEL=tcg` por defecto. |
+| `boot-smoke.sh` | Acepta un directorio ESP (incluida una ESP solo-KBI) o una imagen de disco; arranca QEMU/OVMF (`CPUS=1`, `ACCEL=tcg` por defecto) y exige `kernel: boot ok`, `kernel: cpu ok`, `kernel: syscall ok`, `kernel: framebuffer `, `kernel: memory free_mib=`, `kernel: paging root=`, `kernel: paging active`, `kernel: acpi madt cpus=`, `kernel: acpi fadt ok`, `kernel: apic ok`, `kernel: ap parked=`, `kernel: timer ok`, `kernel: timer post-cr3`, `kernel: processes ok`, `kernel: entering userland` y `kernel> `. Con `INITRD_MODE=embedded` exige además `initrd: embedded size=` y `kernel: initrd len=`; con `INITRD_MODE=file`, `initrd: file size=` y `kernel: initrd len=`. `kernel: acpi rsdp=` y `kernel: acpi mcfg entries=` son informativos y no se exigen. |
 | `build-kbi.sh` | Construye un KBI: valida el PE de entrada, calcula `ImageBase + align_up(SizeOfImage, SectionAlignment)`, ejecuta `objcopy --add-section .kavrion.initrd=... --set-section-flags ... --change-section-vma ...` y comprueba `.kavrion` y `Subsystem = EFI application` en la salida. No forma parte de `matrix-smoke.sh`: se usa antes de un `boot-smoke.sh` con `INITRD_MODE=embedded`. |
 | `smp-park-smoke.py` | Arranca con `-smp 4` (`CPUS`), exige `kernel: ap parked=3` y ausencia de `ap error`/`ap timeout`, y ejecuta `ls`/`cat /hello.txt`/`exit` para probar el userland tras el parking. |
 | `kma-smoke.py` | Arranca la ESP y exige `kernel: boot ok`, `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`, `kernel: kma imports=ok` y `kernel: kma tampered=rejected`, rechazando `kernel: kma error`. No espera al prompt; con `CPUS=4` valida el camino con APs aparcadas. Los fixtures van dentro del kernel (`repos/kernel-libs/kma/fixtures/`). |
-| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, KMA-M0..M3 si `KMA=1`, SMP parking TCG, boot KVM si existe `/dev/kvm`, SMP parking KVM, fbcon, drm, gpu, compositor, input, xhci input si `XHCI=1`, virtio, ext4, ext4 rw, nvme si `NVME=1`, iommu si `IOMMU=1`, partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`SMP=0`, `KMA=0`, `FBCON=0`, `DRM=0`, `GPU=0`, `COMPOSITOR=0`, `INPUT=0`, `XHCI=0`, `EXT4=0`, `NVME=0`, `IOMMU=0`, `PARTITION=0`, `OVERLAY=0`, `POLL=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `NET=0`, `TCP=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
+| `matrix-smoke.sh` | Ejecuta, en este orden, boot TCG, KBI embebido salvo `KBI=0`, KMA-M0..M3 si `KMA=1`, SMP parking TCG, boot KVM si existe `/dev/kvm`, SMP parking KVM, fbcon, drm, gpu, compositor, input, xhci input si `XHCI=1`, virtio, ext4, ext4 rw, AML poweroff, nvme si `NVME=1`, iommu si `IOMMU=1` (e `iommu-ir` con `IOMMU_IR=1`), partition, overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, dhcp, net, tcp, e1000e si `E1000E=1`, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg, tls, job, dyn, bash, pty, ptyjob, pthread y screenshot. Guarda logs en `target/kernel-tests/` y permite omitir cada paso con variables (`SMP=0`, `KBI=0`, `KMA=0`, `FBCON=0`, `DRM=0`, `GPU=0`, `COMPOSITOR=0`, `INPUT=0`, `XHCI=0`, `EXT4=0`, `EXT4RW=0`, `AML=0`, `NVME=0`, `IOMMU=0`, `IOMMU_IR=0`, `PARTITION=0`, `OVERLAY=0`, `INTERACTIVE=0`, `ASH=0`, `SIGNAL=0`, `POLL=0`, `PREEMPT=0`, `FPU=0`, `HIGH=0`, `FILEMAP=0`, `FSMETA=0`, `FSAT=0`, `XATTRFLOCK=0`, `MKNOD=0`, `DHCP=0`, `NET=0`, `TCP=0`, `E1000E=0`, `TCPSRV=0`, `NINEP=0`, `PERSIST=0`, `XPM=0`, `XPMNET=0`, `XPMAUR=0`, `GPG=0`, `TLS=0`, `JOB=0`, `DYN=0`, `BASH=0`, `PTY=0`, `PTYJOB=0`, `PTHREAD=0`, ...). `BASH` se recupera de `/proc/$$/environ` porque bash la sobrescribe. |
 | `compositor-smoke.py` | F4.3: arranca con `virtio-gpu-pci,disable-legacy=on`, exige `kernel: drm backend=virtio-gpu` y ejecuta `compositor`; verifica `compositor: drm ok`/`render ok`/`flip ok`/`ok`/`status=0`. El fixture enlaza `kernel-gfx`, compone terminal/editor/monitor 640x400, copia con `pitch / 4` y presenta con `ADDFB2`/`SETCRTC`/`PAGE_FLIP`. Se omite con `COMPOSITOR=0`, sin `python3`, sin `virtio-gpu-pci` o si el cpio no lleva `bin/compositor`. |
 | `sandbox-smoke.py` | Ejecuta `sandbox` y valida namespace de montaje (`unshare`, tmpfs, `open_tree`/`move_mount`/`mount_setattr`), VFS DAC/sticky/`CAP_SYS_ADMIN`, seccomp BPF (`ERRNO`/`KILL_PROCESS` y herencia), file capabilities/`no_new_privs`, nodo VFS de AF_UNIX, opciones tmpfs y timeouts de futex; exige los marcadores `sandbox: <check> ok`, `sandbox: ok` y `sandbox: status=0`. No cableado en la matriz (manual). |
 | `mesa-smoke.py` | F4.4: arranca el ESP con `cache/f6/arch-rootfs.img` (virtio-blk o `ROOTFS_BUS=nvme`), monta `/mnt`, `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm` y `/run`, entra con `chroot` y ejecuta `mesa-lab-probe.sh` (EGL surfaceless, GLES2, clear y `glReadPixels`); exige `mesa-probe: OK` y `mesa-lab: OK` con renderer `llvmpipe`/`softpipe` (pasa con 1 GiB/1024 VMAs). No cableado en la matriz (manual). Variables `ROOTFS_IMG`, `ROOTFS_BUS`, `TIMEOUT=240`, `ACCEL`, `SERIAL_LOG`, `QEMU_EXTRA_ARGS`. |
 | `wayland-smoke.py` | F4.4: arranca systemd 262 como PID 1 en modo host (pre-montajes y respuestas de consola de `f6-rootfs-smoke.py`), espera el login serie y ejecuta `wayland-lab-probe.sh`; exige los `WLCHK-*` por defecto (`session-env`, `session-runtime`, `runtime-dir`, `logind`, `seat`, `user-manager`, `user-bus`, `weston-headless`, `wayland-info`, `wl-shm`); pasa con `WAYLAND_SMOKE_SHIM=0`. Añade `virtio-gpu-pci`/`virtio-keyboard-pci`/`virtio-mouse-pci` salvo `WAYLAND_SMOKE_DEVICES=0`. No cableado en la matriz (manual). |
-| `secureboot-smoke.py` | Secure Boot con OVMF secboot: genera claves PK/KEK/db desechables, las inscribe con `virt-fw-vars` en una copia privada de `OVMF_VARS`, exige rechazo del PE sin firmar (negativo), arranque del PE firmado y del KBI firmado (positivo, `sbverify` incluido); herramientas locales en `cache/tools/root` o `SB_TOOLS_DIR`; logs en `cache/sb/logs/`. No cableado en la matriz (manual). |
-| `tpm-smoke.py` | TPM 2.0 con `swtpm` + `tpm-crb`: sin regresión de arranque, lee la tabla ACPI TPM2 por QMP `pmemsave` (start method CRB, control address), comprueba comandos TPM2 en `swtpm`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, `/sys/class/tpm/tpm0` (`10:224`, versión 2) y `/dev/tpm0`; logs en `cache/sb/logs/`. No cableado en la matriz (manual). |
+| `secureboot-smoke.py` | Secure Boot con OVMF secboot: genera claves PK/KEK/db desechables, las inscribe con `virt-fw-vars` en una copia privada de `OVMF_VARS`, exige rechazo del PE sin firmar (negativo, `sbverify` incluido), arranque del PE firmado con initramfs externo o embebido (positivo) y, con `SB_KBI=1` (por defecto), arranque del KBI firmado si existen `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump`; si faltan, omite solo el KBI. Herramientas locales en `cache/tools/root` o `SB_TOOLS_DIR`; work dir `cache/sb` (`SB_WORK_DIR`) y logs en `cache/sb/logs/` (`SB_LOG_DIR`: `secureboot-unsigned.log`, `secureboot-signed.log`, `secureboot-kbi.log`). Prerrequisitos ausentes: `SKIP` con 0 (`SB_STRICT=1` falla con 2). No cableado en la matriz (manual). |
+| `tpm-smoke.py` | TPM 2.0 con `swtpm` + `tpm-crb`: sin regresión de arranque, lee la tabla ACPI TPM2 por QMP `pmemsave` (start method CRB, control address) y exige `kernel: acpi tpm2 rev=`, `kernel: acpi rsdp=`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, comandos TPM2 en `swtpm` (`PCR_Extend`), estado no vacío, `/sys/class/tpm/tpm0` (`10:224`, versión 2) y `/dev/tpm0`; work dir `cache/sb` (`TPM_WORK_DIR`) y logs en `cache/sb/logs/` (`TPM_LOG_DIR`: `tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`). Prerrequisitos ausentes: `SKIP` con 0 (`TPM_STRICT=1` falla con 2). No cableado en la matriz (manual). |
 | `interactive-smoke.py` | Define el driver `QemuSession`/`AnsiFilter` y el smoke de shell: `ls`, `cat`, `pid`, `fork`, `run`, `exit`. Con `BUSYBOX=1` añade `bb`, applets y `bsh`. |
 | `xhci-input-smoke.py` | F5: arranca con `qemu-xhci` + `usb-kbd` (sin virtio), exige `kernel: virtio-input none` y `kernel: xhci ready`, ejecuta `input` con `input: name=xhci-kbd`, inyecta `sendkey a` y exige `input: key ok`/`ok`/`status=0`; rechaza `kernel: xhci error`/`input: fail`. Se omite con `XHCI=0` (por defecto), sin `python3`, sin ESP o sin `qemu-xhci`/`usb-kbd`. |
 | `ash-smoke.py` | Test de aceptación de ash interactiva: builtins, `ls -l` (modo y tamaño), pipes, `dd`, redirecciones, `/dev/null` y procfs. Se omite con código 0 si falta el fixture busybox. |
@@ -314,8 +314,9 @@ initramfs para no alterar la ESP.
     servidor HTTP de host en un puerto fijo, QEMU user-net, virtio-net legacy y
     la inyección de un script guest en una copia temporal del initramfs, sin
     tocar la ESP versionada.
-5. Si el smoke debe correr en CI, actualiza `ci/github-actions.yml` y el
-   criterio de merge de `ci/README.md`.
+5. Si el smoke debe correr en la validación local, añádelo a
+   `ci/README.md` y al criterio de merge local; no hay CI remoto ni se activa
+   `ci/github-actions.yml`.
 
 ### Un fixture de userland nuevo
 
@@ -356,10 +357,15 @@ hagas que un patrón informativo rompa el smoke sin documentarlo.
 
 ### CI
 
-La matriz vive en `ci/README.md` y el boceto en `ci/github-actions.yml`. Un job
-nuevo debe añadirse a ambos y respetar: Rust 1.100.0, build offline, QEMU/OVMF,
-`python3` y ausencia de red externa salvo el job explícito de pacman. Los smokes
-`net`/`tcp` usan la red user-mode local de QEMU y puertos del host.
+No hay CI remoto: toda la matriz y las verificaciones se ejecutan en local.
+`ci/README.md` documenta la matriz F0/L0 y `ci/github-actions.yml` es un boceto
+histórico no activo; no debe copiarse ni crearse workflows que se disparen
+solos. Si se conserva un workflow, queda limitado a `workflow_dispatch` manual y
+no se usa como gate ni como dependencia. Un paso nuevo se documenta en
+`ci/README.md`, `docs/README.md` y el ejecutor local; respeta Rust 1.100.0,
+build offline, QEMU/OVMF, `python3` y ausencia de red externa salvo el job
+explícito de pacman. Los smokes `net`/`tcp` usan la red user-mode local de QEMU
+y puertos del host.
 
 ## 4. Dónde van los tests
 

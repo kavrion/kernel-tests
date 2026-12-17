@@ -17,7 +17,7 @@ smoke, fixture y variable.
 | `xpm-aur` tier 0 | `qemu/xpm-aur-smoke.py` | Carga el PIE dinámico `xpm-aur 0.1.4` y valida `--version`/`--help`; exige `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`. El AUR real y los builds en chroot son F6 (ADR-0018). | `bb sh`, `cache/xpm/xpm-aur/bin/xpm-aur` y las bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`; se omite si falta el fixture. |
 | Firmas GPG | `qemu/gpg-smoke.py` | Anillo legacy RSA, payload firmado y copia manipulada; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`. | `bb sh`, `gpg` del host, `ldd` y `cache/rootfs/usr/bin/gpg`; sin keyboxd/common.conf. |
 | TLS verificado | `qemu/tls-smoke.py` | CA local, CA incorrecta y certificado para `10.0.2.2`; servidor HTTPS en `0.0.0.0:45681` y cliente hermético; exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`. | `bb sh`, `openssl` del host, puerto 45681 libre y cliente de `cache/rootfs` o compilado contra OpenSSL; se omite con motivo si falta. |
-| Secure Boot | `qemu/secureboot-smoke.py` | Arranca con `OVMF_CODE.secboot.4m.fd` y claves PK/KEK/db desechables (openssl + `virt-fw-vars`) en una copia privada de `OVMF_VARS`; exige rechazo del PE sin firmar (sin banner del kernel, rechazo de firmware), firma y arranque del PE firmado (`sbverify` + prompt/userland), y arranque del KBI firmado con initramfs embebido; `sbverify` debe rechazar el PE sin firmar y aceptar el firmado. | `qemu-system-x86_64`, OVMF Secure Boot, `openssl`, `sbsign`/`sbverify` (`sbsigntools`), `virt-fw-vars` (`virt-firmware` + `python-cryptography`); `objcopy`/`objdump` opcionales para el KBI. Se omiten si faltan (código 0; `SB_STRICT=1` falla con 2). |
+| Secure Boot | `qemu/secureboot-smoke.py` | Arranca con `OVMF_CODE.secboot.4m.fd` y claves PK/KEK/db desechables (openssl + `virt-fw-vars`) en una copia privada de `OVMF_VARS`; exige rechazo del PE sin firmar (sin banner del kernel, rechazo de firmware), firma y arranque del PE firmado (`sbverify` + prompt/userland) y, con `SB_KBI=1` (por defecto), arranque del KBI firmado con initramfs embebido si existen `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump`; si faltan, omite solo el KBI. `sbverify` debe rechazar el PE sin firmar y aceptar el firmado. | `qemu-system-x86_64`, OVMF Secure Boot, `openssl`, `sbsign`/`sbverify` (`sbsigntools`), `virt-fw-vars` (`virt-firmware` + `python-cryptography`); `objcopy`/`objdump` opcionales para el KBI. Se omiten si faltan (código 0; `SB_STRICT=1` falla con 2). |
 | TPM 2.0 (firmware y kernel) | `qemu/tpm-smoke.py` | Arranca con `swtpm` (`tpmdev emulator` + `tpm-crb`) y comprueba: sin regresión de arranque; OVMF expone ACPI `TPM2` con `start_method=7` (CRB) y área de control leída por QMP `pmemsave`; `swtpm` recibe comandos TPM2 (incluido `PCR_Extend`); el kernel emite `kernel: acpi tpm2 ...`, `kernel: tpm2 ready`, `kernel: tpm2 pcr16 extend ok`, publica `/sys/class/tpm/tpm0` (`dev=10:224`, `tpm_version_major=2`) y registra `/dev/tpm0`. | `qemu-system-x86_64`, `swtpm`, OVMF y `python3`; se omite si faltan (código 0; `TPM_STRICT=1` falla con 2). |
 
 ## Relación con las guías de dominio
@@ -40,8 +40,9 @@ Estado verificado en el laboratorio wave-1:
 - **Secure Boot positivo y negativo verificado** con OVMF Secure Boot
   (`OVMF_CODE.secboot.4m.fd`), claves PK/KEK/db generadas localmente y una
   `OVMF_VARS` privada: `secureboot-smoke.py` pasa el caso negativo (PE sin
-  firmar rechazado por el firmware) y el positivo (PE firmado y KBI firmado
-  alcanzan el banner del kernel y userland). Las herramientas locales
+  firmar rechazado por el firmware) y el positivo (PE firmado y, cuando hay
+  `build-kbi.sh`/`initramfs.cpio`/`objcopy`/`objdump`, KBI firmado alcanzan el
+  banner del kernel y userland). Las herramientas locales
   (`sbsign`/`sbverify`, `virt-fw-vars`, `openssl`) se extraen bajo
   `cache/tools/root` o se localizan con `SB_TOOLS_DIR`.
 - **TPM 2.0 firmware/ACPI y driver del kernel verificados**: `tpm-smoke.py`
@@ -52,15 +53,16 @@ Estado verificado en el laboratorio wave-1:
 
 Entorno de los smokes:
 
-- `secureboot-smoke.py`: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL`, `TIMEOUT`
-  (90 s), `NEG_TIMEOUT` (20 s), `SB_TOOLS_DIR`, `SBSIGN`, `SBVERIFY`,
-  `VIRT_FW_VARS`, `OPENSSL`, `SB_WORK_DIR` (por defecto `cache/sb`),
-  `SB_LOG_DIR`, `SB_KBI` (1/0), `SB_KEEP` (0/1) y `SB_STRICT` (0/1). Logs en
-  `cache/sb/logs/` (`secureboot-*.log`).
-- `tpm-smoke.py`: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `SWTPM`, `ACCEL`, `TIMEOUT`
-  (90 s), `TPM_WORK_DIR` (`cache/sb`), `TPM_STATE_DIR`, `TPM_LOG_DIR`,
-  `TPM_KEEP` (0/1) y `TPM_STRICT` (0/1). Logs en `cache/sb/logs/`
-  (`tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`).
+- `secureboot-smoke.py`: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg por
+  defecto), `TIMEOUT` (90 s), `NEG_TIMEOUT` (20 s), `SB_TOOLS_DIR`, `SBSIGN`,
+  `SBVERIFY`, `VIRT_FW_VARS`, `OPENSSL`, `SB_WORK_DIR` (por defecto `cache/sb`),
+  `SB_LOG_DIR` (`cache/sb/logs/`), `SB_KBI` (1/0; 1 por defecto), `SB_KEEP`
+  (0/1) y `SB_STRICT` (0/1). Logs en `cache/sb/logs/`
+  (`secureboot-unsigned.log`, `secureboot-signed.log`, `secureboot-kbi.log`).
+- `tpm-smoke.py`: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `SWTPM`, `ACCEL` (tcg por
+  defecto), `TIMEOUT` (90 s), `TPM_WORK_DIR` (`cache/sb`), `TPM_STATE_DIR`,
+  `TPM_LOG_DIR` (`cache/sb/logs/`), `TPM_KEEP` (0/1) y `TPM_STRICT` (0/1).
+  Logs en `cache/sb/logs/` (`tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`).
 - Las claves y `OVMF_VARS` generadas son desechables y viven en el directorio
   de trabajo temporal salvo `SB_KEEP=1`; no hay secretos persistidos en el
   repositorio. Ambos scripts se omiten con código 0 si faltan herramientas o
