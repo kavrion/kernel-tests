@@ -668,7 +668,7 @@ Salida observada en F0/L0 (los valores exactos dependen de QEMU/OVMF):
 
 ```text
 kernel: boot ok
-kernel: arch ok
+kernel: cpu ok
 kernel: framebuffer 1280x800 stride=5120 format=2
 kernel: memory free_mib=1995 frames=510772
 kernel: paging root=0x0000000000100000 pages=39
@@ -699,7 +699,7 @@ kernel: userland exit status=0
 | Patrón | Qué valida |
 |---|---|
 | `kernel: boot ok` | el kernel llegó al punto de arranque esperado |
-| `kernel: arch ok` | GDT/TSS/IDT cargados |
+| `kernel: cpu ok` | GDT/TSS/IDT cargados |
 | `kernel: framebuffer ` | GOP framebuffer inicializado |
 | `kernel: memory free_mib=` | frame allocator con mapa UEFI |
 | `kernel: paging root=` | page tables construidas |

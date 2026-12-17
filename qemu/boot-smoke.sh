@@ -49,7 +49,7 @@ set -e
 
 if grep -q "kernel: boot ok" "$SERIAL_LOG"; then
   for pattern in \
-    "kernel: arch ok" \
+    "kernel: cpu ok" \
     "kernel: syscall ok" \
     "kernel: framebuffer " \
     "kernel: memory free_mib=" \

@@ -154,9 +154,13 @@ y permisos de sockets están resueltos y sus evidencias quedan como histórico e
 
 Límites vigentes que no bloquean estos smokes:
 
-- `openat2`, `rseq`, `copy_file_range`, `bpf`, `setxattrat`, `add_key`,
-  `fadvise64`, `settimeofday`, `name_to_handle_at`, `timer_create` y
-  `sigaltstack` siguen con ENOSYS tolerado en el arranque de systemd.
+- `openat2` (v0 sin `RESOLVE_*`), `rseq` (validación y `EOPNOTSUPP` al
+  registrar), `copy_file_range`, `bpf`, `setxattrat`, `add_key`, `fadvise64`,
+  `settimeofday` y `name_to_handle_at` ya están despachados con validación y
+  errores honestos (sin log de `ENOSYS`); `timer_create` y `sigaltstack`
+  siguen con ENOSYS tolerado. UTS namespaces (`CLONE_NEWUTS`/`unshare`/
+  `setns`, `sethostname`/`setdomainname`, `/proc/.../ns/uts`) también están
+  soportados para `ProtectHostname`.
 - DRM/KMS mantiene las limitaciones de `docs/11-deuda-y-limites.md`: sin
   cursor, flip asíncrono, modifiers, PRIME (`EOPNOTSUPP`), syncobj ni leases;
   un plano primario a pantalla completa.

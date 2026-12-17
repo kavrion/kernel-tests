@@ -496,7 +496,8 @@ Límites actuales de la cobertura:
   `EPOLL_CTL_MOD`); faltan `epoll_create`, `EPOLLEXCLUSIVE` y anidamiento;
   `ppoll` ignora la máscara de señales.
 - El job control de PTY de F2.1 está cubierto (`job` y `ptyjob`); `/dev/tty`
-  por PTY, `rseq` y `pselect` completos siguen pendientes.
+  por PTY y `pselect` completo siguen pendientes; `rseq` ya valida
+  registro/desregistro y devuelve `EOPNOTSUPP` al registrar (sin estado real).
 - La red es local y estática: red user-mode de QEMU, `10.0.2.15/24` con puerta
   de enlace `10.0.2.2`, `AF_INET`/`AF_UNIX`/`AF_NETLINK` con
   `listen`/`accept`/`accept4`, `sendmsg`/`sendmmsg`/`recvmsg` y
@@ -528,7 +529,8 @@ Límites actuales de la cobertura:
 
 Deuda y próximos pasos, en orden:
 
-1. F2 restante: `/dev/tty` por PTY y detalles de `rseq`/`pselect`; la page
+1. F2 restante: `/dev/tty` por PTY y detalles de `pselect`; `rseq` tiene
+   validación y `EOPNOTSUPP` (sin registro real); la page
    cache compartida y el job control de PTY de F2.1 ya están cubiertos.
 2. F3.2-a, F3.3-a/b/c y F3.4 cerrados: sincronización/búsqueda HTTP de la base
    de datos de `xpm` (`xpm-net-smoke.py`), nodos de bloque
