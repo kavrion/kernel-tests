@@ -57,20 +57,22 @@ secciones.
 `objcopy` no puede mapear la sección por falta de VMA, el stub cae al fichero
 externo; el smoke `INITRD_MODE=embedded` detecta ese fallback y falla.
 
-## 2quater. KMA-M0 (`kma-smoke.py`)
+## 2quater. KMA-M0..M3 (`kma-smoke.py`)
 
-**Qué valida.** El cargador KMA-M0 que el kernel ejecuta tras paging y AP
-parking: parseo del fixture `repos/kernel-libs/kma/fixtures/demo.kmod`, plan de cinco
-páginas, tres relocaciones `R_X86_64_64` locales, W^X, `kma_module`,
-`init`/`exit` y liberación. Exige en serie:
+**Qué valida.** El arranque KMA con `KmaManager` tras paging y AP parking:
+fixtures embebidos `demo.kmod`, `demo-imports.kmod` y `demo-bad.kmod`, firma
+Ed25519/keyring, plan de páginas, relocaciones, W^X, `Busy` al intentar
+descargar referenciado, `init`/`exit`/teardown, imports/exports, rechazo del
+fixture manipulado y ausencia de `kernel: kma error`. Exige en serie:
 
 - `kernel: boot ok`;
 - `kernel: kma init=0x4b4d41`;
 - `kernel: kma exit=ok`;
-- ausencia de `kernel: kma error`.
+- `kernel: kma imports=ok`;
+- `kernel: kma tampered=rejected`.
 
-No espera al prompt: el loader corre antes de la primera sonda de driver. El
-fixture va embebido en el PE; no hay que copiarlo a la ESP.
+No espera al prompt: el loader corre antes de la primera sonda de driver. Los
+fixtures van embebidos en el PE; no hay que copiarlos a la ESP.
 
 **Requisitos.** `qemu-system-x86_64`, OVMF, una ESP con
 `EFI/BOOT/BOOTX64.EFI` y `python3`. Variables: `OVMF_CODE`, `OVMF_VARS`,
@@ -85,9 +87,8 @@ CPUS=4 TIMEOUT=40 python3 repos/kernel-tests/qemu/kma-smoke.py esp
 KMA=1 SMP=1 TIMEOUT=90 bash repos/kernel-tests/qemu/matrix-smoke.sh
 ```
 
-**Limitaciones.** M0 no verifica firma Ed25519, no resuelve imports y no hace
-descarga en caliente real; el fixture se ejecuta una vez y se libera. El
-cargador no recupera faults dentro del módulo.
+**Limitaciones.** No hay descarga en caliente real con APs/SMP ni exposición de
+stats por `/proc`/sysfs; el cargador no recupera faults dentro del módulo.
 
 ## 2ter. Parking de APs (`smp-park-smoke.py`)
 
@@ -302,7 +303,7 @@ provoca `#UD` y el fixture solo usa SSE2 (XMM), no YMM.
 `highmem` y exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más
 el prompt siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el
 fixture usa `mmap` anónimo en la región alta (base `0x0000_0010_0000_0000` y
-256 MiB de tamaño), escribe y relee un patrón en cada página, exige
+1 GiB de tamaño), escribe y relee un patrón en cada página, exige
 `EINVAL` para `PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo
 que escribe una página read-only y otro que lee una página desmunmapada mueren
 con `SIGSEGV`, exige `EFAULT` (-14) en

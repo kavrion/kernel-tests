@@ -49,7 +49,7 @@ PROMPT = b"kernel> "
 BOOT_MARKERS = (
     b"kernel-uefi: start",
     b"kernel: boot ok",
-    b"kernel: arch ok",
+    b"kernel: cpu ok",
     b"kernel: syscall ok",
     b"kernel: paging active",
     b"kernel: processes ok",

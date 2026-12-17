@@ -213,7 +213,7 @@ ejecución previa). F3.1-b añade `*at` con `dirfd` real (`fsat-smoke.py`),
 xattrs y `flock` (`xattrflock-smoke.py`) y el copy-up de metadatos sobre
 overlay (`overlay-smoke.py`); F3.1-c añade `mknod`/`mknodat` y FIFOs
 (`mknod-smoke.py`) y amplía el overlay con hard link, rename de ficheros y
-xattrs. Quedan fuera `O_RDWR` sobre FIFO, nodos de carácter/bloque/socket,
+xattrs. Quedan fuera nodos de carácter/bloque/socket,
 rename de directorios sobre overlay, un `dirfd` con la ruta ya borrada o
 renombrada y `fcntl` locks.
 
@@ -348,9 +348,11 @@ Se ejecutan en la matriz con `NET=1` y `TCP=1` (por defecto), después de
 
 **Limitaciones.** La red user-mode usa `10.0.2.15/24`, puerta de enlace
 `10.0.2.2` y DNS `10.0.2.3`; el DHCP solo se ejecuta en el arranque (sin
-renovación), no hay ICMP ni `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene
-retransmisión, temporizadores ni ventana dinámica. Los smokes cubren UDP, TCP
-cliente y servidor pasivo; requieren los puertos libres en el host.
+renovación), `ping` falla porque no hay sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`,
+no hay `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene retransmisión,
+temporizadores ni ventana dinámica. El DNS externo no es verificable en el
+host. Los smokes cubren UDP, TCP cliente y servidor pasivo; requieren los
+puertos libres en el host.
 
 ## 18bis. e1000e (`e1000e-smoke.py`)
 
@@ -375,9 +377,10 @@ solo la biblioteca estándar. Acepta `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT`
 **Contrato del adaptador.** `kernel/src/e1000e.rs` enumera
 `8086:10d3/10f6/150c`, activa `COMMAND.MEMORY|BUS_MASTER`, mapea BAR0 (128 KiB
 en QEMU) con `ActivePageTablesMapper`/`MmioRegion`, reserva un `DmaBuffer` de 17
-frames y publica `E1000eNet` (`eth0`) sobre `NetStack<Nic>`. Es polling puro:
-sin MSI-X/IRQ, IOMMU, VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni
-varias colas; el DMA no se libera y virtio-net sigue teniendo prioridad si
+frames y publica `E1000eNet` (`eth0`) sobre `NetStack<Nic>`. Usa MSI-X (vector
+0x50) con IRQ e IOMMU/IR; sin VLAN, checksum offload, EEPROM/PHY avanzado,
+jumbo ni varias colas; el DMA no se libera y virtio-net sigue teniendo
+prioridad si
 ambos existen. La integración corrigió `STATUS.LU` (bit 1, no bit 2) y la base
 `TDBAL0/TDBAH0` (`dma.phys + 0x100`).
 

@@ -45,7 +45,7 @@ OWNER_GUID = "11111111-2222-3333-4444-555555555555"
 POSITIVE_MARKERS = (
     b"kernel-uefi: start",
     b"kernel: boot ok",
-    b"kernel: arch ok",
+    b"kernel: cpu ok",
     b"kernel: syscall ok",
     b"kernel: paging active",
     b"kernel: processes ok",

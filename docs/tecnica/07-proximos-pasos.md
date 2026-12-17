@@ -1,6 +1,6 @@
 # 07 — próximos pasos
 
-[← Índice](../tecnica.md) · [Anterior: CI y release](06-ci-y-release.md)
+[← Índice](../tecnica.md) · [Anterior: validación local y release](06-ci-y-release.md)
 
 Lista acumulada de próximos pasos. Los elementos marcados «hecho» ya están
 integrados y se conservan como registro de la fase.
@@ -49,7 +49,7 @@ integrados y se conservan como registro de la fase.
     (`connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` y
     ping/pong); ambos usan virtio-net legacy y la red user-mode de QEMU y se
     ejecutan entre `mknod` y `job`.
-16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 256 MiB,
+16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 1 GiB,
     `mmap` anónimo, `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en
     `userland/highmem.rs` y `qemu/high-smoke.py` (integrado con `HIGH=1` y
     verde con el soporte de `kernel-core::user_space` y las VMAs de `kernel`).
@@ -109,7 +109,7 @@ integrados y se conservan como registro de la fase.
     arranques, verificación de `root/upper/file.txt` en el host y lectura tras
     el reinicio; requiere busybox y la matriz lo omite si falta.
 26. Script L2 (pacman) con mirror local.
-27. LTP subset y syzkaller en nightly.
+27. LTP subset y syzkaller en ejecución local programada (sin CI remoto).
 28. Harness de input/screenshot.
 29. Job de hardware.
 
@@ -126,7 +126,30 @@ del share en el host). F3.4 cierra la instalación local de `xpm` (binario
 dinámico, `.xp`, symlink y payload) y el overlay persistente `/persist` sobre 9p
 con dos arranques. Queda la deuda de 9p en xattrs, `mknod` de char/block/socket,
 `fsync` desde el VFS, `UTIME_NOW` en época y wrappers obsoletos tras rename.
-Deuda de metadatos tras F3.1-c: `O_RDWR` sobre FIFO, nodos de
+Deuda de metadatos tras F3.1-c: nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
 ruta ya no existe (borrada o renombrada) y `fcntl` locks. El siguiente bloque
 es F5 (hardware real/SMP); AUR real, builds en chroot y virtio-fs quedan en F6.
+
+## Estado de la oleada de instalación offline (2026-12-17)
+
+Validado en local: `cargo test --workspace --offline`, `cargo fmt --check`,
+clippy host+UEFI y los tests de `kernel-packaging` verdes; instalación offline
+con QEMU/OVMF y arranque del disco instalado hasta `Multi-User System` en ~41 s,
+0 unidades fallidas, NetworkManager gestiona `lo` y `eth0` como
+`connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con
+`nameserver 10.0.2.3` y HTTP/TCP contra `10.0.2.2` OK; sin crash de GLib y solo
+`kernel: enosys 467` benigno.
+
+Limitaciones vigentes: `ping` falla por falta de sockets ICMP
+`SOCK_DGRAM`/`SOCK_RAW`; el DNS externo no es verificable en el host; LUKS y
+btrfs quedan fuera del MVP; taint `old-kernel` porque `uname` informa `0.1.0`.
+
+Pendientes obligatorios del propietario:
+
+1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
+2. Disminuir el tiempo de arranque del kernel.
+3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+
+No hay CI remoto: toda la validación se ejecuta en local; los workflows solo
+pueden ser `workflow_dispatch` manuales.

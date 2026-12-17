@@ -194,8 +194,9 @@ matriz lo activa con `XHCI=1` (desactivado por defecto para no alargar la
 matriz) y lo omite además si falta `python3` o la imagen no es una ESP.
 
 **Limitaciones.** Un solo teclado boot en un puerto root, sin hubs, sin
-hot-unplug recovery, sin MSI-X/IRQ (polling), sin streams/isochronous/SGL y
-sin LEDs/repeat timer. El DMA no se libera.
+hot-unplug recovery; MSI-X opcional (vector 0x52) con IRQ cuando la función lo
+expone además del polling del event ring; sin streams/isochronous/SGL y sin
+LEDs/repeat timer. El DMA no se libera.
 
 ## 30. Screenshot (`cargo xtask screenshot`)
 

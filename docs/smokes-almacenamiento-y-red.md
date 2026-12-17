@@ -335,8 +335,8 @@ el link no está arriba, si se detecta virtio-net o si el servidor no recibe el
 `ACCEL`, `SERIAL_LOG`) más `DHCP_EXPECT_IP` (por defecto `10.0.2.15`). En éxito
 imprime `e1000e-smoke: OK`. La matriz lo activa con `E1000E=1` (por defecto 0).
 
-Contrato: el adaptador `E1000eNet` usa polling puro; sin MSI-X/IRQ, IOMMU,
-VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni varias colas. El
+Contrato: el adaptador `E1000eNet` usa MSI-X (vector 0x50) con IRQ e IOMMU/IR;
+sin VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni varias colas. El
 `DmaBuffer` de 17 frames no se libera y la pila sigue teniendo una sola
 interfaz (virtio-net tiene prioridad si ambos dispositivos existen).
 

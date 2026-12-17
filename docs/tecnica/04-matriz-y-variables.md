@@ -16,7 +16,7 @@ Pasos, en orden:
 |---|---|---|---|---|
 | 1 | Boot TCG | `boot-smoke.sh` | — | Siempre; `ACCEL=tcg`, `CPUS=1`. |
 | 1a | KBI embedded TCG | `kbi-smoke.sh` | `KBI` | `KBI=0` lo omite; construye el KBI y arranca sin initramfs externo (initrd embebido). |
-| 1b | KMA-M0 TCG | `kma-smoke.py` | `KMA` | `KMA=0` (por defecto) lo omite; `KMA=1` exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok` y `kernel: boot ok`; con `SMP=1` arranca con `-smp 4`. |
+| 1b | KMA-M0..M3 TCG | `kma-smoke.py` | `KMA` | `KMA=0` (por defecto) lo omite; `KMA=1` exige `kernel: kma init=0x4b4d41`, `kernel: kma exit=ok`, `kernel: kma imports=ok`, `kernel: kma tampered=rejected` y `kernel: boot ok`; con `SMP=1` arranca con `-smp 4`. |
 | 1c | SMP parking TCG | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=tcg CPUS=4`; exige `kernel: ap parked=3` y userland vivo. |
 | 2 | Boot KVM | `boot-smoke.sh` | `KVM` | `KVM=0` lo omite; si `/dev/kvm` no existe se omite; si existe pero no es accesible, la matriz falla en vez de continuar; `CPUS=1`. |
 | 2a | SMP parking KVM | `smp-park-smoke.py` | `SMP` | `SMP=0` lo omite; `ACCEL=kvm CPUS=4`; se ejecuta tras el boot KVM si `/dev/kvm` es accesible. |
@@ -30,7 +30,7 @@ Pasos, en orden:
 | 4 | ext4 | `ext4-smoke.py` | `EXT4` | `EXT4=0` lo omite; se omite si falta `mkfs.ext4` o `python3`. |
 | 4b | ext4 rw | `ext4-rw-smoke.py` | `EXT4RW` | `EXT4RW=0` lo omite; se omite si falta `mkfs.ext4` o `python3`; el fixture `ext4rw` se compila/empaqueta siempre y los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
 | 4c | NVMe | `nvme-smoke.py` | `NVME` | `NVME=1` lo activa (por defecto 0 para no alargar la matriz); se omite si falta `mkfs.ext4`, `python3` o el dispositivo `nvme` de QEMU; los checks de host con `debugfs`/`e2fsck` se omiten si faltan. |
-| 4d | iommu | `iommu-smoke.py` | `IOMMU` | `IOMMU=1` lo activa (por defecto 0); arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`; repite sin IOMMU y acepta `kernel: iommu dmar none` o ausencia, rechazando unidades DMAR. Se omite si falta `python3` o `intel-iommu` en QEMU. No programa el IOMMU. |
+| 4d | iommu | `iommu-smoke.py` | `IOMMU` | `IOMMU=1` lo activa (por defecto 0); arranca q35 con `-device intel-iommu` y exige `kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con `N>0`, `kernel: iommu remap ok`, `kernel: boot ok` y prompt, sin `acpi error`/`iommu error`; repite sin IOMMU y acepta `kernel: iommu dmar none` o ausencia, rechazando unidades DMAR/remap. Se omite si falta `python3` o `intel-iommu` en QEMU; `iommu-ir-smoke.py` añade IR y dominios por BDF. |
 | 5 | partition | `partition-smoke.py` | `PARTITION` | `PARTITION=0` lo omite; se omite si falta `sfdisk`, `sgdisk`, `mkfs.ext4` o `python3`; requiere que el kernel lea la tabla y monte la primera partición. Con busybox exige además `/dev/vda1` como block special file y el montaje por fuente; sin busybox esos checks se omiten. |
 | 6 | overlay | `overlay-smoke.py` | `OVERLAY` | `OVERLAY=0` lo omite; se omite si falta `python3` o el fixture busybox. |
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
@@ -59,14 +59,13 @@ Pasos, en orden:
 | 29 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | `PTYJOB=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/ptyjob`, la closure de bash o el job control. |
 | 30 | pthread | `pthread-smoke.py` | `PTHREAD` | `PTHREAD=0` lo omite; si falta `python3`, se omite con aviso; si el fixture no se compiló, se omite con aviso; falla si está en la imagen pero el kernel no tiene hilos reales. |
 | 31 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | `SCREENSHOT=0` lo omite; requiere `cargo`, QEMU/OVMF y `esp/`. |
-| — | laboratorio F6/seguridad | `mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py`, `tpm-smoke.py` | **pendientes (`MESA`, `WAYLAND`, `SECUREBOOT`, `TPM`)** | No cableados aún en la matriz; ver [`03-smokes/06-wayland-mesa.md`](03-smokes/06-wayland-mesa.md) y [`03-smokes/05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md). |
+| — | laboratorio F6/seguridad/sandbox | `mesa-smoke.py`, `wayland-smoke.py`, `secureboot-smoke.py`, `tpm-smoke.py`, `sandbox-smoke.py` | — (manual) | No cableados en la matriz; se ejecutan a mano. Mesa/Wayland pasan sin shim (`WAYLAND_SMOKE_SHIM=0`); ver [`03-smokes/06-wayland-mesa.md`](03-smokes/06-wayland-mesa.md) y [`03-smokes/05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md). |
 
-**Pendiente de cableado (wave-1)**: `mesa-smoke.py`, `wayland-smoke.py`,
-`secureboot-smoke.py` y `tpm-smoke.py` todavía no tienen variables `MESA`,
-`WAYLAND`, `SECUREBOOT` ni `TPM` en `matrix-smoke.sh`; se ejecutan a mano y sus
-requisitos están en `qemu/README.md` y en
-[`03-smokes/06-wayland-mesa.md`](03-smokes/06-wayland-mesa.md) /
-[`03-smokes/05-red-seguridad-consola.md`](03-smokes/05-red-seguridad-consola.md).
+**No cableados en la matriz**: `matrix-smoke.sh` no tiene variables `MESA`,
+`WAYLAND`, `SECUREBOOT`, `TPM` ni `SANDBOX`; `mesa-smoke.py`,
+`wayland-smoke.py`, `secureboot-smoke.py`, `tpm-smoke.py` y `sandbox-smoke.py`
+se ejecutan a mano y sus requisitos están en `qemu/README.md` y en las
+subpáginas citadas.
 
 Los smokes fbcon, drm, gpu y compositor también usan la ESP y `ACCEL=tcg` en la matriz;
 `compositor` necesita además el rlib de `kernel-gfx` en `build.sh` y el
@@ -120,7 +119,7 @@ un valor por defecto propio.
 La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `IOMMU`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
 `SMP`,
-`KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0),
+`KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0..M3),
 `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `E1000E`, `NINEP`,
 `PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
 `SCREENSHOT` (`1` por defecto; `0` omite el paso; `XHCI`, `NVME`, `IOMMU` y
@@ -152,9 +151,12 @@ subpáginas de [03-smokes.md](03-smokes.md).
   `TIMEOUT`, 60 s por defecto. `persist-smoke.py` aplica `TIMEOUT` a cada uno
   de sus dos arranques y `xpm-smoke.py`/`xpm-net-smoke.py` usan 240 s por
   defecto si no se define, aunque la matriz les pasa su `TIMEOUT`.
-- Los smokes de laboratorio (`mesa`, `wayland`, `secureboot`, `tpm`) no están
-  cableados: `matrix-smoke.sh` no lee `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`.
-  Ejecútalos a mano con `python3 repos/kernel-tests/qemu/<script>.py esp`.
+- Los smokes de laboratorio/sandbox (`mesa`, `wayland`, `secureboot`, `tpm`,
+  `sandbox`) no están cableados: `matrix-smoke.sh` no lee
+  `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX` y tampoco hay CI remoto.
+  Ejecútalos a mano con
+  `python3 repos/kernel-tests/qemu/<script>.py esp`; `F6_SYSTEMD_SHIM=0` y
+  `WAYLAND_SMOKE_SHIM=0` son los valores por defecto.
 - El screenshot se controla con `SCREENSHOT` y se ejecuta aparte de los smokes
   de consola.
 - Sube `TIMEOUT` solo para diagnosticar un cuelgue; no lo dejes alto de forma
@@ -219,19 +221,19 @@ y en el script si falta `cache/xpm/xpm-local` o el fixture busybox; si el puerto
 el puerto 45678/45679 está ocupado: fallan antes de arrancar QEMU. Si falta
 `python3`, la matriz omite los pasos con un aviso; la excepción es
 `INTERACTIVE=1` explícito, que falla porque el usuario pidió ese paso. El
-criterio de merge añade `fmt`, `clippy`, los tests de host, el build UEFI
-offline y el screenshot; el detalle está en
-[06-ci-y-release.md](06-ci-y-release.md).
+criterio de merge local añade `fmt`, clippy host+UEFI, los tests de host, los
+tests de `kernel-packaging`, el build UEFI offline y el screenshot; el detalle
+está en [06-ci-y-release.md](06-ci-y-release.md). No hay CI remoto.
 
-## 7. Matriz completa (nightly)
+## 7. Matriz completa (local programada)
 
-La matriz siguiente es la completa (nightly); F0/L0 solo cubre TCG/KVM con
-2 vCPU y 2 GiB.
+La matriz siguiente es la completa y se ejecuta en local antes de release; no
+hay CI remoto. F0/L0 solo cubre TCG/KVM con 2 vCPU y 2 GiB.
 
 | Dimensión | Valores |
 |---|---|
 | Aceleración | TCG, KVM |
-| CPUs | 1, 4 (8 nightly) |
+| CPUs | 1, 4 (8 en local programada) |
 | RAM | 512 MiB, 4 GiB, 16 GiB |
 | Disco | virtio-blk, NVMe |
 | Entrada | virtio-input, xHCI |
