@@ -40,18 +40,19 @@ la verificación GPG y `xpm-aur` tier 0 están integrados; el AUR real y el mirr
 **Validación local de la oleada de instalación offline (2026-12-17).**
 `cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
 tests de `kernel-packaging` pasaron; la instalación offline y el arranque del
-disco instalado en QEMU/OVMF llegaron a `Multi-User System` en ~41 s con 0
-unidades fallidas, NetworkManager gestionando `lo` y `eth0` como
+disco instalado en QEMU/OVMF llegaron a `Multi-User System` en ~28 s de pared
+(`250ms` kernel + `24.897s` userspace; validación post-instalación superada),
+NetworkManager gestionando `lo` y `eth0` como
 `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con
 `nameserver 10.0.2.3` y HTTP/TCP contra `10.0.2.2` OK, sin crash de GLib y con
 `kernel: enosys 467` como único `enosys` benigno. Limitaciones: `ping` falla
 por falta de sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, el DNS externo no es
 verificable en el host, LUKS/btrfs quedan fuera del MVP y aparece taint
-`old-kernel` porque `uname` informa `0.1.0`.
+`old-kernel` de systemd por el número `0.1.0` (menor que 5.14), benigno; la identidad ya es Kavrion.
 
-Pendientes obligatorios del propietario: identidad del kernel Kavrion sin
-romper la compatibilidad Linux, reducir el tiempo de arranque del kernel y
-garantizar la instalación completa de todo lo que contempla `xinstall`.
+Pendientes obligatorios del propietario (cerrados el 2026-12-17): identidad
+Kavrion, arranque ~28 s de pared e instalación completa de `xinstall` con
+validación post-instalación y autoinstalación `cidata`.
 
 ## 2. Propósito
 

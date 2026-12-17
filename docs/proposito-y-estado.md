@@ -106,22 +106,21 @@ mano y no están cableados en `matrix-smoke.sh` ni en CI remoto (no existe).
 En la oleada de instalación offline (2026-12-17), la validación local pasó
 `cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
 tests de `kernel-packaging`. La instalación offline con QEMU/OVMF y el arranque
-del disco instalado llegaron a `Multi-User System` en ~41 s, con 0 unidades
-fallidas, NetworkManager gestionando `lo` y `eth0` como `connected
-(externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y
+del disco instalado llegaron a `Multi-User System` en ~28 s de pared (`250ms`
+kernel + `24.897s` userspace; validación post-instalación superada),
+NetworkManager gestionando `lo` y `eth0` como `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y
 HTTP/TCP contra `10.0.2.2` OK; no hubo crash de GLib y el único `kernel: enosys`
 fue `467`, benigno.
 
 Limitaciones vigentes: `ping` falla por falta de sockets ICMP
 `SOCK_DGRAM`/`SOCK_RAW`; el DNS externo no es verificable en el host; LUKS y
-btrfs quedan fuera del MVP; aparece taint `old-kernel` porque `uname` informa
-`0.1.0`.
+btrfs quedan fuera del MVP; la identidad ya es Kavrion (`uname` `0.1.0-kavrion`, `hostnamectl` OS
+Kavrion); systemd mantiene el aviso/taint `old-kernel` por el número `0.1.0`
+(menor que 5.14), benigno.
 
-Pendientes obligatorios del propietario:
-
-1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
-2. Disminuir el tiempo de arranque del kernel.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+Pendientes obligatorios del propietario (cerrados el 2026-12-17): identidad
+Kavrion, tiempo de arranque (~28 s de pared) e instalación completa de
+`xinstall` con validación post-instalación.
 
 No hay CI remoto: todos los tests y la matriz se ejecutan en local; los
 workflows solo pueden ser `workflow_dispatch` manuales y no se usan como gate.

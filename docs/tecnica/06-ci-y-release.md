@@ -36,8 +36,6 @@ uefi-offline + smokes/matriz aplicables + screenshot + ABI del nivel actual.
 5. Paquete `kernel` instalado en QEMU y X.
 6. SBOM/checksums/firmas publicados.
 
-Pendientes obligatorios del propietario antes de release:
-
-1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
-2. Disminuir el tiempo de arranque del kernel.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+Pendientes obligatorios del propietario antes de release (cerrados el
+2026-12-17): identidad Kavrion, arranque (~28 s de pared) e instalación
+completa de `xinstall` con validación post-instalación.

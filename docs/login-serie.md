@@ -224,7 +224,7 @@ comandos por la serie) sobre `F6_SYSTEMD_NOCONTAINER=1`, virtio, KVM,
 [  OK  ] Reached target Login Prompts.
 [  OK  ] Reached target Multi-User System.
 Startup finished in 40.200s (kernel) + 1min 45.810s (userspace) = 2min 26.010s.
-Arch Linux 0.1.0 (ttyS0)
+Kavrion 0.1.0-kavrion (ttyS0)
 *** LAB ROOTFS (F6 kernel test) - root autologin, no security ***
 kavrion login: root (automatic login)
 [root@kavrion ~]# echo F6-LOGIN-OK; id; tty

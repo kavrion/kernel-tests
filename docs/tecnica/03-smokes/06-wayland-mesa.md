@@ -163,7 +163,7 @@ Límites vigentes que no bloquean estos smokes:
   `setns`, `sethostname`/`setdomainname`, `/proc/.../ns/uts`) también están
   soportados para `ProtectHostname`.
 - En la validación local de la oleada de instalación offline (QEMU/OVMF, disco
-  instalado, ~41 s a `Multi-User System`) no hubo crash de GLib y el único
+  instalado, ~28 s de pared a login) no hubo crash de GLib y el único
   `kernel: enosys` observado fue `467` (`open_tree_attr`), benigno. Esta
   validación no reejecuta Mesa/Wayland; los resultados de §3 y §4 corresponden
   al kernel release del 2026-12-15.

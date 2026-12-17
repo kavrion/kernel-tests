@@ -96,8 +96,8 @@ depende de ellos.
 En la oleada de instalación offline (2026-12-17), la validación local pasó
 `cargo test --workspace --offline`, `cargo fmt --check`, clippy host+UEFI y los
 tests de `kernel-packaging`, y la instalación offline con QEMU/OVMF más el
-arranque del disco instalado llegaron a `Multi-User System` en ~41 s, con 0
-unidades fallidas, sin crash de GLib y con `kernel: enosys 467` como único
+arranque del disco instalado llegaron a `Multi-User System` en ~28 s de pared (`250ms` kernel + `24.897s`
+userspace; validación post-instalación superada), sin crash de GLib y con `kernel: enosys 467` como único
 aviso `enosys` benigno. NetworkManager gestiona `lo` y `eth0` como
 `connected (externally)`, `ip a`/`route` y `/etc/resolv.conf` con
 `nameserver 10.0.2.3` están presentes, y HTTP/TCP contra `10.0.2.2` funcionan.
@@ -146,7 +146,7 @@ aviso `enosys` benigno. NetworkManager gestiona `lo` y `eth0` como
 | Wayland genérico (logind, seat, systemd --user, D-Bus, weston headless, wl_shm) | Pasa con `WAYLAND_SMOKE_SHIM=0` (todos los `WLCHK`); `F6_SYSTEMD_SHIM=0` por defecto. No cableado en la matriz (se ejecuta a mano). | `wayland-smoke.py` (log `cache/f6/logs/wayland-smoke.log`). |
 | Secure Boot (OVMF secboot + claves locales) | Positivo y negativo verificados en el laboratorio con herramientas locales bajo `cache/tools`; no cableado en la matriz (se ejecuta a mano). | `secureboot-smoke.py` (logs `cache/sb/logs/`). |
 | TPM 2.0 (firmware/ACPI y driver con `swtpm`) | Arranque sin regresión, tabla ACPI TPM2 CRB leída por QMP, `kernel: acpi tpm2 rev=`, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` (`10:224`, versión 2), `/dev/tpm0` y actividad de OVMF en `swtpm`; no cableado en la matriz (se ejecuta a mano). | `tpm-smoke.py` (logs `cache/sb/logs/`: `tpm-boot.log`, `tpm-swtpm.log`, `tpm-acpi.txt`). |
-| Instalación offline QEMU/OVMF y disco instalado | Validado en local: ~41 s hasta `Multi-User System`, 0 unidades fallidas, NetworkManager gestiona `lo` y `eth0` como `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` OK; sin crash GLib y solo `kernel: enosys 467` benigno. Limitaciones: `ping` falla por falta de sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, DNS externo no verificable en el host, LUKS/btrfs fuera del MVP y taint `old-kernel` por `uname` `0.1.0`. | Validación local E2E (fuera de la matriz de `qemu/`). |
+| Instalación offline QEMU/OVMF y disco instalado | Validado en local: ~28 s hasta login (`250ms` kernel + `24.897s` userspace; validación post-instalación superada; `polkit.service` es la limitación conocida), NetworkManager gestiona `lo` y `eth0` como `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con `nameserver 10.0.2.3` y HTTP/TCP a `10.0.2.2` OK; sin crash GLib y solo `kernel: enosys 467` benigno. Limitaciones: `ping` falla por falta de sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`, DNS externo no verificable en el host, LUKS/btrfs fuera del MVP y aviso `old-kernel` de systemd por el número `0.1.0` (menor que 5.14), benigno. | Validación local E2E (fuera de la matriz de `qemu/`). |
 
 F2.1 quedó cerrado: page cache compartida con pins/refcounts y job control de
 PTY (`SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED`, `SIGWINCH`, `jobs`, `bg`,
@@ -541,7 +541,7 @@ Límites actuales de la cobertura:
 - **Instalación y disco instalado**: la instalación offline y el arranque del
   disco instalado están validados en QEMU/OVMF (ver §2), con `eth0` gestionada
   por NetworkManager y HTTP/TCP a `10.0.2.2`; LUKS y btrfs quedan fuera del MVP
-  (ext4-only). El taint `old-kernel` aparece porque `uname` informa `0.1.0`.
+  (ext4-only). La identidad ya es Kavrion (`uname` `0.1.0-kavrion`, `hostnamectl` OS Kavrion); systemd mantiene el aviso/taint `old-kernel` porque el número `0.1.0` es menor que 5.14, benigno.
 - En el arranque del disco instalado el único aviso `kernel: enosys` observado
   fue `467` (`open_tree_attr`), benigno; no hubo crash de GLib.
 - 9p es read-write (`9p-smoke.py`): cubre create/mkdir/symlink/hard link/FIFO/
@@ -567,11 +567,10 @@ Límites actuales de la cobertura:
   si falta busybox. La closure dinámica de `cache/rootfs` no es opcional para
   `dyn`, `bash` y `pty`: sin ella esos pasos fallan en el preflight del cpio.
 
-Pendientes obligatorios del propietario para el paso a producto:
-
-1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
-2. Disminuir el tiempo de arranque del kernel.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+Pendientes obligatorios del propietario (cerrados el 2026-12-17): identidad
+Kavrion (`uname` `0.1.0-kavrion`, sysname `Linux`), arranque reducido de ~41 s
+a ~28 s con la caché de directorios ext4 e instalación completa de `xinstall`
+con validación post-instalación y autoinstalación `cidata`.
 
 Deuda y próximos pasos de pruebas, en orden:
 
