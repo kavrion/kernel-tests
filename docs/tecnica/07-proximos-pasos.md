@@ -49,8 +49,8 @@ integrados y se conservan como registro de la fase.
     (`connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` y
     ping/pong); ambos usan virtio-net legacy y la red user-mode de QEMU y se
     ejecutan entre `mknod` y `job`.
-16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 1 GiB,
-    `mmap` anónimo, `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en
+16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 4 GiB,
+    `mmap` anónimo, `mprotect`/`munmap`, W+X anónimo privado, `EFAULT` y `SIGSEGV`) en
     `userland/highmem.rs` y `qemu/high-smoke.py` (integrado con `HIGH=1` y
     verde con el soporte de `kernel-core::user_space` y las VMAs de `kernel`).
 17. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en

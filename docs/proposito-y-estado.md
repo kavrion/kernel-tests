@@ -43,7 +43,7 @@ clásico, termios/pgrp reales y grupos/sesiones por proceso; señales básicas
 con `kill`/`tgkill` y `Ctrl-C` (handler, `rt_sigreturn`, `SIG_IGN` y estado de
 `wait4`); `poll`/`ppoll` con bloqueo real y `epoll_create1`/`epoll_ctl`/
 `epoll_wait` básicos; preempción por timer, estado FPU/SSE2 por tarea, fixture
-y smoke de la región alta de usuario (base de 64 GiB y 1 GiB de tamaño,
+y smoke de la región alta de usuario (base de 64 GiB y 4 GiB de tamaño,
 `mmap`/`mprotect`/`munmap`, `EFAULT` y `SIGSEGV`), fixture y smoke de `mmap`
 file-backed (`/hello.txt` en tmpfs, con `MAP_SHARED|PROT_WRITE`, writeback con
 `msync` y `mprotect` RO->RW, y `/usr/bin/hello-dyn` en el `CpioFs` del

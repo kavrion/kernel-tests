@@ -303,8 +303,9 @@ provoca `#UD` y el fixture solo usa SSE2 (XMM), no YMM.
 `highmem` y exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más
 el prompt siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el
 fixture usa `mmap` anónimo en la región alta (base `0x0000_0010_0000_0000` y
-1 GiB de tamaño), escribe y relee un patrón en cada página, exige
-`EINVAL` para `PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo
+4 GiB de tamaño), escribe y relee un patrón en cada página, valida `mmap` anónimo privado
+`PROT_READ|PROT_WRITE|PROT_EXEC` y `mprotect` RW->RWX->RX->RW, comprueba con
+`fork` + `wait4` que un hijo
 que escribe una página read-only y otro que lee una página desmunmapada mueren
 con `SIGSEGV`, exige `EFAULT` (-14) en
 `write(1, USER_HIGH_BASE+0x0200_0000, 1)`, valida `MAP_FIXED` en

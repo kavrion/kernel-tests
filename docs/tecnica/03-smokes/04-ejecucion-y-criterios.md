@@ -36,7 +36,7 @@ su script; este catálogo resume el contrato y los marcadores.
 | poll | `poll-smoke.py` | `POLL` | `poll`/`ppoll` bloqueantes y `epoll` básico. | Nada. |
 | preempt | `preempt-smoke.py` | `PREEMPT` | Preempción por timer de un bucle de ring 3 sin syscalls. | Nada. |
 | fpu | `fpu-smoke.py` | `FPU` | Estado FPU/SSE2 por tarea. | Nada. |
-| high | `high-smoke.py` | `HIGH` | Región alta (base de 64 GiB, 1 GiB), W^X, `EFAULT` y `SIGSEGV`. | Nada. |
+| high | `high-smoke.py` | `HIGH` | Región alta (base de 64 GiB, 4 GiB), W+X anónimo privado y transiciones `mprotect`, `EFAULT` y `SIGSEGV`. | Nada. |
 | sandbox | `sandbox-smoke.py` | — (manual) | Namespaces de montaje, `open_tree`/`mount_setattr`, DAC, seccomp BPF, file caps, nodo AF_UNIX, tmpfs y futex timeout. | ESP, OVMF, `python3`; sin busybox. |
 | filemap | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `CpioFs`; pins compartidos. | Nada obligatorio; acepta `filemap: cpio skip`. |
 | fsmeta | `fsmeta-smoke.py` | `FSMETA` | Metadatos F3.1-a: symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; mkdir en preparación y rmdir sin check explícito. | Fixture busybox con applets de metadatos; sin él falla. |

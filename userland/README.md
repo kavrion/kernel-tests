@@ -19,8 +19,9 @@ proceso. `polltest.rs` es `/bin/polltest`: crea un pipe, se bloquea en
 `poll(read_fd, POLLIN, -1)` hasta que un hijo escribe `poll ok\n`, verifica el
 payload y repite el intercambio con `epoll_create1`/`epoll_ctl(ADD)`/
 `epoll_wait(-1)` y `epoll ok\n`. `highmem.rs` es `/bin/highmem`: valida la
-región alta de usuario (base `0x0000_0010_0000_0000`, 1 GiB) con `mmap`
-anónimo, `mprotect`/`munmap`, `EINVAL` para W^X, `EFAULT` en `write` y
+región alta de usuario (base `0x0000_0010_0000_0000`, 4 GiB) con `mmap`
+anónimo, `mprotect`/`munmap`, W+X anónimo privado con transiciones
+`mprotect`, `EFAULT` en `write` y
 `SIGSEGV` en hijos que tocan páginas read-only o desmunmapadas, y escribe
 `highmem: ok\n`. `filemap.rs` es `/bin/filemap`: mapea `/hello.txt` (tmpfs) en
 solo lectura, prueba `EINVAL` con `offset` no alineado, valida
@@ -154,7 +155,7 @@ certificados), sin tocar el initramfs versionado ni `build.sh`.
 | `fpu.rs` | Programa `/bin/fpu`: `_start` naked con `movdqu` SSE2, 1000 `sched_yield`, spin sin syscalls, verificación de XMM0..XMM7 y `write`/`exit`. |
 | `sig.rs` | Programa `/bin/sig`: `rt_sigaction` de `SIGUSR1` con handler + restorer naked (`rt_sigreturn`), comprobación de la entrega y `SIGTERM` ignorado con `SIG_IGN`. |
 | `polltest.rs` | Programa `/bin/polltest`: `poll` y `epoll_wait` bloqueantes sobre pipes, hijo con spin de ~100M iteraciones, verificación de `pollfd.revents` y `epoll_event.data`, y marcadores `poll ok`/`epoll ok`. |
-| `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta (base de 64 GiB, 1 GiB), patrón por página, W^X (`EINVAL`), `mprotect`/`munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
+| `highmem.rs` | Programa `/bin/highmem`: `mmap` anónimo en la región alta (base de 64 GiB, 4 GiB), patrón por página, W+X anónimo privado y `mprotect` RW->RWX->RX->RW, `munmap`, hijos que mueren con `SIGSEGV` y `EFAULT` en `write`, con marcador `highmem: ok`. |
 | `filemap.rs` | Programa `/bin/filemap`: `mmap` file-backed de `/hello.txt` (tmpfs, con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `/usr/bin/hello-dyn` (`CpioFs`), `EINVAL` para `offset` no alineado y `MAP_SHARED\|PROT_WRITE`/`mprotect` sobre inodos sin `shared_writable`, magic ELF, pins compartidos con `/proc/meminfo` y marcadores `filemap: shared rw ok`/`cpio ok`/`share ok`/`cpio skip`/`ok`/`fail`. |
 | `fsat.rs` | Programa `/bin/fsat`: `openat` con `O_DIRECTORY` sobre `/tmp`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat` relativos al `dirfd`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; marcadores `fsat: ok`/`fail`. |
 | `xattrflock.rs` | Programa `/bin/xattrflock`: `fsetxattr`/`fgetxattr`/`flistxattr`/`fremovexattr` y variantes por ruta, `XATTR_CREATE`/`XATTR_REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; marcadores `xattrflock: ok`/`fail`. |
@@ -834,9 +835,11 @@ encadena `fork` + `execve` igual que `poll`:
    para que el compilador no elimine los accesos. En orden:
    - `mmap(NULL, 64 KiB, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1,
      0)` debe devolver una dirección en
-     `[USER_HIGH_BASE, USER_HIGH_BASE+1 GiB)` (`0x0000_0010_0000_0000`).
+     `[USER_HIGH_BASE, USER_HIGH_BASE+4 GiB)` (`0x0000_0010_0000_0000`).
      Escribe un patrón de 64 bits al inicio de cada página y lo relee.
-   - `mmap(..., PROT_WRITE|PROT_EXEC, ...)` debe fallar con `-EINVAL` (W^X).
+   - `mmap(..., PROT_READ|PROT_WRITE|PROT_EXEC, MAP_PRIVATE|MAP_ANONYMOUS,
+     ...)` debe tener éxito (W+X anónimo privado compatible Linux); otro mapeo
+     anónimo privado RW recorre `mprotect` RW -> RWX -> RX -> RW sin error.
    - `mprotect` de la primera página a `PROT_READ`; un hijo que escribe en
      ella debe morir con `SIGSEGV` (`(status & 0x7f) == 11`) y nunca imprimir
      el marcador de éxito.
@@ -1494,9 +1497,10 @@ y código de salida `0`.
    reanudar por el restorer (`rt_sigreturn`), y debe respetar `SIG_IGN` para
    `SIGTERM` sin terminar el proceso.
    `/bin/highmem` usa además `9` mmap, `10` mprotect y `11` munmap sobre la
-   región alta `[0x0000_0010_0000_0000, +1 GiB)`: `mmap` anónimo debe
-   colocar la reserva en esa ventana, `PROT_WRITE|PROT_EXEC` debe devolver
-   `EINVAL`, `mprotect`/`munmap` deben cambiar el mapeo de verdad, un page
+   región alta `[0x0000_0010_0000_0000, +4 GiB)`: `mmap` anónimo debe
+   colocar la reserva en esa ventana, `PROT_READ|PROT_WRITE|PROT_EXEC` sobre
+   anónimo privado debe funcionar y `mprotect` RW->RWX->RX->RW debe cambiar
+   permisos y PTEs de verdad, un page
    fault de ring 3 en una página no accesible debe terminar el proceso con
    `SIGSEGV` (no colgar el kernel) y `write` sobre una dirección alta sin
    mapear debe devolver `EFAULT` sin tocar memoria del kernel.
@@ -1768,7 +1772,7 @@ endurecido y no pretende ser una base para aplicaciones. Su único objetivo es
 ejercitar carga de ELF, segmentos RW/R-X, `.bss`, pila de usuario, el stack
 inicial SysV, `execve`, la conservación del estado SSE por tarea, las señales
 POSIX básicas (`rt_sigaction`/`rt_sigreturn`/`kill`, handler y `SIG_IGN`), la
-región alta de usuario (`mmap`/`mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`),
+región alta de usuario (`mmap`/`mprotect`/`munmap`, W+X anónimo privado, `EFAULT` y `SIGSEGV`),
 el `mmap` file-backed de tmpfs y del `CpioFs` del initramfs, las syscalls `*at`
 con `dirfd` real, xattrs y `flock`, `mknod`/`mknodat` con FIFOs y nodos
 regulares, UDP y TCP cliente sobre virtio-net, el PTY maestro/esclavo con

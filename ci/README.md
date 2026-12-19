@@ -32,7 +32,7 @@ CPUs, RAM, discos y UKI llega en fases posteriores.
 | `poll` | `python3 repos/kernel-tests/qemu/poll-smoke.py [ESP]` | `poll ok` + `epoll ok` + `poll: status=0` + prompt; no necesita busybox | consola |
 | `preempt` | `python3 repos/kernel-tests/qemu/preempt-smoke.py [ESP]` | `spin` + `spin: parent alive` + `spin done` + `spin: status=0` + `kernel: preempt ` + `kernel: userland exit status=0`; no necesita busybox | consola |
 | `fpu` | `python3 repos/kernel-tests/qemu/fpu-smoke.py [ESP]` | `fpu` + `fpu ok` + `fpu: status=0` + prompt + `kernel: userland exit status=0`; no necesita busybox | consola |
-| `high` | `python3 repos/kernel-tests/qemu/high-smoke.py [ESP]` | `highmem` + `highmem: ok` + `highmem: status=0` + prompt; valida la región alta (base de 64 GiB, 1 GiB), W^X, `EFAULT` y `SIGSEGV`; no necesita busybox y falla sin la región | consola |
+| `high` | `python3 repos/kernel-tests/qemu/high-smoke.py [ESP]` | `highmem` + `highmem: ok` + `highmem: status=0` + prompt; valida la región alta (base de 64 GiB, 4 GiB), W+X anónimo privado y transiciones `mprotect`, `EFAULT` y `SIGSEGV`; no necesita busybox y falla sin la región | consola |
 | `filemap` | `python3 repos/kernel-tests/qemu/filemap-smoke.py [ESP]` | `filemap` + `filemap: ok` + `filemap: status=0` + prompt; valida `mmap` file-backed de tmpfs y `CpioFs`; acepta `filemap: cpio skip`; no necesita busybox | consola |
 | `fsmeta` | `python3 repos/kernel-tests/qemu/fsmeta-smoke.py [ESP]` | `fsmeta-smoke: OK`; valida symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; necesita busybox con los applets de metadatos y no se omite si faltan | consola |
 | `fsat` | `python3 repos/kernel-tests/qemu/fsat-smoke.py [ESP]` | `fsat: ok` + `fsat: status=0` + prompt; valida `*at` con `dirfd` real, `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; no necesita busybox | consola |
@@ -149,8 +149,9 @@ El smoke de la región alta (`qemu/high-smoke.py`) se ejecuta tras el fpu y
 antes del screenshot con `ACCEL=tcg` y el mismo `TIMEOUT`; `HIGH=0` lo omite y,
 si falta `python3`, se omite con un aviso. Espera `kernel> `, envía `highmem`
 y exige `highmem: ok`, `highmem: status=0` y el prompt siguiente. El fixture
-usa `mmap` anónimo en la región alta (base de 64 GiB, 1 GiB), comprueba W^X (`EINVAL`),
-`mprotect`/`munmap`, `EFAULT` en un `write` alto y que los hijos que tocan
+usa `mmap` anónimo en la región alta (base de 64 GiB, 4 GiB), comprueba W+X
+anónimo privado y `mprotect` RW/RWX/RX, `munmap`, `EFAULT` en un `write` alto y
+que los hijos que tocan
 páginas read-only o desmunmapadas mueren con `SIGSEGV`. No necesita busybox y
 el kernel ya integra la región alta de 1 GiB.
 

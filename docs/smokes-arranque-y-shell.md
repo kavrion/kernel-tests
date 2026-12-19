@@ -245,9 +245,10 @@ YMM.
 dinámico de F2. Arranca la misma ESP, espera `kernel> `, envía `highmem` y
 exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más el prompt
 siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el fixture usa
-`mmap` anónimo dentro de la región alta (base `0x0000_0010_0000_0000`, 1 GiB),
-escribe y relee un patrón en cada página, exige `EINVAL` para
-`PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo que escribe
+`mmap` anónimo dentro de la región alta (base `0x0000_0010_0000_0000`, 4 GiB),
+escribe y relee un patrón en cada página, valida `mmap` anónimo privado
+`PROT_READ|PROT_WRITE|PROT_EXEC` y `mprotect` RW->RWX->RX->RW, comprueba con
+`fork` + `wait4` que un hijo que escribe
 una página read-only y otro que lee una página desmunmapada mueren con
 `SIGSEGV`, exige `EFAULT` (-14) al pasar una dirección alta sin mapear a
 `write(1, ...)`, valida `MAP_FIXED` en `USER_HIGH_BASE+0x0100_0000` y termina

@@ -8,7 +8,8 @@
 //!
 //! Sequence:
 //! 1. anonymous RW `mmap` lands in the high region and every page holds data;
-//! 2. a W+X `mmap` is rejected with `EINVAL`;
+//! 2. anonymous private W+X `mmap` and `mprotect` transitions (RW->RWX,
+//!    RX->RW) succeed, matching Linux for libffi/ctypes/JITs;
 //! 3. a child writing a read-only page dies with `SIGSEGV`;
 //! 4. a child reading an unmapped page dies with `SIGSEGV`;
 //! 5. `write(1, unmapped_high, 1)` returns `EFAULT`;
@@ -44,12 +45,11 @@ const MAP_ANONYMOUS: u64 = 0x20;
 const WNOHANG: u64 = 1;
 
 const EFAULT: i64 = 14;
-const EINVAL: i64 = 22;
 const SIGSEGV: i32 = 11;
 
 const PAGE_SIZE: u64 = 4096;
 const MAP_SIZE: u64 = 64 * 1024;
-const HIGH_REGION_SIZE: u64 = 1024 * 1024 * 1024;
+const HIGH_REGION_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 
 /// Base of the high user region (64 GiB).
 const USER_HIGH_BASE: u64 = 0x0000_0010_0000_0000;
@@ -101,16 +101,74 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    // 2. W^X: a writable and executable anonymous mapping must be rejected.
+    // 2. Linux-compatible W^X: anonymous private RWX mappings are allowed.
     let wx = sys_mmap(
         0,
         PAGE_SIZE,
-        PROT_WRITE | PROT_EXEC,
+        PROT_READ | PROT_WRITE | PROT_EXEC,
         MAP_PRIVATE | MAP_ANONYMOUS,
         -1,
         0,
     );
-    if wx != -EINVAL {
+    if wx < 0 {
+        fail();
+    }
+    let wx_ptr = wx as *mut u64;
+    // SAFETY: the anonymous mapping is one readable and writable page.
+    unsafe {
+        core::ptr::write_volatile(wx_ptr, core::hint::black_box(FIXED_PATTERN));
+    }
+    // SAFETY: same live one-page mapping; read back the word just written.
+    let wx_value = unsafe { core::ptr::read_volatile(wx_ptr) };
+    if core::hint::black_box(wx_value) != FIXED_PATTERN {
+        fail();
+    }
+    if sys_munmap(wx as u64, PAGE_SIZE) != 0 {
+        fail();
+    }
+
+    // 2b. mprotect transitions on an anonymous private VMA: RW -> RWX -> RX
+    //     -> RW must all succeed.
+    let transitions = sys_mmap(
+        0,
+        PAGE_SIZE,
+        PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS,
+        -1,
+        0,
+    );
+    if transitions < 0 {
+        fail();
+    }
+    let transitions_ptr = transitions as *mut u64;
+    // SAFETY: the anonymous mapping is one readable and writable page.
+    unsafe {
+        core::ptr::write_volatile(transitions_ptr, core::hint::black_box(PATTERN_SEED));
+    }
+    if sys_mprotect(
+        transitions as u64,
+        PAGE_SIZE,
+        PROT_READ | PROT_WRITE | PROT_EXEC,
+    ) != 0
+    {
+        fail();
+    }
+    // SAFETY: the page is still readable and writable after mprotect(RWX).
+    let value = unsafe { core::ptr::read_volatile(transitions_ptr) };
+    if core::hint::black_box(value) != PATTERN_SEED {
+        fail();
+    }
+    if sys_mprotect(transitions as u64, PAGE_SIZE, PROT_READ | PROT_EXEC) != 0 {
+        fail();
+    }
+    if sys_mprotect(transitions as u64, PAGE_SIZE, PROT_READ | PROT_WRITE) != 0 {
+        fail();
+    }
+    // SAFETY: the page is writable again after mprotect(RW).
+    unsafe {
+        core::ptr::write_volatile(transitions_ptr, core::hint::black_box(FIXED_PATTERN));
+    }
+    if sys_munmap(transitions as u64, PAGE_SIZE) != 0 {
         fail();
     }
 
@@ -223,23 +281,8 @@ fn sys_write(fd: u64, buffer: u64, len: u64) -> i64 {
     syscall3(SYS_WRITE, fd, buffer, len) as i64
 }
 
-fn sys_mmap(
-    address: u64,
-    length: u64,
-    prot: u64,
-    flags: u64,
-    fd: i64,
-    offset: u64,
-) -> i64 {
-    syscall6(
-        SYS_MMAP,
-        address,
-        length,
-        prot,
-        flags,
-        fd as u64,
-        offset,
-    ) as i64
+fn sys_mmap(address: u64, length: u64, prot: u64, flags: u64, fd: i64, offset: u64) -> i64 {
+    syscall6(SYS_MMAP, address, length, prot, flags, fd as u64, offset) as i64
 }
 
 fn sys_mprotect(address: u64, length: u64, prot: u64) -> i64 {
@@ -255,13 +298,7 @@ fn sys_fork() -> i64 {
 }
 
 fn sys_wait4(pid: i64, status: &mut i32, options: u64) -> i64 {
-    syscall4(
-        SYS_WAIT4,
-        pid as u64,
-        status as *mut i32 as u64,
-        options,
-        0,
-    ) as i64
+    syscall4(SYS_WAIT4, pid as u64, status as *mut i32 as u64, options, 0) as i64
 }
 
 fn sys_sched_yield() {
