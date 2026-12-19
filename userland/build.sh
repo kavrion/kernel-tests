@@ -267,6 +267,7 @@ if [[ -d "$cache_rootfs" ]]; then
         usr/lib/libncursesw.so.6
         usr/lib/libcap.so.2
         usr/lib/libpcre2-8.so.0
+        usr/lib/libcrypt.so.2
     )
 
     # Copy one cache entry preserving symlinks and modes. Returns 1 when the
