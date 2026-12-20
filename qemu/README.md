@@ -27,8 +27,9 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
   QEMU y no necesita virtio-net. No hace falta
   conexión externa: el DHCP integrado de QEMU asigna `10.0.2.15/24` al guest y
   publica la puerta de enlace `10.0.2.2` y el DNS `10.0.2.3`; el kernel aplica
-  el lease al arrancar y conserva esa configuración estática como fallback si
-  la sonda DHCP no recibe ACK.
+  el lease al arrancar, soporta renovación/rebinding T1/T2 y conserva esa
+  configuración estática como fallback si la sonda DHCP no recibe ACK. Los
+  smokes de red son herméticos: no salen a Internet ni usan DNS externo.
 - QEMU con `virtio-9p-pci` para `9p-smoke.py` y `persist-smoke.py`; usan un
   share temporal read-write y lo verifican en el host. `persist-smoke.py` hace
   dos arranques y necesita busybox (`bb sh`); la matriz lo omite si falta el
@@ -255,7 +256,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `interactive-smoke.py` | Shell interactiva: `ls`, `cat`, `pid`, `fork`, `run`, `exit`; con `BUSYBOX=1`, `bb`, applets y `bsh`. | Opcional |
 | `ash-smoke.py` | Aceptación F1/F2: ash interactiva, `ls -l`, pipes, `dd`, redirecciones, `/dev/null` y procfs. | Sí (si falta, se omite con código 0) |
 | `signal-smoke.py` | `sig` (`rt_sigaction`/`rt_sigreturn`, `SIG_IGN`) y `Ctrl-C` (0x03) sobre ash. | Sí |
-| `poll-smoke.py` | `poll`: bloqueo real en `poll(POLLIN, -1)` hasta que un hijo escribe, luego `epoll_create1`/`epoll_ctl`/`epoll_wait`; exige `poll ok`, `epoll ok` y `poll: status=0`. | No |
+| `poll-smoke.py` | `poll`: bloqueo real en `poll(POLLIN, -1)` hasta que un hijo escribe, luego `epoll_create1`/`epoll_ctl`/`epoll_wait`; exige `poll ok`, `epoll ok` y `poll: status=0`. El kernel cubre `EPOLLET`/`EPOLLONESHOT` por registro; faltan `epoll_create`, `EPOLLEXCLUSIVE` y anidamiento. | No |
 | `preempt-smoke.py` | Preempción por timer con `spin`: exige `kernel: preempt `. | No |
 | `fpu-smoke.py` | Estado FPU/SSE2 por tarea con `fpu`: `fpu ok` y `fpu: status=0`. | No |
 | `high-smoke.py` | Región alta de usuario (base de 64 GiB, 4 GiB) con `highmem`: `mmap`/`mprotect`/`munmap`, W+X anónimo privado y transiciones RW/RWX/RX, `EFAULT` y `SIGSEGV` en hijos; exige `highmem: ok` y `highmem: status=0`. Falla contra un kernel sin la región alta. | No |
@@ -264,16 +265,16 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `fsat-smoke.py` | `*at` con `dirfd` real (F3.1-b): `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; `EBADF`, `ENOTDIR` y ruta absoluta con fd inválido; exige `fsat: ok` y `fsat: status=0`. | No |
 | `xattrflock-smoke.py` | xattrs y `flock` (F3.1-b): xattrs por fd y por ruta, `XATTR_CREATE`/`REPLACE`, `ENODATA`, `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`; exige `xattrflock: ok` y `xattrflock: status=0`. | No |
 | `mknod-smoke.py` | `mknod`/`mknodat` y FIFOs (F3.1-c): FIFO y regulares con `mknodat`, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante, EOF y limpieza; exige `mknod: ok` y `mknod: status=0`. | No |
-| `dhcp-smoke.py` | Cliente DHCP del arranque sobre virtio-net legacy y el DHCP integrado de QEMU user-mode: espera el prompt y exige `kernel: dhcp lease ip=10.0.2.15 gw=... dns=<no vacío>`; después ejecuta `cat /etc/resolv.conf` y exige `nameserver` si el fichero existe. Con `DHCP_FALLBACK=1` arranca con `ipv4=off`, fuerza el timeout de la sonda y exige `kernel: dhcp fallback static`. | No |
-| `net-smoke.py` | UDP sobre virtio-net legacy y red user-mode (F3.2): `socket`, `bind` efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con ping/pong; exige `net: ok` y `net: status=0` y que el servidor reciba el datagrama. Requiere el puerto UDP 45678 libre. | No |
-| `tcp-smoke.py` | TCP cliente sobre virtio-net legacy y red user-mode (F3.2): `socket`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige `tcp: ok` y `tcp: status=0` y que el servidor reciba el `ping`. Requiere el puerto TCP 45679 libre. | No |
+| `dhcp-smoke.py` | Cliente DHCP del arranque sobre virtio-net legacy y el DHCP integrado de QEMU user-mode: espera el prompt y exige `kernel: dhcp lease ip=10.0.2.15 gw=... dns=<no vacío>`; después ejecuta `cat /etc/resolv.conf` y exige `nameserver <dns>` (el DNS del lease) si el fichero existe; en modo fallback exige una línea `nameserver`. Con `DHCP_FALLBACK=1` arranca con `ipv4=off`, fuerza el timeout de la sonda y exige `kernel: dhcp fallback static`. El kernel aplica renovación/rebinding T1/T2; el smoke valida el lease inicial. | No |
+| `net-smoke.py` | UDP sobre virtio-net legacy y red user-mode (F3.2): `socket`, `bind` efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con ping/pong; exige `net: ok` y `net: status=0` y que el servidor reciba el datagrama. El kernel soporta `O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg` e ICMP `SOCK_DGRAM`/`SOCK_RAW` con `ping_group_range`. Requiere el puerto UDP 45678 libre; smoke hermético sin Internet ni DNS externo. | No |
+| `tcp-smoke.py` | TCP cliente sobre virtio-net legacy y red user-mode (F3.2): `socket`, `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; exige `tcp: ok` y `tcp: status=0` y que el servidor reciba el `ping`. El kernel implementa TCP fiable (retransmisión SYN/datos/FIN, RTO, timers, OOO, ventana con scaling, congestión mínima, keepalive y TIME_WAIT 60 s; sin SACK/SYN cookies/PMTU). Requiere el puerto TCP 45679 libre; smoke hermético sin Internet ni DNS externo. | No |
 | `e1000e-smoke.py` | Fallback e1000e (F5) sin virtio-net: arranca con `-netdev user,id=n0 -device e1000e,netdev=n0`, exige `kernel: virtio-net none`, `kernel: e1000e msix=1`, `kernel: e1000e mac=... link=up`, `kernel: e1000e irq=N` con N>0, `kernel: net device=e1000e`, lease DHCP `10.0.2.15`, `cat /etc/resolv.conf` con nameserver y el UDP echo del builtin `net`; rechaza `e1000e none/error`. Requiere el puerto UDP 45678 libre. La matriz lo activa con `E1000E=1` (por defecto 0). | No |
 | `tcp-server-smoke.py` | TCP servidor pasivo sobre virtio-net legacy y `hostfwd` de QEMU: el guest ejecuta `tcp-server` (`bind`/`listen`/`accept` bloqueante en `0.0.0.0:45679`), el host conecta a `127.0.0.1:45682` (hostfwd `45682->45679`), envía `hello\n` y exige `tcp-server: hello\n`; exige además `tcp-server: ok` y `tcp-server: status=0`. Requiere el puerto TCP 45682 libre. El puerto 45679 del guest es independiente del 45679 del host que usa `tcp-smoke.py`. | No |
 | `9p-smoke.py` | 9p read-write sobre virtio-9p legacy (F3.3-c): share `host0` en `/host`, `ls`/`cat`, `subdir/nested.txt`, `bb stat -c %F` (`regular file`), fase RW (create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate) y verificación del share en el host. | Sí (`bb` y `bb sh`; sin busybox falla) |
 | `persist-smoke.py` | Overlay persistente `/persist` sobre 9p (F3.4): dos arranques sobre el mismo share `host0`, escritura de `/persist/file.txt`, comprobación de `root/upper/file.txt` y `root/lower` en el host y lectura tras el reinicio; exige `kernel: persist overlay ok` en ambos arranques. | Sí (`bb sh`; la matriz lo omite si falta el fixture o `python3`) |
 | `xpm-smoke.py` | Instalación local de `xpm` (F3.4): `bb sh /usr/opt/xpm/xpm-local.sh`, `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, symlink `xaudit-link -> xaudit-hello`, payload `payload` y `XPM-SMOKE-DONE`. | Sí (`bb sh`); además, fixture externo `cache/xpm/xpm-local`; la matriz omite el paso si falta y el smoke individual falla sin el bundle |
-| `xpm-net-smoke.py` | Sincronización y búsqueda HTTP de la base de datos de `xpm` (F3.2-a): repositorio `xaudit` generado y servido en `0.0.0.0:45680`, QEMU user-net y virtio-net legacy, `xpm -Sy`/`-Ss xaudit-hello`, `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; inyecta `userland/xpm-net.sh` en una ESP temporal. No descarga ni instala paquetes. | Sí (`bb sh`); además, `cache/xpm/xpm-local` y el puerto 45680 libre; la matriz y el script se omiten si falta la cache o el fixture busybox |
-| `xpm-aur-smoke.py` | Tier-0 hermético del binario `xpm-aur 0.1.4` (F3.3): inyecta el PIE dinámico y, si faltan, `liblzma.so.5`/`libgcc_s.so.1` en una ESP temporal, ejecuta `userland/xpm-aur.sh` con `LD_LIBRARY_PATH=/usr/opt/xpm/lib` y exige `xpm-aur 0.1.4` en `--version`, código 0 en `--help`, `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`. Prueba la carga PIE y la ABI; el RPC real de AUR y las compilaciones quedan diferidos. | Sí (`bb sh`); además, `cache/xpm/xpm-aur/bin/xpm-aur` y las bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`; se omite con código 0 si falta el binario, las bibliotecas o busybox |
+| `xpm-net-smoke.py` | Sincronización, búsqueda e instalación HTTP de `xpm` (F3.2-a/b): repositorio `xaudit` generado y servido en `0.0.0.0:45680`, QEMU user-net y virtio-net legacy, `xpm -Sy`/`-Ss xaudit-hello`/instalación de `xaudit-hello`, `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`, `XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; valida binario, symlink, payload y base de datos local; HTTP plano con `sig_level`/`database_sig_level="never"` e inyecta `userland/xpm-net.sh` en una ESP temporal. TLS/GPG tienen smokes propios. | Sí (`bb sh`); además, `cache/xpm/xpm-local` y el puerto 45680 libre; la matriz y el script se omiten si falta la cache o el fixture busybox |
+| `xpm-aur-smoke.py` | Tier-0 hermético del binario `xpm-aur 0.1.4` (F3.3): inyecta el PIE dinámico y, si faltan, `liblzma.so.5`/`libgcc_s.so.1` en una ESP temporal, ejecuta `userland/xpm-aur.sh` con `LD_LIBRARY_PATH=/usr/opt/xpm/lib` y exige `xpm-aur 0.1.4` en `--version`, código 0 en `--help`, `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`. Prueba la carga PIE y la ABI; el flujo AUR real se validó en el E2E del instalador online (sin smoke QEMU AUR dedicado) y la integración del helper se prueba en el repo externo `xpm-aur`; las compilaciones quedan fuera de este smoke. | Sí (`bb sh`); además, `cache/xpm/xpm-aur/bin/xpm-aur` y las bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`; se omite con código 0 si falta el binario, las bibliotecas o busybox |
 | `gpg-smoke.py` | Verificación de firmas GPG (F3): clave RSA desechable generada con `--faked-system-time 20200101T000000`, `pubring.gpg` legado sin keyboxd/common.conf, payload firmado y copia manipulada; inyecta `gpg` más su closure `ldd` de `cache/rootfs` y los fixtures en una ESP temporal, el guest copia el anillo a `/tmp` (chmod 700) y ejecuta `gpg --verify`; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`. | Sí (`bb sh`); además, `gpg` del host, `ldd` y `cache/rootfs/usr/bin/gpg`; se omite si falta alguno |
 | `tls-smoke.py` | TLS verificado (F3): CA, CA incorrecta y certificado de servidor para `10.0.2.2` con validez retrasada, HTTPS en `0.0.0.0:45681` y cliente hermético (OpenSSL/gnutls-cli/python de `cache/rootfs` o cliente C compilado contra OpenSSL del host); exige el payload servido, `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`, con preflight en el host (127.0.0.1) antes del arranque. | Sí (`bb sh`); además, `openssl` del host, el puerto 45681 libre y un cliente hermético; se omite con motivo preciso si falta |
 | `job-smoke.py` | Job control con `job`: `SIGSTOP`/`WUNTRACED`, `SIGCONT`/`WCONTINUED`, segundo stop y `SIGKILL` por grupo; exige `job: ok` y `job: status=0`. | No |
@@ -293,7 +294,7 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 | `partition-smoke.py` | MBR/GPT sobre virtio-blk: dos imágenes de 32 MiB (`sfdisk` tipo 83 en 2048/32768 y `sgdisk -n 1:2048:32767 -t 1:8300`), ext4 con `-E offset` sin loop/root, `ls /mnt`, `cat /mnt/hello.txt` y `hello from partition`; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | Opcional (sin busybox omite los checks de bloque) |
 | `overlay-smoke.py` | Demo overlay en `/overlay`: lower `hello.txt`/`dir`, copy-up con `echo >`, `cat` del archivo nuevo, symlink/readlink/`stat %F`, copy-up de metadatos con chmod 640, chown 1000:1000 y `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link (`nlink` 2→1), rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (cat con ENOENT); ash y shell salen con 0. | Sí (si falta, se omite con código 0) |
 | `sandbox-smoke.py` | Sandbox: namespace de montaje (`unshare`, tmpfs, `open_tree`/`move_mount`/`mount_setattr`), VFS DAC/sticky, seccomp BPF, file capabilities/`no_new_privs`, nodo AF_UNIX, opciones tmpfs y futex con timeout; marcadores `sandbox: * ok` y `sandbox: status=0`. No cableado en la matriz (manual). | No |
-| `mesa-smoke.py` | Laboratorio F4.4: EGL/GLES llvmpipe sobre `cache/f6/arch-rootfs.img`; exige `mesa-probe: OK` y `mesa-lab: OK` con renderer `llvmpipe`/`softpipe` (pasa con 1 GiB/1024 VMAs). No cableado en la matriz (manual). | No |
+| `mesa-smoke.py` | Laboratorio F4.4: EGL/GLES llvmpipe sobre `cache/f6/arch-rootfs.img`; exige `mesa-probe: OK` y `mesa-lab: OK` con renderer `llvmpipe`/`softpipe` (pasa con 4 GiB/1024 VMAs; evidencia original con 1 GiB). No cableado en la matriz (manual). | No |
 | `wayland-smoke.py` | Laboratorio F4.4: systemd/logind/seat, `systemd --user`, D-Bus, `weston --backend=headless`, `wayland-info` y `wl_shm_probe` con marcadores `WLCHK-*=ok`; pasa con `WAYLAND_SMOKE_SHIM=0`. No cableado en la matriz (manual). | No (usa la imagen F6) |
 | `secureboot-smoke.py` | Secure Boot con OVMF secboot y claves locales: rechazo del PE sin firmar, arranque del PE firmado y, con `SB_KBI=1` (por defecto) si hay herramientas, del KBI firmado; `sbverify` coherente. No cableado en la matriz (manual). | No |
 | `tpm-smoke.py` | TPM 2.0 con `swtpm`: ACPI TPM2 CRB por QMP, comandos TPM2 en `swtpm`, sin regresión, `kernel: acpi tpm2 rev=`, `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` y `/dev/tpm0`. No cableado en la matriz (manual). | No |
@@ -340,9 +341,12 @@ static`; se omite con `DHCP=0` o sin `python3` y no necesita busybox ni
 QEMU; requieren los puertos 45678/45679 libres y no necesitan busybox ni
 `cache/rootfs`. `xpm-net`
 usa la misma red y virtio-net legacy con el puerto 45680, sirve un repositorio
-`xaudit` generado, inyecta `userland/xpm-net.sh` en una ESP temporal y exige
-`cache/xpm/xpm-local` y busybox; solo sincroniza y busca en la base de datos,
-no descarga ni instala paquetes. `9p` usa virtio-9p legacy, no necesita
+local `xaudit`, inyecta `userland/xpm-net.sh` en una ESP temporal y exige
+`cache/xpm/xpm-local` y busybox; sincroniza, busca e instala `xaudit-hello` por
+HTTP plano (`sig_level`/`database_sig_level="never"`) y valida
+`XPM-NET-SYNC=0`/`SEARCH=0`/`INSTALL=0`/`BIN=0`/`LINK=0`/`PAYLOAD=0`/`DB=0` y
+`XPM-NET-SMOKE-DONE`, además de binario, symlink, payload y base de datos local.
+`9p` usa virtio-9p legacy, no necesita
 `cache/rootfs` y usa `bb`/`bb sh`, así que sin busybox falla; la fase RW se
 contrasta en el share del host. `persist` usa el mismo virtio-9p legacy, hace
 dos arranques, exige busybox y la matriz lo omite si falta el fixture o
@@ -355,8 +359,10 @@ antes de arrancar QEMU. `xpm-aur` inyecta el binario externo
 `xpm-aur 0.1.4`, `--help` con código 0 y los marcadores
 `XPM-AUR-VERSION=0`/`XPM-AUR-HELP=0`/`XPM-AUR-SMOKE-DONE`; es un tier-0
 hermético que prueba la carga PIE dinámica y la ABI, no el RPC de AUR ni las
-compilaciones. La matriz y el script lo omiten si falta el binario, las
-bibliotecas o busybox. `gpg` usa `bb sh`, inyecta `gpg` y su closure en una
+compilaciones (el flujo AUR real se validó en el E2E del instalador online y la
+integración del helper se prueba en el repo externo `xpm-aur`). La matriz y el
+script lo omiten si falta el binario, las bibliotecas o busybox. `gpg` usa
+`bb sh`, inyecta `gpg` y su closure en una
 ESP temporal y verifica una firma buena y una manipulada; se omite si falta
 `gpg` del host, la cache, `ldd` o busybox. `tls` usa la misma red user-mode con
 el puerto 45681, inyecta el cliente hermético y las CA en una ESP temporal,
@@ -568,10 +574,13 @@ o `/bin/busybox`, falla; la matriz omite el paso si falta
 `cache/xpm/xpm-local`.
 `xpm-net-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
 por defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita
-`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto HTTP 45680 libre, y no
-descarga ni instala paquetes: solo sincroniza y busca en la base de datos. Se
-omite si falta la cache o el fixture busybox; si el puerto está ocupado, falla
-antes de arrancar QEMU.
+`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto HTTP 45680 libre;
+sincroniza, busca e instala `xaudit-hello` por HTTP plano
+(`sig_level`/`database_sig_level="never"`) y valida `XPM-NET-SYNC=0`,
+`XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`, `XPM-NET-LINK=0`,
+`XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0` y `XPM-NET-SMOKE-DONE`, además de binario,
+symlink, payload y base de datos local. Se omite si falta la cache o el fixture
+busybox; si el puerto está ocupado, falla antes de arrancar QEMU.
 `xpm-aur-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
 por defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita
 `cache/xpm/xpm-aur/bin/xpm-aur`, las bibliotecas de `cache/xpm/xpm-local/lib`
@@ -634,6 +643,10 @@ en `terminal_fix_size()` porque el `ppoll` de espera no expira.
 
 El modo sin contenedor llega a `Multi-User System` con `Detected virtualization
 kvm` y el login serie (`serial-getty@ttyS0`, autologin root) da shell
-interactiva en `/dev/ttyS0`; `dev-ttyS0.device`, udev, `prctl(PR_CAP_AMBIENT)`,
-`clone3` y la API nueva de montaje están implementados y se validan con
-`F6_SYSTEMD_SHIM=0`.
+interactiva en `/dev/ttyS0` (verificado con sonda 2026-12-14: `id -u=0` y
+`F6-LOGIN-OK`); `dev-ttyS0.device`, udev, `prctl(PR_CAP_AMBIENT)`, `clone3` y la
+API nueva de montaje están implementados y se validan con
+`F6_SYSTEMD_SHIM=0`. `devtmpfs` implementa `set_owner`/`set_mode`;
+`PR_GET_DUMPABLE`, `getpriority`/`setpriority`, `alarm`/`setitimer`, `vhangup`
+y `keyctl` básico/no-op están implementados; solo queda opcional la
+verificación de `NETLINK_AUDIT` y un smoke permanente de login.

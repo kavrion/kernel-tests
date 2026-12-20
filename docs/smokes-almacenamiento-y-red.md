@@ -64,7 +64,8 @@ cache; el overlay se prueba aparte en `overlay-smoke.py`.
 
 ## NVMe read-write (F5)
 
-`qemu/nvme-smoke.py` es el smoke e2e del controlador NVMe real. Crea la misma
+`qemu/nvme-smoke.py` es el smoke e2e del controlador NVMe real, integrado y
+validado con `NVME=1`. Crea la misma
 imagen ext4 de 16 MiB con `hello.txt` y `subdir/`, la adjunta como namespace
 con `-drive if=none,id=nvmeblk,file=<img>,format=raw` y
 `-device nvme,serial=deadbeef,drive=nvmeblk`, y espera antes del prompt
@@ -129,12 +130,12 @@ escribe ambos flujos serie en orden (MBR y después GPT). Si falta `sfdisk`
 (util-linux), `sgdisk` (gdisk) o `mkfs.ext4` (e2fsprogs) imprime
 `partition-smoke: skipped (...)` y sale con 0; `matrix-smoke.sh` también lo
 omite con un aviso. Reutiliza `QemuSession`/`AnsiFilter` de
-`interactive-smoke.py` vía `importlib` y usa solo la biblioteca estándar. El
-kernel debe integrar `kernel-fs::partition::read_partitions` y montar la
-primera partición en `/mnt`; con busybox, además, debe exponer `/dev/vda1`
-como block special file y aceptar el montaje por fuente. Sin busybox solo se
-valida `/mnt`; con busybox, el smoke exige además el nodo de bloque y el
-montaje por fuente.
+`interactive-smoke.py` vía `importlib` y usa solo la biblioteca estándar.
+`kernel-fs::partition::read_partitions` está integrado y el montaje de la
+primera partición en `/mnt` está validado; con busybox se validan además
+`/dev/vda1` como block special file y el montaje por fuente (F3.3-a). Sin
+busybox solo se valida `/mnt`; con busybox, el smoke exige además el nodo de
+bloque y el montaje por fuente.
 
 ## Overlay
 
@@ -279,8 +280,10 @@ no responda, y exige `kernel: dhcp fallback static` tras el timeout acotado de
 la sonda. La captura serie va a un temporal (o a `SERIAL_LOG`) para parsear la
 línea sin depender del filtro ANSI. Variables: las comunes más
 `DHCP_EXPECT_IP` (por defecto `10.0.2.15`) y `DHCP_FALLBACK` (`0`/`1`). En
-éxito imprime `dhcp-smoke: OK`. Limitaciones: la sonda aplica un solo DNS (el
-primer servidor del ACK) y no hace renovación ni rebinding tras el arranque.
+éxito imprime `dhcp-smoke: OK`. El kernel aplica renovación/rebinding T1/T2 en
+arranque y runtime; este smoke solo valida el lease inicial, el primer DNS y
+`resolv.conf`. El DNS externo no es verificable en el host y los smokes
+herméticos no usan Internet ni DNS externo.
 
 ## UDP
 
@@ -299,9 +302,13 @@ un mensaje claro antes de arrancar QEMU. Variables: `OVMF_CODE`, `OVMF_VARS`,
 `TIMEOUT`, 60 s por defecto), `ACCEL` y `SERIAL_LOG` (opcional). En fallo
 imprime las últimas 40 líneas de la consola, termina QEMU, cierra el servidor y
 borra el tmpfile de variables OVMF; en éxito imprime `net-smoke: OK`.
-Limitaciones: la red user-mode es estática (`10.0.2.15/24`, puerta de enlace
-`10.0.2.2`), el fixture no reintenta `EAGAIN` en `sendto` y el kernel no
-implementa `O_NONBLOCK` ni `MSG_DONTWAIT`.
+Limitaciones y deuda: la red user-mode es local (`10.0.2.15/24`, puerta de
+enlace `10.0.2.2`) y los smokes son herméticos (sin Internet ni DNS externo);
+el fixture no reintenta `EAGAIN` en `sendto`. El kernel sí soporta
+`O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg`, e
+ICMP `SOCK_DGRAM`/`SOCK_RAW` con `ping_group_range`; quedan fuera IPv6,
+offloads/VLAN/jumbo/varias colas, NICs más allá de virtio/e1000e/r8169 y
+cobertura incompleta de errores ICMP.
 
 ## TCP cliente
 
@@ -316,9 +323,11 @@ con `write` (reintentando `EAGAIN` porque el kernel envía como mucho un MSS),
 lee `pong` con `read` bloqueante y cierra. El smoke comprueba que el servidor
 recibió el `ping`. Variables y limpieza: las mismas que `net-smoke.py`, con
 `TIMEOUT` de 90 s por defecto en el script y `SERIAL_LOG` opcional; en éxito
-imprime `tcp-smoke: OK`. Limitaciones: solo cubre el cliente TCP; no hay
-retransmisión, temporizadores ni ventana dinámica, y la configuración de red
-sigue siendo estática.
+imprime `tcp-smoke: OK`. Limitaciones: solo cubre el cliente TCP en un intercambio simple. El kernel
+implementa TCP fiable con retransmisión SYN/datos/FIN, backoff RTO, timers en
+`poll`, reensamblado OOO, ventana del peer con scaling, congestión mínima,
+keepalive y TIME_WAIT 60 s (sin SACK, SYN cookies ni PMTU); los smokes no
+salen a Internet ni usan DNS externo.
 
 ## e1000e (fallback sin virtio-net)
 
@@ -338,7 +347,8 @@ imprime `e1000e-smoke: OK`. La matriz lo activa con `E1000E=1` (por defecto 0).
 Contrato: el adaptador `E1000eNet` usa MSI-X (vector 0x50) con IRQ e IOMMU/IR;
 sin VLAN, checksum offload, EEPROM/PHY avanzado, jumbo ni varias colas. El
 `DmaBuffer` de 17 frames no se libera y la pila sigue teniendo una sola
-interfaz (virtio-net tiene prioridad si ambos dispositivos existen).
+interfaz (virtio-net tiene prioridad si ambos dispositivos existen). La deuda
+de NICs cubre modelos más allá de virtio/e1000e/r8169.
 
 ## TCP servidor pasivo
 
@@ -354,9 +364,10 @@ está listo envía `hello\n` y exige `tcp-server: hello\n`. El smoke exige
 el puerto 45679 está libre antes de arrancar y limpia QEMU, el socket y el
 tmpfile de OVMF en cualquier caso. Variables: las mismas que `tcp-smoke.py`.
 En la matriz el paso es `TCPSRV=1` por defecto y se omite si falta `python3` o
-`userland/build/tcp-server.elf`. Limitaciones: no cubre retransmisión/RTO,
-temporizadores ni ventana dinámica; el `SOCK_NONBLOCK` de `accept4` se guarda
-en el descriptor aceptado pero las lecturas siguen bloqueando.
+`userland/build/tcp-server.elf`. Limitaciones: el smoke ejercita un único
+cliente y handshake/echo simple; el kernel implementa retransmisión/RTO,
+temporizadores, ventana y `listen`/`accept`/`accept4` con `Pending::NetAccept`
+(sin SACK, SYN cookies ni PMTU).
 
 ## 9p read-write
 
@@ -402,14 +413,14 @@ preflight del bundle y falla si la imagen no lo lleva. Necesita busybox
 (`bb sh`): sin `/bin/busybox`, el smoke también falla. Usa solo la biblioteca
 estándar, reutiliza `QemuSession`/`AnsiFilter` y acepta las variables comunes
 más `SERIAL_LOG` (opcional); `TIMEOUT` es de 240 s por defecto. No cubre
-`xpm-aur`, la instalación HTTP (F3.2-b) y TLS/GPG están cubiertas;
-la sincronización y búsqueda de la base de datos HTTP se cubren en
-`xpm-net-smoke.py`.
+TLS/GPG ni el flujo AUR real; la sincronización, búsqueda e instalación HTTP se
+cubren en `xpm-net-smoke.py`, y `xpm-aur-smoke.py`/`gpg-smoke.py`/`tls-smoke.py`
+tienen smokes propios.
 
 ## xpm-net (F3.2-a/b)
 
 `qemu/xpm-net-smoke.py` es el smoke e2e de F3.2-a/b para la sincronización,
-búsqueda de la base de datos de `xpm` por HTTP. Genera un repositorio `xaudit` a
+búsqueda e instalación HTTP de `xpm`. Genera un repositorio `xaudit` a
 partir del paquete externo
 `cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`: escribe `xaudit.db`
 (tar gzip determinista con la entrada `xaudit/xaudit-hello 1.0.0-1`) y sirve el
@@ -418,18 +429,20 @@ legacy (`10.0.2.2` como host), inyecta `userland/xpm-net.sh` en una copia
 temporal del initramfs de la ESP y ejecuta el script con `bb sh`; la ESP
 versionada no se modifica y el temporal se borra al terminar. El guest configura
 una raíz temporal y el repositorio `http://10.0.2.2:45680`, ejecuta el binario
-pristine `/usr/opt/xpm/bin/xpm -Sy` y `-Ss xaudit-hello`, y el smoke exige
-`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
-`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; en éxito anuncia
-`xpm-net-smoke: OK`. La instalación HTTP completa está cubierta por
-`xpm-net-smoke.py` (F3.2-b); TLS y GPG tienen smokes propios con CA y firma
-locales. El repositorio de este smoke se sirve en HTTP plano y usa
+pristine `/usr/opt/xpm/bin/xpm -Sy`, `-Ss xaudit-hello` e instala
+`xaudit-hello`; el smoke exige `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`,
+`XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`, `XPM-NET-LINK=0`,
+`XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`, y verifica el binario, el
+symlink, el payload y la base de datos local; en éxito anuncia
+`xpm-net-smoke: OK`. TLS y GPG tienen smokes propios con CA y firma locales. El
+repositorio de este smoke se sirve en HTTP plano y usa
 `sig_level = "never"` y `database_sig_level = "never"`.
 Requiere `cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre; el
 script se omite si falta la cache o el fixture busybox, y la matriz también lo
 omite si falta `python3`. Variables: las comunes más `SERIAL_LOG` (opcional); `TIMEOUT`
 es de 240 s por defecto. Se ejecuta en la matriz con `XPMNET=1` (por defecto),
-después de `xpm` y antes de `job`.
+después de `xpm` y antes de `xpm-aur`/`gpg`/`tls`/`job`.
 
 ## Overlay persistente (F3.4)
 

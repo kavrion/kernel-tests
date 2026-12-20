@@ -103,9 +103,9 @@ QEMU, `debugfs` exige el contenido exacto de `/nvme-smoke.txt` y
 `mkfs.ext4`; la matriz lo ejecuta solo con `NVME=1` (apagado por defecto) y
 también comprueba que QEMU anuncia el dispositivo `nvme`.
 
-**Estado.** El kernel debe integrar `kernel::nvme` (clase PCI `01:08:02`, BAR0
-MMIO, admin/I/O queues, Identify, PRP, polling y `/dev/nvme0n1`) y el shell
-debe exponer `mount`, `umount`, `sync` y `write`.
+**Estado.** `kernel::nvme` (clase PCI `01:08:02`, BAR0 MMIO, admin/I/O queues,
+Identify, PRP, polling y `/dev/nvme0n1`) está integrado y el shell expone
+`mount`, `umount`, `sync` y `write`; el smoke está validado con `NVME=1`.
 
 ## 5. Overlay (`overlay-smoke.py`)
 
@@ -346,13 +346,18 @@ de variables OVMF; el éxito se anuncia como `net-smoke: OK` o `tcp-smoke: OK`.
 Se ejecutan en la matriz con `NET=1` y `TCP=1` (por defecto), después de
 `mknod` y antes de `job`.
 
-**Limitaciones.** La red user-mode usa `10.0.2.15/24`, puerta de enlace
-`10.0.2.2` y DNS `10.0.2.3`; el DHCP solo se ejecuta en el arranque (sin
-renovación), `ping` falla porque no hay sockets ICMP `SOCK_DGRAM`/`SOCK_RAW`,
-no hay `O_NONBLOCK`/`MSG_DONTWAIT`, y TCP no tiene retransmisión,
-temporizadores ni ventana dinámica. El DNS externo no es verificable en el
-host. Los smokes cubren UDP, TCP cliente y servidor pasivo; requieren los
-puertos libres en el host.
+**Limitaciones y deuda.** La red user-mode es local y los smokes son
+herméticos: usan `10.0.2.15/24`, puerta de enlace `10.0.2.2` y DNS
+`10.0.2.3`, sin Internet ni DNS externo (el DNS externo no es verificable en el
+host). El kernel soporta `O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`,
+`sendmsg`/`sendmmsg`/`recvmsg`, ICMP `SOCK_DGRAM`/`SOCK_RAW` con
+`ping_group_range`, DHCP con renovación/rebinding T1/T2, `listen`/`accept`/
+`accept4` con `Pending::NetAccept` y TCP fiable con retransmisión SYN/datos/FIN,
+backoff RTO, timers en `poll`, reensamblado OOO, ventana del peer con scaling,
+congestión mínima, keepalive y TIME_WAIT 60 s (sin SACK, SYN cookies ni PMTU).
+Los smokes cubren UDP, TCP cliente y servidor pasivo y requieren los puertos
+libres en el host; quedan fuera IPv6, offloads/VLAN/jumbo/varias colas, NICs
+más allá de virtio/e1000e/r8169 y cobertura incompleta de errores ICMP.
 
 ## 18bis. e1000e (`e1000e-smoke.py`)
 
@@ -416,12 +421,11 @@ corriendo. Anuncia `partition-smoke: MBR OK`, `partition-smoke: GPT OK` y
 variables OVMF. Si falta `sfdisk`, `sgdisk` o `mkfs.ext4`, imprime
 `partition-smoke: skipped (...)` y sale con 0.
 
-**Estado.** El kernel debe integrar `kernel-fs::partition::read_partitions` y
-montar la primera partición en `/mnt`; con busybox, además, debe exponer
-`/dev/vda1` como block special file y aceptar el montaje por fuente. F3.3-a
-cierra ese camino. Limitación: solo cubre una partición primaria en MBR (sin
-extendidas/lógicas) y la primera entrada GPT, en lectura; los nodos de bloque
-se limitan a `/dev/vda1`.
+**Estado.** `kernel-fs::partition::read_partitions` está integrado y monta la
+primera partición en `/mnt`; con busybox se validan además `/dev/vda1` como
+block special file y el montaje por fuente (F3.3-a). Limitación: solo cubre una
+partición primaria en MBR (sin extendidas/lógicas) y la primera entrada GPT, en
+lectura; los nodos de bloque se limitan a `/dev/vda1`.
 
 ## 26. 9p (`9p-smoke.py`)
 
@@ -520,15 +524,15 @@ matriz le pasa su `TIMEOUT`, 60 s por defecto). En éxito anuncia
 **Estado y límites.** La instalación local está verde tras los cambios del
 kernel en el cargador high-PIE grande, `fsync`/`fdatasync`, `futimens` vía
 `utimensat` con `UTIME_NULL`, los flags de `getrandom` y la corrección de la
-carrera de colocación concurrente de `mmap`. No cubre `xpm-aur`, la
-descarga/instalación de paquetes por HTTP, TLS ni la verificación GPG; la
-sincronización y búsqueda de la base de datos HTTP se cubren aparte en
-`xpm-net-smoke.py`. El paquete local y este smoke siguen verdes.
+carrera de colocación concurrente de `mmap`. No cubre TLS/GPG ni el flujo AUR
+real; la sincronización, búsqueda e instalación HTTP se cubren en
+`xpm-net-smoke.py`, y `xpm-aur-smoke.py`/`gpg-smoke.py`/`tls-smoke.py` tienen
+smokes propios. El paquete local y este smoke siguen verdes.
 
 ## 28. XPM net (`xpm-net-smoke.py`)
 
-**Qué valida.** La sincronización y búsqueda de la base de datos de `xpm` por
-HTTP (F3.2-a) sobre la red user-mode de QEMU y virtio-net legacy. El smoke
+**Qué valida.** La sincronización, búsqueda e instalación de `xpm` por
+HTTP (F3.2-a/b) sobre la red user-mode de QEMU y virtio-net legacy. El smoke
 genera un repositorio `xaudit` a partir del paquete externo
 `cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`: escribe `xaudit.db`
 (tar gzip determinista con la entrada `xaudit/xaudit-hello 1.0.0-1`), copia el
@@ -549,11 +553,16 @@ una raíz temporal en `/tmp/xpmnet`, escribe la configuración con el repositori
 
 - `xpm -Sy` y comprueba el estado 0 (`XPM-NET-SYNC=0`).
 - `xpm -Ss xaudit-hello` y comprueba el estado 0 (`XPM-NET-SEARCH=0`).
-- La base de datos debe listar `xaudit/xaudit-hello 1.0.0-1`; el script termina
-  con `XPM-NET-SMOKE-DONE`.
+- `xpm -S xaudit-hello` y comprueba el estado 0 (`XPM-NET-INSTALL=0`).
+- Verifica el binario instalado (`XPM-NET-BIN=0`), el symlink
+  `xaudit-link -> xaudit-hello` (`XPM-NET-LINK=0`), el payload `payload`
+  (`XPM-NET-PAYLOAD=0`) y la base de datos local
+  (`XPM-NET-DB=0`, cabecera `%FILES%`); el script termina con
+  `XPM-NET-SMOKE-DONE`.
 
-El smoke exige los cuatro marcadores (`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`,
-`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`) y anuncia
+El smoke exige `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`,
+`XPM-NET-BIN=0`, `XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, la
+entrada `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`, y anuncia
 `xpm-net-smoke: OK`. Si falla, añade al diagnóstico las últimas peticiones HTTP
 del servidor.
 
@@ -564,18 +573,21 @@ omite si falta `python3`. Si el fixture existe pero la imagen no lleva
 `/bin/busybox`, falla al ejecutar `bb sh`. Si el puerto está ocupado, el smoke
 falla antes de arrancar QEMU con un mensaje claro. `TIMEOUT` es de 240 s por
 defecto; la matriz le pasa su `TIMEOUT` (60 s por defecto). Se ejecuta con
-`XPMNET=1` (por defecto), después de `xpm` y antes de `job`.
+`XPMNET=1` (por defecto), después de `xpm` y antes de `xpm-aur`/`gpg`/`tls`/
+`job`.
 
 **Driver y variables.** Reutiliza `QemuSession`/`AnsiFilter` de
 `interactive-smoke.py` con `importlib`, usa solo la biblioteca estándar y limpia
 QEMU, el servidor HTTP, la ESP temporal y las variables OVMF. Acepta
 `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL`, `SERIAL_LOG` (opcional) y `TIMEOUT`.
 
-**Estado y límites.** F3.2-a cierra solo la sincronización y búsqueda de la base
-de datos por HTTP plano. La descarga e instalación de paquetes por HTTP siguen
-pendientes y el camino actual falla después de extraer el paquete; no se
-declaran soportadas. Tampoco hay TLS, verificación GPG (`sig_level` y
-`database_sig_level` son `"never"`), `xpm-aur` ni repositorios externos. La
+**Estado y límites.** F3.2-a/b cubre sincronización, búsqueda e instalación por
+HTTP plano desde el repositorio local. Este smoke usa
+`sig_level`/`database_sig_level = "never"` y no ejercita TLS ni verificación
+GPG, que tienen smokes propios (`tls-smoke.py`, `gpg-smoke.py`); tampoco usa
+repositorios externos ni Internet/DNS externo. `xpm-aur-smoke.py` cubre el
+tier 0 del PIE; el flujo AUR real se validó en el E2E del instalador online y
+la integración del helper se prueba en el repo externo `xpm-aur`. La
 instalación local de `xpm` se sigue validando en `xpm-smoke.py`.
 
 ## 29. Persistencia (`persist-smoke.py`)

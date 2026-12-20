@@ -7,17 +7,31 @@ scripts de `qemu/` y `python3`.
 
 **Estado:** F0 completo; aceptación F1; F2.1 cerrado; Bloques 3, 4, 6 y 7
 integrados; F3.1-a/b/c, F3.2, F3.2-a/b, F3.3-a/b/c y F3.4 cerrados; ext4 RW
-acotado, **NVMe real sobre QEMU (F5)**, el fallback **e1000e sin virtio-net** y
-el **inventario ACPI/DMAR y VT-d** (`AcpiTables` + `Dmar`, VT-d con
-remapping/IR y dominios por BDF; `iommu-smoke`/`iommu-ir-smoke` con y sin
-`-device intel-iommu`) integrados. La matriz funcional
-está verde; la pasada focalizada incluye
-`SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 TIMEOUT=90` y el screenshot pasa.
-La validación local de la oleada de instalación offline (2026-12-17) llegó a
-`Multi-User System` en ~41 s, sin unidades fallidas, con NetworkManager
-gestionando `lo` y `eth0` y solo `kernel: enosys 467` benigno; el detalle y los
-pendientes están en [`docs/README.md`](docs/README.md) §2 y §8. No hay CI
-remoto: todo se ejecuta en local.
+acotado, **NVMe real sobre QEMU (F5)** validado con `NVME=1`, el fallback
+**e1000e sin virtio-net** y el **inventario ACPI/DMAR y VT-d implementado**
+(`AcpiTables` + `Dmar`, remapping/IR y dominios por BDF validados por
+`iommu-smoke`/`iommu-ir-smoke`; el parseo de rutas y la deuda de context
+tables/fault queues/IOTLB avanzado siguen acotados). La red virtual cubre TCP
+fiable (retransmisión SYN/datos/FIN, RTO, reensamblado OOO, ventana, keepalive
+y TIME_WAIT), DHCP con renovación/rebinding T1/T2 e ICMP `SOCK_DGRAM`/`SOCK_RAW`
+con `ping_group_range`; los smokes de red son herméticos con QEMU user-mode y
+no usan Internet ni DNS externo. La identidad visible es X + kernel Kavrion
+(`os-release` `NAME/PRETTY_NAME="X"`, `ID=x`, `ID_LIKE=arch`, hostname `x`,
+`/etc/issue` `X (Kavrion)`, `/proc/version` `Kavrion version 0.1.0-kavrion
+(Kavrion) #1 Kavrion 0.1.0`, `uname -s` `Linux` por ABI).
+
+La validación local de referencia (2026-12-20) pasó
+`scripts/ci-release-matrix.sh` con **16 PASS / 0 FAIL / 7 SKIP** (pasos
+opt-in o sin rootfs F6 cacheado), dos builds reproducibles bit a bit del ISO
+online final `out/kavrion-online/kavrion-2026.12.20-x86_64.iso` (SHA-256
+`82243b58d2250a49b7fc25ee6b1905a849e3af086358465d6a7964bdd640b8a0`), la
+autoinstalación E2E `core` y el E2E interactivo `full`/Hyprland (AUR real vía
+`xpm-aur`), y el arranque del disco instalado con identidad visible X + Kavrion y login
+`x`/`kavrion`; la validación histórica offline (2026-12-17) llegó a
+`Multi-User System` en ~28 s. La serie de login `serial-getty@ttyS0` quedó
+verificada con sonda el 2026-12-14. El detalle y los pendientes están en
+[`docs/README.md`](docs/README.md) §2 y §8. No hay CI remoto: todo se ejecuta
+en local.
 
 ## Documentación
 
@@ -32,6 +46,7 @@ remoto: todo se ejecuta en local.
 | [`docs/matriz-y-variables.md`](docs/matriz-y-variables.md) | Orden y criterios de `matrix-smoke.sh`, variables comunes y por smoke, timeouts y logs. |
 | [`docs/ejecucion.md`](docs/ejecucion.md) | Comandos de uso: matriz, smokes individuales y arranque con una ESP concreta. |
 | [`docs/operacion-y-reglas.md`](docs/operacion-y-reglas.md) | Reglas de los tests, recuento de tests de host y validación local. |
+| [`docs/login-serie.md`](docs/login-serie.md) | Mapa del rootfs/PAM/NSS, cobertura de `serial-getty@ttyS0`, verificación del login (2026-12-14) y cobertura XTGETTCAP. |
 | [`docs/licencia.md`](docs/licencia.md) | Licencia dual y atribución. |
 
 Documentación canónica:

@@ -128,7 +128,7 @@ recorrerlos con `ls` y leerlos con `cat`. Si existe `cache/xpm/xpm-local`,
 cpio sigue siendo válido y la matriz omite los smokes `xpm` y `xpm-net`.
 `xpm-net.sh` también se versiona, pero no forma parte del cpio generado:
 `qemu/xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs para
-probar la sincronización y búsqueda HTTP de la base de datos de `xpm`.
+probar la sincronización, búsqueda e instalación HTTP de `xpm` (F3.2-a/b).
 `xpm-aur.sh` sigue el mismo patrón: `qemu/xpm-aur-smoke.py` lo inyecta junto
 con el binario externo `cache/xpm/xpm-aur/bin/xpm-aur` y sus bibliotecas para
 comprobar `--version`/`--help` del PIE dinámico; no lo empaqueta `build.sh`.
@@ -173,8 +173,8 @@ certificados), sin tocar el initramfs versionado ni `build.sh`.
 | `ptyjob.rs` | Programa `/bin/ptyjob`: PTY + `bash -i` con `PS1=job$ `, `SIGWINCH`/`trap`, Ctrl-Z, `jobs`, `bg`, `fg`, `kill -9 %1` y `exit`; marcadores `ptyjob: ok`/`fail`. |
 | `pthread.c` | Programa C `/usr/bin/pthread` (glibc dinámica): dos hilos con contador y mutex (10000 incrementos cada uno), `pthread_join`, condición con `signal`/`wait`; marcadores `pthread: join ok`/`cond ok`/`ok`/`fail`. |
 | `xpm-local.sh` | Script guest versionado (F3.4): escribe la configuración de `xpm`, ejecuta `xpm --version`, instala el `.xp` en `/tmp/xpmsmoke/root`, comprueba el symlink `xaudit-link -> xaudit-hello` y el payload e imprime `XPM-SMOKE-DONE`. `build.sh` lo copia a `usr/opt/xpm` cuando existe `cache/xpm/xpm-local`. |
-| `xpm-net.sh` | Script guest versionado (F3.2-a): configura `/tmp/xpmnet` con el repositorio `xaudit` en `http://10.0.2.2:45680`, `sig_level`/`database_sig_level = "never"` y `scriptlet_mode = "skip"`, ejecuta `xpm -Sy` y `xpm -Ss xaudit-hello`, e imprime `XPM-NET-SYNC=<code>`, `XPM-NET-SEARCH=<code>` y `XPM-NET-SMOKE-DONE`; no instala paquetes. `qemu/xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs; `build.sh` no lo empaqueta. |
-| `xpm-aur.sh` | Script guest versionado (F3.3, tier-0 de `xpm-aur`): fija `LD_LIBRARY_PATH=/usr/opt/xpm/lib`, ejecuta `/usr/opt/xpm/bin/xpm-aur --version` (debe imprimir `xpm-aur 0.1.4`) y `--help`, e imprime `XPM-AUR-VERSION=<code>`, `XPM-AUR-HELP=<code>` y `XPM-AUR-SMOKE-DONE`. `qemu/xpm-aur-smoke.py` lo inyecta junto con el binario externo y sus bibliotecas en una ESP temporal; `build.sh` no lo empaqueta ni lo ejecuta. |
+| `xpm-net.sh` | Script guest versionado (F3.2-a/b): configura `/tmp/xpmnet` con el repositorio `xaudit` en `http://10.0.2.2:45680`, `sig_level`/`database_sig_level = "never"` y `scriptlet_mode = "skip"`, ejecuta `xpm -Sy`, `xpm -Ss xaudit-hello` e instalación de `xaudit-hello`, y emite `XPM-NET-SYNC=<code>`, `XPM-NET-SEARCH=<code>`, `XPM-NET-INSTALL=<code>`, `XPM-NET-BIN=<code>`, `XPM-NET-LINK=<code>`, `XPM-NET-PAYLOAD=<code>`, `XPM-NET-DB=<code>` y `XPM-NET-SMOKE-DONE`; verifica binario, symlink, payload y base de datos local. `qemu/xpm-net-smoke.py` lo inyecta en una copia temporal del initramfs; `build.sh` no lo empaqueta. |
+| `xpm-aur.sh` | Script guest versionado (F3.3, tier-0 de `xpm-aur`): fija `LD_LIBRARY_PATH=/usr/opt/xpm/lib`, ejecuta `/usr/opt/xpm/bin/xpm-aur --version` (debe imprimir `xpm-aur 0.1.4`) y `--help`, e imprime `XPM-AUR-VERSION=<code>`, `XPM-AUR-HELP=<code>` y `XPM-AUR-SMOKE-DONE`. `qemu/xpm-aur-smoke.py` lo inyecta junto con el binario externo y sus bibliotecas en una ESP temporal; `build.sh` no lo empaqueta ni lo ejecuta. El flujo AUR real se validó en el E2E del instalador online y la integración del helper se prueba en `xpm-aur` (sin smoke QEMU AUR dedicado). |
 | `gpg-smoke.sh` | Script guest versionado (F3, firmas GPG): copia `pubring.gpg` a `/tmp/f3gpg` (chmod 700), ejecuta `gpg --batch --no-tty --no-default-keyring --homedir ... --verify` sobre el payload bueno y sobre la copia manipulada, e imprime `GPG-GOOD=0` (código 0 y `Good signature`), `GPG-BAD=0` (rechazo con código distinto de 0) y `GPG-SMOKE-DONE`. `qemu/gpg-smoke.py` lo inyecta en una ESP temporal; `build.sh` no lo empaqueta. |
 | `tls-smoke.sh` | Script guest versionado (F3, TLS verificado): fija `LD_LIBRARY_PATH=/usr/opt/f3/lib`, ejecuta `/usr/opt/f3/bin/tls-fetch 10.0.2.2 45681 <ca>` para obtener el payload servido y repite con la CA incorrecta; exige `TLS-SMOKE=OK` con el payload, rechazo de la CA mala y emite `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`. `qemu/tls-smoke.py` lo inyecta en una ESP temporal; `build.sh` no lo empaqueta. |
 | `user.ld` | Script del linker: base `0x400000`, `ENTRY(_start)`, segmentos R-X y RW. |
@@ -227,7 +227,9 @@ certificados), sin tocar el initramfs versionado ni `build.sh`.
   sus bibliotecas salen de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`.
   El smoke inyecta el binario, las bibliotecas que falten y `xpm-aur.sh` en
   una ESP temporal. Si falta el binario, las bibliotecas o busybox, se omite
-  con código 0; el RPC real de AUR y las compilaciones quedan diferidos.
+  con código 0; el flujo AUR real se validó en el E2E del instalador online
+  (sin smoke QEMU AUR dedicado) y las compilaciones quedan fuera de este smoke;
+  la integración del helper se prueba en el repo externo `xpm-aur`.
 - `gpg` del host, `ldd` y `cache/rootfs/usr/bin/gpg` (workspace) para
   `qemu/gpg-smoke.py`: el smoke genera una clave desechable, inyecta el binario
   y su closure en una ESP temporal y ejecuta `gpg-smoke.sh`. Si falta el
@@ -378,7 +380,8 @@ segmentos y el contenido del cpio. Los fixtures estáticos base incluyen
 `cache/rootfs` el cpio
 crece, pero debe seguir por debajo del heap bump de 16 MiB que usa el stub UEFI
 para leer el initramfs; la closure sin busybox cabe en el objetivo de 8 MiB del
-initramfs dinámico de `docs/22`.
+initramfs dinámico descrito en el documento externo de kernel-meta
+`docs/22-f2-dinamico-mmap-ldso.md`.
 
 ## ELF esperado
 
@@ -456,12 +459,18 @@ Usa la instrucción `syscall` con la ABI Linux x86_64:
 
 `/bin/net`, `/bin/tcp` y `/bin/tcp-server` usan la ABI `syscall` con sus propios wrappers:
 `socket` (41), `bind` (49), `getsockname` (51), `sendto` (44), `recvfrom` (45),
-`connect` (42), `read` (0), `write` (1), `close` (3) y `sched_yield` (24). El
+`connect` (42), `listen` (50), `accept` (43), `read` (0), `write` (1),
+`close` (3) y `sched_yield` (24). El
 dominio es `AF_INET` (`2`), el tipo `SOCK_DGRAM` (`2`) o `SOCK_STREAM` (`1`) y
 el protocolo `0`; `sockaddr_in` ocupa 16 bytes con `sin_family` en orden de host
 y `sin_port`/`sin_addr` en orden de red. `recvfrom`/`read` bloquean y `connect`
-puede devolver `EAGAIN`; el kernel no implementa `O_NONBLOCK` ni
-`MSG_DONTWAIT`.
+puede devolver `EAGAIN`; el kernel soporta `O_NONBLOCK`/`SOCK_NONBLOCK`/
+`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg`, `listen`/`accept`/`accept4` con
+`Pending::NetAccept` e ICMP `SOCK_DGRAM`/`SOCK_RAW` con `ping_group_range`,
+además de TCP fiable (retransmisión SYN/datos/FIN, backoff RTO, timers en
+`poll`, reensamblado OOO, ventana del peer con scaling, congestión mínima,
+keepalive y TIME_WAIT 60 s; sin SACK, SYN cookies ni PMTU). Los smokes de red
+son herméticos (sin Internet ni DNS externo).
 
 La shell usa las llamadas de proceso, consola y archivos; `/bin/sig` añade
 `rt_sigaction` (13), `rt_sigreturn` (15) y `kill` (62) con la misma ABI,
@@ -600,10 +609,9 @@ como primer argumento (sin espacios); en caso de error imprimen
      `fork: wait error <errno>\n`, abandonando el builtin.
 4. Si `fork` falla, el shell imprime `fork: error <errno>\n`.
 
-**El `wait4` del kernel todavía no bloquea**: no hay espera bloqueante ni
-dormir al padre, así que la shell consulta con `WNOHANG` y cede la CPU con
-`sched_yield` entre intentos. Cuando el kernel soporte la espera bloqueante,
-bastará con llamar a `wait4` sin `WNOHANG`.
+El kernel ya soporta **`wait4` bloqueante**; el builtin `fork` (y el resto de
+builtins que cosechan hijos) mantiene a propósito el sondeo con `WNOHANG` y
+`sched_yield` entre intentos para no cambiar el flujo del fixture.
 
 Ejemplo (el orden de las líneas del hijo y del padre puede variar según el
 planificador; el pid es el que asigne el kernel):
@@ -819,7 +827,8 @@ interactiva, no desde este programa.
 
 ### `highmem`: región alta de usuario, mmap y SIGSEGV
 
-`highmem` valida la región alta de F2 descrita en `docs/22` §2. El builtin
+`highmem` valida la región alta de F2 descrita en el documento externo de
+kernel-meta `docs/22-f2-dinamico-mmap-ldso.md` §2. El builtin
 encadena `fork` + `execve` igual que `poll`:
 
 1. Construye `/bin/highmem\0` y argv `["highmem", NULL]`, hace `fork` (57) y,
@@ -863,8 +872,9 @@ usarse como gate hasta que la integración de F2 aterrice.
 
 ### `filemap`: mmap file-backed sobre tmpfs y CpioFs
 
-`filemap` valida el `mmap` file-backed del Bloque 2 de F2 descrito en
-`docs/22` §3.3/§4.5. El builtin encadena `fork` + `execve` igual que
+`filemap` valida el `mmap` file-backed del Bloque 2 de F2 descrito en el
+documento externo de kernel-meta `docs/22-f2-dinamico-mmap-ldso.md` §3.3/§4.5.
+El builtin encadena `fork` + `execve` igual que
 `highmem`:
 
 1. Construye `/bin/filemap\0` y argv `["filemap", NULL]`, hace `fork` (57) y,
@@ -1057,9 +1067,13 @@ el builtin de la shell). El smoke `../qemu/net-smoke.py` los exige junto con el
 prompt `kernel> ` siguiente, levanta el servidor UDP del host en
 `0.0.0.0:45678` y comprueba que recibió el datagrama. No necesita busybox ni
 `cache/rootfs`: `build.sh` empaqueta siempre `bin/net`. Limitaciones: la red
-user-mode es estática (`10.0.2.15/24`, puerta de enlace `10.0.2.2`), no hay
-`O_NONBLOCK`/`MSG_DONTWAIT` y `sendto` no reintenta `EAGAIN`; si el ARP no está
-resuelto, el fixture falla.
+user-mode es local (`10.0.2.15/24`, puerta de enlace `10.0.2.2`) y el smoke es
+hermético (sin Internet ni DNS externo); el fixture usa `sendto` bloqueante y
+no reintenta `EAGAIN`; si el ARP no está resuelto, falla. El kernel sí soporta
+`O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg` e
+ICMP `SOCK_DGRAM`/`SOCK_RAW` con `ping_group_range`; quedan fuera IPv6,
+offloads/VLAN/jumbo/varias colas, NICs más allá de virtio/e1000e/r8169 y
+cobertura incompleta de errores ICMP.
 
 ### `tcp`: TCP cliente ping/pong en QEMU user-mode
 
@@ -1081,9 +1095,13 @@ Marcadores contractuales: `tcp: ok` y `tcp: status=0`. El smoke
 `../qemu/tcp-smoke.py` los exige junto con el prompt siguiente, levanta el
 servidor TCP del host en `0.0.0.0:45679` y comprueba que recibió el `ping`. No
 necesita busybox ni `cache/rootfs`: `build.sh` empaqueta siempre `bin/tcp`.
-Limitaciones: solo cubre el cliente TCP; el kernel no implementa
-`listen`/`accept`, retransmisión, temporizadores ni ventana dinámica, y no hay
-`O_NONBLOCK`/`MSG_DONTWAIT`.
+Limitaciones: el smoke cubre un intercambio cliente simple; el kernel implementa
+TCP fiable con retransmisión SYN/datos/FIN, backoff RTO, timers en `poll`,
+reensamblado OOO, ventana del peer con scaling, congestión mínima, keepalive y
+TIME_WAIT 60 s (sin SACK, SYN cookies ni PMTU), además de
+`O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg` y
+`listen`/`accept`/`accept4` con `Pending::NetAccept`; los smokes son herméticos
+sin Internet ni DNS externo.
 
 ### `tcp-server`: TCP servidor pasivo en QEMU user-mode
 
@@ -1107,9 +1125,12 @@ Marcadores contractuales: `tcp-server: ok` y `tcp-server: status=0`. El smoke
 QEMU con `-netdev user,id=net0,hostfwd=tcp::45679-:45679`; el cliente del host
 conecta a `127.0.0.1:45679`, envía `hello\n` y exige la respuesta
 `tcp-server: hello\n`. No necesita busybox ni `cache/rootfs`: `build.sh`
-empaqueta siempre `bin/tcp-server`. Limitaciones: sin retransmisión, RTO,
-temporizadores ni ventana dinámica; el backlog lo recorta `TCP_MAX_BACKLOG` y
-`SOCK_NONBLOCK` de `accept4` se guarda pero las lecturas siguen bloqueando.
+empaqueta siempre `bin/tcp-server`. Limitaciones: el smoke ejercita un único
+cliente y handshake/echo simple; el kernel implementa retransmisión/RTO,
+temporizadores, ventana con scaling, keepalive, TIME_WAIT, `O_NONBLOCK`/
+`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg` y
+`listen`/`accept`/`accept4` con `Pending::NetAccept` (sin SACK/SYN cookies/
+PMTU); el backlog lo recorta `TCP_MAX_BACKLOG`.
 
 ### `job`: stop/continue y estados de `wait4`
 
@@ -1342,8 +1363,9 @@ es `../qemu/ash-smoke.py`; con el kernel actual:
   symlinks del initramfs; `ls -l` exige modo `-rw-r--r--` y tamaño 17.
 - Los pipes (`echo pipe | cat`, `dd | cat`, `ls | head`) y las redirecciones
   (`> /tmp/redir`, `> /dev/null`) usan `pipe`/`pipe2`, `fork` y `dup2`.
-- `mount -t proc proc /proc`, `ls /proc`, `cat /proc/version` y
-  `umount /proc` ejercitan el procfs estático.
+- `mount -t proc proc /proc`, `ls /proc`, `cat /proc/version` (marcador
+  `Kavrion version 0.1.0-kavrion (Kavrion) #1 Kavrion 0.1.0`) y `umount /proc`
+  ejercitan el procfs estático.
 - `exit` cierra ash y vuelve a `kernel> `, donde el padre imprime
   `bb: status=0`.
 
@@ -1457,7 +1479,7 @@ y código de salida `0`.
    `/usr`, `/lib` y `/lib64`. Hay que respetar los subdirectorios y los
    `S_IFLNK` al extraer.
    El stub UEFI lee el archivo completo en un heap bump estático de 16 MiB
-   antes del handoff.
+   antes de transferir el control al kernel.
 2. Leer el ELF de `init` y validar `e_ident`, `ET_EXEC` y `EM_X86_64`.
 3. Para cada `PT_LOAD`: mapear en `p_vaddr` con los permisos de `p_flags`,
    copiar `p_filesz` bytes desde `p_offset`, y zerar

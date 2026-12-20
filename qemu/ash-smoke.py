@@ -107,8 +107,8 @@ STEPS = (
     ),
     (
         "cat /proc/version",
-        (b"Linux version",),
-        "procfs version ('Linux version')",
+        (b"Kavrion version",),
+        "procfs version ('Kavrion version')",
     ),
     ("umount /proc", (), "umount procfs and ash prompt"),
 )

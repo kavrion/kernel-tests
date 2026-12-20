@@ -36,7 +36,7 @@ Pasos, en orden:
 | 7 | interactive | `interactive-smoke.py` | `INTERACTIVE` | `INTERACTIVE=0` lo omite; si falta `python3` se omite con aviso, salvo `INTERACTIVE=1` explícito, que falla. |
 | 8 | ash | `ash-smoke.py` | `ASH` | `ASH=0` lo omite; si falta el fixture busybox se omite con mensaje. |
 | 9 | signal | `signal-smoke.py` | `SIGNAL` | `SIGNAL=0` lo omite; necesita busybox; si falta `python3`, se omite con aviso. |
-| 10 | poll | `poll-smoke.py` | `POLL` | `POLL=0` lo omite; si falta `python3`, se omite con aviso. |
+| 10 | poll | `poll-smoke.py` | `POLL` | `POLL=0` lo omite; si falta `python3`, se omite con aviso; `epoll` cubre `EPOLLET`/`EPOLLONESHOT` por registro; faltan `epoll_create`, `EPOLLEXCLUSIVE` y anidamiento. |
 | 11 | preempt | `preempt-smoke.py` | `PREEMPT` | `PREEMPT=0` lo omite; si falta `python3`, se omite con aviso. |
 | 12 | fpu | `fpu-smoke.py` | `FPU` | `FPU=0` lo omite; si falta `python3`, se omite con aviso. |
 | 13 | high | `high-smoke.py` | `HIGH` | `HIGH=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script porque la imagen ya incluye `/bin/highmem`. |
@@ -45,14 +45,19 @@ Pasos, en orden:
 | 16 | fsat | `fsat-smoke.py` | `FSAT` | `FSAT=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsmeta. |
 | 17 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | `XATTRFLOCK=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script; después del fsat. |
 | 18 | mknod | `mknod-smoke.py` | `MKNOD` | `MKNOD=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o si el guest reporta `mknod: fail`; después del xattrflock. |
-| 19 | net | `net-smoke.py` | `NET` | `NET=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto UDP 45678 está ocupado o el guest no recibe `pong`; después del mknod. |
-| 20 | tcp | `tcp-smoke.py` | `TCP` | `TCP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto TCP 45679 está ocupado o el guest no completa `connect`/eco; después del net. |
+| 18b | dhcp | `dhcp-smoke.py` | `DHCP` | `DHCP=0` lo omite; si falta `python3`, se omite con aviso; exige `kernel: dhcp lease ip=10.0.2.15 gw=... dns=...`, `resolv.conf` con `nameserver <dns>` y, con `DHCP_FALLBACK=1`, `kernel: dhcp fallback static`; el kernel aplica renovación/rebinding T1/T2; después del mknod. |
+| 19 | net | `net-smoke.py` | `NET` | `NET=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto UDP 45678 está ocupado o el guest no recibe `pong`; usa QEMU user-mode hermético sin Internet/DNS externo; después del dhcp. |
+| 20 | tcp | `tcp-smoke.py` | `TCP` | `TCP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el puerto TCP 45679 está ocupado o el guest no completa `connect`/eco; el kernel implementa TCP fiable (retransmisión/RTO/timers/OOO/ventana/keepalive/TIME_WAIT, sin SACK/SYN cookies/PMTU); después del net. |
 | 20b | e1000e | `e1000e-smoke.py` | `E1000E` | `E1000E=0` (por defecto) lo omite; con `E1000E=1` arranca con `-netdev user,id=n0 -device e1000e,netdev=n0` y sin virtio-net, exige MAC/link/DHCP, `/etc/resolv.conf` y el UDP echo; falla si el puerto UDP 45678 está ocupado o si aparece `e1000e none/error`; después del tcp. |
-| 21 | 9p | `9p-smoke.py` | `NINEP` | `NINEP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el guest no ve `/host`, falla la fase RW, la verificación del host detecta diferencias o falta busybox (`bb`/`bb sh`); después del tcp. |
+| 20c | tcp-server | `tcp-server-smoke.py` | `TCPSRV` | `TCPSRV=0` lo omite; si falta `python3` o `userland/build/tcp-server.elf`, se omite con aviso; usa `bind`/`listen`/`accept` (`Pending::NetAccept`) y `hostfwd` `45682->45679`; falla si el puerto 45682 está ocupado; después del e1000e. |
+| 21 | 9p | `9p-smoke.py` | `NINEP` | `NINEP=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script, el guest no ve `/host`, falla la fase RW, la verificación del host detecta diferencias o falta busybox (`bb`/`bb sh`); después del tcp-server. |
 | 22 | persist | `persist-smoke.py` | `PERSIST` | `PERSIST=0` lo omite; si falta `python3` o el fixture busybox, se omite con aviso; falla si no aparece `kernel: persist overlay ok`, si falla la escritura/lectura o si el host no ve `root/upper/file.txt`; después del 9p. |
 | 23 | xpm | `xpm-smoke.py` | `XPM` | `XPM=0` lo omite; si falta `python3` o `cache/xpm/xpm-local`, se omite con aviso; falla si el guest no imprime `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink, el payload y `XPM-SMOKE-DONE`; después del persist. |
-| 24 | xpm-net | `xpm-net-smoke.py` | `XPMNET` | `XPMNET=0` lo omite; si falta `python3`, `cache/xpm/xpm-local` o el fixture busybox, se omite con aviso; falla si falta el script, el puerto 45680 está ocupado o no aparecen `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; después del xpm. |
-| 25 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del xpm-net. |
+| 24 | xpm-net | `xpm-net-smoke.py` | `XPMNET` | `XPMNET=0` lo omite; si falta `python3`, `cache/xpm/xpm-local` o el fixture busybox, se omite con aviso; falla si falta el script, el puerto 45680 está ocupado o no aparecen `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`, `XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; HTTP plano con `sig_level`/`database_sig_level="never"`; después del xpm. |
+| 24b | xpm-aur | `xpm-aur-smoke.py` | `XPMAUR` | `XPMAUR=0` lo omite; si falta `python3`, el binario `cache/xpm/xpm-aur/bin/xpm-aur`, las bibliotecas o busybox, se omite con aviso; exige `xpm-aur 0.1.4`, `--help` con 0 y `XPM-AUR-VERSION=0`/`XPM-AUR-HELP=0`/`XPM-AUR-SMOKE-DONE`; el flujo AUR real se validó en el E2E del instalador online (sin smoke QEMU AUR dedicado); después del xpm-net. |
+| 24c | gpg | `gpg-smoke.py` | `GPG` | `GPG=0` lo omite; si falta `python3`, `gpg` del host, `ldd`, `cache/rootfs/usr/bin/gpg` o busybox, se omite con aviso; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`; después del xpm-aur. |
+| 24d | tls | `tls-smoke.py` | `TLS` | `TLS=0` lo omite; si falta `python3`, `openssl` del host, cliente hermético o busybox, se omite con aviso; falla si el puerto 45681 está ocupado; exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`; después del gpg. |
+| 25 | job | `job-smoke.py` | `JOB` | `JOB=0` lo omite; si falta `python3`, se omite con aviso; después del tls. |
 | 26 | dyn | `dyn-smoke.py` | `DYN` | `DYN=0` lo omite; si falta `python3`, se omite con aviso; falla si falta el script o el loader de `PT_INTERP`. |
 | 27 | bash | `bash-smoke.py` | `BASH` | `BASH=0` lo omite (variable especial); si falta `python3`, se omite con aviso; falla si falta el script o la closure de bash/coreutils. |
 | 28 | pty | `pty-smoke.py` | `PTY` | `PTY=0` lo omite; si falta `python3`, se omite con aviso; falla si faltan el script, `bin/pty`, la closure de bash o los ioctls del Bloque 6. |
@@ -74,27 +79,31 @@ Los smokes fbcon, drm, gpu y compositor también usan la ESP y `ACCEL=tcg` en la
 `drm` depende de que el kernel registre `/dev/dri/card0` y de que el fixture
 `bin/drm` esté en el initramfs; `gpu` añade `virtio-gpu-pci,disable-legacy=on`
 y comprueba que el backend seleccionado es virtio-gpu. Los smokes virtio, ext4, ext4 rw, partition, overlay, interactivo, ash, signal, poll,
-preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, net, tcp, 9p,
-persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob, pthread, nvme e iommu usan
-`ACCEL=tcg` y
-heredan `TIMEOUT`; partition usa un `TIMEOUT` por arranque MBR/GPT, persist lo
-aplica por arranque, 9p usa 90 s por defecto en el script y xpm/xpm-net usan
-240 s. `fsmeta` va después de `filemap`; no se omite si falta el fixture
-busybox. `fsat`, `xattrflock`, `mknod`, `net`, `tcp`, `9p`, `persist`, `xpm` y
-`xpm-net` van entre `fsmeta` y `job`; `fsat`, `xattrflock`, `mknod`, `net` y
-`tcp` usan fixtures propios que se empaquetan siempre; `net`/`tcp` añaden
-virtio-net legacy, la red user-mode de QEMU y los puertos 45678/45679 del host;
-`e1000e` añade el mismo puerto UDP 45678 con `-device e1000e` y sin
-virtio-net. `iommu` arranca dos veces sin NIC ni discos extra, con y sin
-`-device intel-iommu`, y solo valida el inventario ACPI y el parseo DMAR.
-`xpm-net` usa la misma red y virtio-net legacy con el puerto 45680, sirve un
-repositorio `xaudit` generado y exige `cache/xpm/xpm-local` y busybox (`bb sh`);
-no descarga ni instala paquetes. `9p` usa virtio-9p legacy, ejecuta lectura y
-fase RW y no hace preflight de busybox: `bb` y `bb sh` son obligatorios y, sin
-`/bin/busybox`, falla. La fase RW se verifica en el share del host tras cerrar
-QEMU. `persist` reutiliza 9p con dos arranques y exige busybox; `xpm` y
-`xpm-net` usan el fixture externo `cache/xpm/xpm-local` y la matriz los omite si
-falta.
+preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod, dhcp, net, tcp,
+e1000e, tcp-server, 9p, persist, xpm, xpm-net, xpm-aur, gpg, tls, job, dyn,
+bash, pty, ptyjob, pthread, nvme e iommu usan `ACCEL=tcg`; la matriz les pasa su
+`TIMEOUT`. `partition` usa un `TIMEOUT` por arranque MBR/GPT, `persist` lo
+aplica por arranque e `iommu`/`iommu-ir` usan 90/120 s por arranque en sus
+scripts; `xpm`/`xpm-net`/`xpm-aur` usan 240 s y `gpg`/`tls` 180 s por defecto.
+`fsmeta` va después de `filemap`; no se omite si falta el fixture busybox.
+`fsat`, `xattrflock`, `mknod`, `dhcp`, `net`, `tcp`, `e1000e`, `tcp-server`,
+`9p`, `persist`, `xpm`, `xpm-net`, `xpm-aur`, `gpg` y `tls` van entre `fsmeta`
+y `job`; `fsat`, `xattrflock`, `mknod`, `net`, `tcp` y `tcp-server` usan
+fixtures propios que se empaquetan siempre. Los smokes de red usan QEMU
+user-mode hermético (sin Internet ni DNS externo): `net`/`tcp` añaden
+virtio-net legacy y los puertos 45678/45679 del host; `e1000e` añade el mismo
+puerto UDP 45678 con `-device e1000e` y sin virtio-net; `tcp-server` usa
+`hostfwd` 45682->45679. `iommu` arranca dos veces sin NIC ni discos extra, con
+y sin `-device intel-iommu`, y valida ACPI/DMAR y remapping; `iommu-ir` valida
+IR/dominios por BDF. `xpm-net` usa la misma red y virtio-net legacy con el
+puerto 45680, sirve un repositorio `xaudit` generado, instala `xaudit-hello`
+por HTTP plano (`sig_level`/`database_sig_level="never"`) y exige
+`cache/xpm/xpm-local` y busybox (`bb sh`). `9p` usa virtio-9p legacy, ejecuta
+lectura y fase RW y no hace preflight de busybox: `bb` y `bb sh` son
+obligatorios y, sin `/bin/busybox`, falla. La fase RW se verifica en el share
+del host tras cerrar QEMU. `persist` reutiliza 9p con dos arranques y exige
+busybox; `xpm`, `xpm-net`, `xpm-aur`, `gpg` y `tls` usan fixtures externos o de
+`cache/rootfs` y la matriz los omite si faltan.
 
 ## 2. KVM y TCG
 
@@ -116,15 +125,19 @@ Comunes a los smokes: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `TIMEOUT` (segundos,
 la consola cruda). `boot-smoke.sh` añade `OVMF_VARS_TMP` y usa `SERIAL_LOG` con
 un valor por defecto propio.
 
-La matriz añade las variables de omisión `KVM`, `KMA`, `FBCON`, `DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `IOMMU`, `PARTITION`,
-`OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
-`SMP`,
-`KMA` (0 por defecto; 1 ejecuta el smoke KMA-M0..M3),
-`FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `NET`, `TCP`, `E1000E`, `NINEP`,
-`PERSIST`, `XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD` y
-`SCREENSHOT` (`1` por defecto; `0` omite el paso; `XHCI`, `NVME`, `IOMMU` y
-`E1000E` son 0 por defecto),
-más `CARGO` para el screenshot.
+La matriz añade las variables de omisión `KVM`, `KBI`, `KMA`, `SMP`, `FBCON`,
+`DRM`, `GPU`, `COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `AML`,
+`NVME`, `IOMMU`, `IOMMU_IR`, `PARTITION`, `OVERLAY`, `INTERACTIVE`, `ASH`,
+`SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`,
+`XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `E1000E`, `TCPSRV`, `NINEP`,
+`PERSIST`, `XPM`, `XPMNET`, `XPMAUR`, `GPG`, `TLS`, `JOB`, `DYN`, `BASH`,
+`PTY`, `PTYJOB`, `PTHREAD` y `SCREENSHOT`. Por defecto son `1` (o se omiten
+con `0`) salvo `KMA`, `XHCI`, `NVME`, `IOMMU` y `E1000E`, que son `0` por
+defecto y se activan con `1`. `BASH` se recupera de `/proc/$$/environ`; además
+se aceptan `QEMU`, `OVMF_CODE`, `OVMF_VARS`, `CARGO`, `CPUS`/`QEMU_EXTRA_ARGS`
+en los smokes correspondientes y las variables `F6_*` del laboratorio F6.
+`matrix-smoke.sh` no define `MESA`, `WAYLAND`, `SECUREBOOT`, `TPM` ni
+`SANDBOX`.
 
 `BASH` es una variable especial de bash: el shell la sobrescribe con la ruta
 del ejecutable, así que `matrix-smoke.sh` recupera el valor exportado desde
@@ -146,11 +159,13 @@ subpáginas de [03-smokes.md](03-smokes.md).
   agota, el paso falla aunque el guest siga vivo.
 - `partition-smoke.py` usa un `TIMEOUT` por arranque, uno para MBR y otro para
   GPT.
-- `fsmeta-smoke.py`, `net-smoke.py`, `tcp-smoke.py`, `e1000e-smoke.py` y
-  `9p-smoke.py` usan 90 s por defecto si no se define `TIMEOUT`; la matriz siempre les pasa su
-  `TIMEOUT`, 60 s por defecto. `persist-smoke.py` aplica `TIMEOUT` a cada uno
-  de sus dos arranques y `xpm-smoke.py`/`xpm-net-smoke.py` usan 240 s por
-  defecto si no se define, aunque la matriz les pasa su `TIMEOUT`.
+- Valores por defecto de los scripts si no se define `TIMEOUT`: `fsmeta`,
+  `dhcp`, `net`, `tcp`, `tcp-server`, `e1000e`, `9p`, `gpu`, `compositor`,
+  `input` y `xhci-input` usan 90 s; `nvme`, `partition` (por arranque),
+  `persist` (por arranque) y `sandbox` usan 60 s; `iommu` 90 s por arranque e
+  `iommu-ir` 120 s por arranque; `xpm`, `xpm-net` y `xpm-aur` 240 s; `gpg` y
+  `tls` 180 s; `mesa` 240 s, `wayland` 300 s y `f6-rootfs` 180 s por intento.
+  La matriz pasa su `TIMEOUT` (60 s por defecto) cuando aplica.
 - Los smokes de laboratorio/sandbox (`mesa`, `wayland`, `secureboot`, `tpm`,
   `sandbox`) no están cableados: `matrix-smoke.sh` no lee
   `MESA`/`WAYLAND`/`SECUREBOOT`/`TPM`/`SANDBOX` y tampoco hay CI remoto.
@@ -217,8 +232,12 @@ y la imagen no lleva `/bin/busybox`; `xpm` se omite en la matriz si falta
 `cache/xpm/xpm-local`, pero el smoke individual no hace preflight y falla si la
 imagen no lleva `/usr/opt/xpm` o `/bin/busybox`. `xpm-net` se omite en la matriz
 y en el script si falta `cache/xpm/xpm-local` o el fixture busybox; si el puerto
-45680 está ocupado, falla antes de arrancar QEMU. `net` y `tcp` no se omiten si
-el puerto 45678/45679 está ocupado: fallan antes de arrancar QEMU. Si falta
+45680 está ocupado, falla antes de arrancar QEMU. `net`, `tcp` y `tcp-server`
+no se omiten si el puerto 45678/45679/45682 está ocupado: fallan antes de
+arrancar QEMU. `xpm-aur`, `gpg` y `tls` se omiten con aviso si falta su
+prerrequisito (binario/bibliotecas, `gpg`/`ldd`/cache, u `openssl`/cliente
+hermético); si el puerto 45681 está ocupado, `tls` falla antes de arrancar
+QEMU. Si falta
 `python3`, la matriz omite los pasos con un aviso; la excepción es
 `INTERACTIVE=1` explícito, que falla porque el usuario pidió ese paso. El
 criterio de merge local añade `fmt`, clippy host+UEFI, los tests de host, los
@@ -229,6 +248,15 @@ está en [06-ci-y-release.md](06-ci-y-release.md). No hay CI remoto.
 
 La matriz siguiente es la completa y se ejecuta en local antes de release; no
 hay CI remoto. F0/L0 solo cubre TCG/KVM con 2 vCPU y 2 GiB.
+
+Validación local de referencia (2026-12-20): `scripts/ci-release-matrix.sh`
+pasó con **16 PASS / 0 FAIL / 7 SKIP** (opt-in o sin rootfs F6 cacheado), el
+ISO online final `out/kavrion-online/kavrion-2026.12.20-x86_64.iso` (SHA-256
+`82243b58d2250a49b7fc25ee6b1905a849e3af086358465d6a7964bdd640b8a0`) fue
+reproducible bit a bit, y los E2E de autoinstalación `core` e interactivo
+`full`/Hyprland pasaron, con el disco instalado arrancando con identidad
+X + Kavrion y login `x`/`kavrion`; la validación histórica offline del
+2026-12-17 llegó a `Multi-User System` en ~28 s.
 
 | Dimensión | Valores |
 |---|---|
