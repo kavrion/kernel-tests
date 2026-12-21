@@ -650,3 +650,33 @@ API nueva de montaje están implementados y se validan con
 `PR_GET_DUMPABLE`, `getpriority`/`setpriority`, `alarm`/`setitimer`, `vhangup`
 y `keyctl` básico/no-op están implementados; solo queda opcional la
 verificación de `NETLINK_AUDIT` y un smoke permanente de login.
+
+## Aceptación libvirt real
+
+`libvirt-live-smoke.py` es el smoke de aceptación de la ISO online en libvirt
+real (no usa QEMU directo). Requiere `virsh` con acceso a `qemu:///system`,
+OVMF 4m (`/usr/share/edk2/x64/OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd`),
+`qemu-system-x86_64`, `qemu-img`, `mkfs.fat`/`mkfs.vfat`, `mcopy` y `script`
+(util-linux), además de red libvirt `default`.
+
+```bash
+python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
+  --iso out/kavrion-live-final3/kavrion-2026.12.20-x86_64.iso \
+  --phase live --keep --workdir /tmp/kav-live
+
+python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
+  --iso out/kavrion-live-final3/kavrion-2026.12.20-x86_64.iso \
+  --phase auto --keep --workdir /tmp/kav-auto --timeout-install 1650
+```
+
+Fases: `live` (arranque UEFI con Kavrion, ISO9660/SquashFS/loop/overlay,
+marcadores de branding, `/proc/version`, nodos `/dev` y captura de pantalla),
+`auto` (autoinstalación `core` por `cidata`, con `X_AUR_TOOLS=0`, hasta
+`KAVRION_INSTALL_DONE` y comprobaciones de validación post-instalación) e
+`installed` (arranque del disco solo, login `x`/`kavrion`, `/proc/version`
+Kavrion y `os-release` X). `--phase auto` incluye `installed` al terminar.
+Crea dominios temporales con UUID propio, q35, OVMF 4m + NVRAM privada,
+virtio-blk, virtio-gpu, virtio-rng, xHCI, CD SATA, PS/2 y red virtio; no toca
+dominios ni UUID del usuario. Los artefactos quedan en `--workdir` si se pasa
+`--keep` (o siempre en caso de fallo): `*-serial.log`, `disk.qcow2`, XML de los
+dominios, `live-screen.ppm` y `x-install.json`/`x-install.env`.

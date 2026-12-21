@@ -345,18 +345,24 @@ class VirtualMachine:
 
     def command(self, command, marker, timeout=20, per_byte=0.003):
         token = "__{}__".format(marker)
+        token_bytes = token.encode()
         self.send("echo {}; {}; echo {}\r".format(token, command, token), per_byte)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             clean = strip_ansi(self.read_log())
-            # Look for the marker after the echoed command line.
-            positions = [m.start() for m in re.finditer(re.escape(token.encode()), clean)]
+            # Match marker lines as standalone lines. Interactive shells (zsh
+            # ZLE) may echo the typed command line regardless of stty -echo;
+            # that line contains the marker as a substring, never as its own
+            # line once cols is wide enough.
+            lines = clean.replace(b"\r", b"\n").split(b"\n")
+            positions = [
+                index
+                for index, line in enumerate(lines)
+                if line.strip() == token_bytes
+            ]
             if len(positions) >= 2:
-                start = positions[0] + len(token)
-                end = positions[-1]
-                chunk = clean[start:end]
-                lines = [line for line in chunk.replace(b"\r", b"\n").split(b"\n")]
-                return b"\n".join(lines).strip()
+                chunk = b"\n".join(lines[positions[0] + 1 : positions[-1]])
+                return chunk.strip()
             time.sleep(0.2)
         raise SmokeFailure(
             "command timed out: {!r}; serial tail:\n{}".format(
@@ -423,7 +429,10 @@ def make_cidata(workdir, json_path, json_text):
     mcopy = shutil.which("mcopy")
     if not mcopy:
         raise SmokeFailure("mcopy is required for the cidata image")
+    env_path = workdir / "x-install.env"
+    env_path.write_text("X_AUR_TOOLS=0\n")
     run_or_fail([mcopy, "-i", str(image), str(json_path), "::x-install.json"])
+    run_or_fail([mcopy, "-i", str(image), str(env_path), "::x-install.env"])
     os.chmod(image, 0o666)
     return image
 
@@ -592,6 +601,17 @@ def check_installed_phase(vm, args):
                 tail_text(vm.read_log(), 4000)
             )
         )
+    # Disable echo and widen the terminal before using the marker-based
+    # command helper, otherwise the echoed command line itself contains both
+    # markers and is mistaken for the command output.
+    before_stty = len(vm.read_log())
+    vm.send("stty -echo cols 400 rows 100 2>/dev/null; echo __STTY_OK__\r", per_byte=0.002)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if b"__STTY_OK__" in strip_ansi(vm.read_log()[before_stty:]):
+            break
+        time.sleep(0.2)
+    time.sleep(0.3)
     output = vm.command(
         "cat /proc/version; echo __P1; uname -s; echo __P2; cat /etc/issue; echo __P3; "
         "grep -E '^(NAME|PRETTY_NAME|ID|ID_LIKE)=' /etc/os-release; echo __P4; "
