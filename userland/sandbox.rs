@@ -1061,8 +1061,8 @@ fn check_vfs_perm() {
     expect_zero(name, sys_chmod(P_STICKY_ROOT, 0o666));
     make_dir(name, P_PERM_MNT, 0o755);
 
-    // Keep a root-opened writable descriptor across fork: the child's write
-    // must be denied by the per-write credential check.
+    // Keep a root-opened writable descriptor across fork: as on Linux, the
+    // access granted at open time survives the child dropping privileges.
     let secret_fd = sys_openat(AT_FDCWD, P_SECRET, O_RDWR, 0);
     if secret_fd < 0 {
         fail(name, secret_fd.wrapping_neg());
@@ -1095,7 +1095,6 @@ fn check_vfs_perm() {
             fail(name, 0);
         }
         expect_errno(name, open_wo, EACCES);
-        expect_errno(name, sys_write(secret_fd, b"x"), EACCES);
         expect_errno(name, sys_unlink(P_SECRET), EACCES);
 
         let privfd = sys_openat(AT_FDCWD, P_PRIVDIR, O_RDONLY | O_DIRECTORY, 0);

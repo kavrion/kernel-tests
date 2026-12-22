@@ -36,18 +36,24 @@ su script; este catálogo resume el contrato y los marcadores.
 | poll | `poll-smoke.py` | `POLL` | `poll`/`ppoll` bloqueantes y `epoll` básico. | Nada. |
 | preempt | `preempt-smoke.py` | `PREEMPT` | Preempción por timer de un bucle de ring 3 sin syscalls. | Nada. |
 | fpu | `fpu-smoke.py` | `FPU` | Estado FPU/SSE2 por tarea. | Nada. |
-| high | `high-smoke.py` | `HIGH` | Región alta (base de 64 GiB, 1 GiB), W^X, `EFAULT` y `SIGSEGV`. | Nada. |
+| high | `high-smoke.py` | `HIGH` | Región alta (base de 64 GiB, 4 GiB), W+X anónimo privado y transiciones `mprotect`, `EFAULT` y `SIGSEGV`. | Nada. |
 | sandbox | `sandbox-smoke.py` | — (manual) | Namespaces de montaje, `open_tree`/`mount_setattr`, DAC, seccomp BPF, file caps, nodo AF_UNIX, tmpfs y futex timeout. | ESP, OVMF, `python3`; sin busybox. |
-| filemap | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `CpioFs`; pins compartidos. | Nada obligatorio; acepta `filemap: cpio skip`. |
+| filemap | `filemap-smoke.py` | `FILEMAP` | `mmap` file-backed en tmpfs (con `MAP_SHARED\|PROT_WRITE`, `msync` y `mprotect` RO->RW) y `CpioFs`; pins compartidos. | Nada obligatorio; el kernel actual monta `CpioFs` y valida `cpio ok`, pero el smoke aún acepta `filemap: cpio skip`. |
 | fsmeta | `fsmeta-smoke.py` | `FSMETA` | Metadatos F3.1-a: symlink, hard link, rename, chmod, chown y utimensat con `stat`/`readlink`; mkdir en preparación y rmdir sin check explícito. | Fixture busybox con applets de metadatos; sin él falla. |
 | fsat | `fsat-smoke.py` | `FSAT` | `*at` con `dirfd` real: `openat`, `newfstatat`, `mkdirat`, `symlinkat`, `readlinkat`, `linkat`, `renameat`, `fchmodat`, `fchownat`, `utimensat` y `unlinkat`; `EBADF`/`ENOTDIR` y ruta absoluta con fd inválido. | Nada; `bin/fsat` se empaqueta siempre. |
 | xattrflock | `xattrflock-smoke.py` | `XATTRFLOCK` | xattrs por fd y por ruta, `XATTR_CREATE`/`REPLACE`, `ENODATA`; `flock` `SH`/`EX`/`NB`/`UN`, `dup` comparte OFD y bloqueo real con `fork`+`pipe`. | Nada; `bin/xattrflock` se empaqueta siempre. |
 | mknod | `mknod-smoke.py` | `MKNOD` | `mknodat` de FIFO y regular, `mknod` absoluto, tipos con `newfstatat`, I/O no bloqueante sobre FIFO, EOF y limpieza. | Nada; `bin/mknod` se empaqueta siempre. |
-| net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`. | Servidor UDP en `0.0.0.0:45678` y puerto libre. |
-| tcp | `tcp-smoke.py` | `TCP` | TCP cliente sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre. | Servidor TCP en `0.0.0.0:45679` y puerto libre. |
+| net | `net-smoke.py` | `NET` | UDP sobre virtio-net legacy y red user-mode: socket, bind efímero, `getsockname`, `sendto` a `10.0.2.2:45678` y `recvfrom` bloqueante con `ping`/`pong`; el kernel soporta `O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg` e ICMP `SOCK_DGRAM`/`SOCK_RAW` con `ping_group_range`. | Servidor UDP en `0.0.0.0:45678` y puerto libre; smoke hermético sin Internet ni DNS externo. |
+| tcp | `tcp-smoke.py` | `TCP` | TCP cliente fiable sobre virtio-net legacy: `connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` ping/pong y cierre; el kernel implementa retransmisión SYN/datos/FIN, backoff RTO, timers en `poll`, reensamblado OOO, ventana con scaling, congestión mínima, keepalive y TIME_WAIT 60 s (sin SACK, SYN cookies ni PMTU). | Servidor TCP en `0.0.0.0:45679` y puerto libre; smoke hermético sin Internet ni DNS externo. |
+| dhcp | `dhcp-smoke.py` | `DHCP` | Lease del DHCP de QEMU user-mode, `/etc/resolv.conf` con `nameserver <dns>` y fallback estático con `DHCP_FALLBACK=1`; el kernel aplica renovación/rebinding T1/T2. | QEMU user-mode; `DHCP_EXPECT_IP` (10.0.2.15) y `DHCP_FALLBACK` (0/1); sin busybox. |
+| e1000e | `e1000e-smoke.py` | `E1000E` (0 por defecto) | Fallback e1000e sin virtio-net: MAC/link, lease DHCP, `resolv.conf` y UDP echo; el kernel soporta virtio/e1000e/r8169 y los smokes son herméticos. | Puerto UDP 45678 libre; `DHCP_EXPECT_IP`; sin busybox. |
+| tcp-server | `tcp-server-smoke.py` | `TCPSRV` | TCP servidor pasivo con `bind`/`listen`/`accept` (`Pending::NetAccept`), `hostfwd` `45682->45679` y eco `tcp-server: hello`; el fixture `tcp-server.elf` se empaqueta siempre. | Puerto TCP 45682 libre; la matriz lo omite si falta el fixture. |
 | 9p | `9p-smoke.py` | `NINEP` | 9p read-write sobre virtio-9p legacy: lectura de `/host`, subdirectorio y `bb stat`; fase RW con create/mkdir/symlink/hard link/FIFO/rename/chmod/truncate y verificación del share en el host. | QEMU con `virtio-9p-pci`; busybox (`bb` y `bb sh`); sin él falla. |
 | xpm | `xpm-smoke.py` | `XPM` | Instalación local de `xpm`: versión, instalación del `.xp`, symlink y payload; exige `XPM-SMOKE-DONE`. | Fixture externo `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a `/usr/opt/xpm`; busybox (`bb sh`); la matriz omite el paso si falta el fixture, el smoke individual falla sin el bundle. |
-| xpm-net | `xpm-net-smoke.py` | `XPMNET` | Sincronización y búsqueda HTTP de la base de datos de `xpm` (F3.2-a): servidor en `0.0.0.0:45680`, QEMU user-net y virtio-net legacy, `xpm -Sy`/`-Ss xaudit-hello`, `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; inyecta el script guest en una ESP temporal. No descarga ni instala paquetes. | Fixture externo `cache/xpm/xpm-local`, busybox (`bb sh`) y puerto 45680 libre; la matriz lo omite si falta `python3`, la cache o el fixture busybox. |
+| xpm-net | `xpm-net-smoke.py` | `XPMNET` | Sincronización, búsqueda e instalación HTTP de `xpm` (F3.2-a/b): servidor local en `0.0.0.0:45680`, QEMU user-net y virtio-net legacy, `xpm -Sy`/`-Ss xaudit-hello`/instalación de `xaudit-hello`, `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`, `XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; valida binario, symlink, payload y base de datos local; HTTP plano con `sig_level`/`database_sig_level="never"` e inyección en una ESP temporal. TLS/GPG tienen smokes propios. | Fixture externo `cache/xpm/xpm-local`, busybox (`bb sh`) y puerto 45680 libre; la matriz lo omite si falta `python3`, la cache o el fixture busybox. |
+| xpm-aur | `xpm-aur-smoke.py` | `XPMAUR` | Tier 0 hermético del PIE `xpm-aur 0.1.4`: `--version`, `--help` y `XPM-AUR-VERSION=0`/`XPM-AUR-HELP=0`/`XPM-AUR-SMOKE-DONE`; sin RPC AUR ni builds. El flujo AUR real se validó en el E2E del instalador online y la integración del helper se prueba en el repo externo `xpm-aur`. | `cache/xpm/xpm-aur/bin/xpm-aur`, bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib` y busybox (`bb sh`). |
+| gpg | `gpg-smoke.py` | `GPG` | Firma GPG buena y manipulada con anillo legacy; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`. | `gpg` del host, `ldd`, `cache/rootfs/usr/bin/gpg` y busybox (`bb sh`). |
+| tls | `tls-smoke.py` | `TLS` | TLS verificado con CA local y CA incorrecta por HTTPS en `0.0.0.0:45681`; exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`; el mirror HTTPS externo no se ejerce en smokes herméticos. | `openssl` del host, cliente hermético, busybox (`bb sh`) y puerto 45681 libre. |
 | persist | `persist-smoke.py` | `PERSIST` | Overlay persistente `/persist` sobre 9p: escritura en el primer arranque, verificación de `root/upper/file.txt` en el host y lectura en el segundo arranque. | Busybox (`bb sh`); la matriz omite el paso si falta el fixture o `python3`. |
 | job | `job-smoke.py` | `JOB` | `SIGSTOP`/`SIGCONT`, `WUNTRACED`/`WCONTINUED` y `SIGKILL` por grupo. | Nada. |
 | ptyjob | `ptyjob-smoke.py` | `PTYJOB` | Job control de `bash -i` sobre PTY. | `bin/ptyjob` y closure de bash. |
@@ -57,7 +63,7 @@ su script; este catálogo resume el contrato y los marcadores.
 | pthread | `pthread-smoke.py` | `PTHREAD` | Hilos, mutex, condición y futex compartido. | `gcc`/`cc` y `cache/rootfs`; si falta el fixture, se omite. |
 | partition | `partition-smoke.py` | `PARTITION` | MBR/GPT, primera partición ext4 en `/mnt` y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; si falta alguno, se omite. Busybox es opcional. |
 | screenshot | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8. | `cargo`, QEMU/OVMF y `esp/`. |
-| mesa llvmpipe | `mesa-smoke.py` | — (manual) | EGL/GLES surfaceless/pbuffer, renderer `llvmpipe`/`softpipe`, píxel de clear y `mesa-probe: OK`/`mesa-lab: OK`; pasa con 1 GiB/1024 VMAs. | `cache/f6/arch-rootfs.img`, QEMU/OVMF, KVM recomendado; ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
+| mesa llvmpipe | `mesa-smoke.py` | — (manual) | EGL/GLES surfaceless/pbuffer, renderer `llvmpipe`/`softpipe`, píxel de clear y `mesa-probe: OK`/`mesa-lab: OK`; pasa con 4 GiB/1024 VMAs (evidencia original con 1 GiB). | `cache/f6/arch-rootfs.img`, QEMU/OVMF, KVM recomendado; ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
 | wayland genérico | `wayland-smoke.py` | — (manual) | `logind`/`seat0`, `systemd --user`, bus de usuario, `XDG_RUNTIME_DIR` tmpfs 0700, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; `WLCHK-*=ok`; pasa con `WAYLAND_SMOKE_SHIM=0`. | Imagen F6 y dispositivos virtio (desactivables); ver [`06-wayland-mesa.md`](06-wayland-mesa.md). |
 | Secure Boot | `secureboot-smoke.py` | — (manual) | Rechazo del PE sin firmar; arranque del PE firmado y, con `SB_KBI=1` (por defecto) si hay herramientas, del KBI firmado; `sbverify` coherente. | OVMF Secure Boot, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
 | TPM 2.0 | `tpm-smoke.py` | — (manual) | Sin regresión de arranque; ACPI TPM2 CRB por QMP; comandos TPM2 en `swtpm`; `kernel: tpm2 ready`, PCR 16 extendida, `/sys/class/tpm/tpm0` y `/dev/tpm0`. | `swtpm`, OVMF y QEMU; ver [`05-red-seguridad-consola.md`](05-red-seguridad-consola.md). |
@@ -85,15 +91,18 @@ Bloque 7, si existen `gcc`/`cc` y `cache/rootfs`, compila `userland/pthread.c`
 con `-O2 -pthread` en `build/pthread.elf`, lo copia a `usr/bin/pthread`, exige
 que su interpreter sea `/lib64/ld-linux-x86-64.so.2` y que tenga
 `NEEDED libc.so.6`, y lo exige en el cpio; sin compilador avisa
-`pthread: fixture omitido (sin gcc)` y sigue. La verificación exige
-`bin/filemap`, `bin/fsat`, `bin/job`, `bin/mknod`, `bin/net`, `bin/tcp`,
-`bin/pty`, `bin/ptyjob` y `bin/xattrflock` siempre, añade `usr/bin/hello-dyn` y
-`usr/lib/libc.so.6`
-cuando la cache está presente, `usr/bin/pthread` cuando se compiló y, si la
-cache trae bash, exige además `usr/bin/bash` y `usr/lib/libreadline.so.8` en el
-cpio. El tamaño exacto cambia con el toolchain y los fixtures opcionales; el
-límite es el heap bump de 16 MiB del stub UEFI, y busybox es el que más lo
-acerca.
+`pthread: fixture omitido (sin gcc)` y sigue. La verificación exige siempre
+`init`, `bin/echo`, `bin/spin`, `bin/fpu`, `bin/sig`, `bin/polltest`,
+`bin/highmem`, `bin/filemap`, `bin/job`, `bin/pty`, `bin/ptyjob`, `bin/fsat`,
+`bin/xattrflock`, `bin/mknod`, `bin/sandbox`, `usr/bin/sandbox`, `bin/net`,
+`bin/tcp`, `bin/tcp-server`, `bin/drm` y `bin/input`; añade `bin/compositor`
+cuando hay rlib, `usr/bin/hello-dyn` y `usr/lib/libc.so.6` cuando la cache está
+presente, `usr/bin/pthread` cuando se compiló, y `usr/bin/bash` y
+`usr/lib/libreadline.so.8` si la cache los trae. `bin/compositor` se exige si
+se compiló con `kernel-gfx`; `bin/ext4rw` se copia pero no figura en la lista
+de comprobación del cpio. El tamaño exacto cambia con el toolchain y los
+fixtures opcionales; el límite es el heap bump de 16 MiB del stub UEFI, y
+busybox es el que más lo acerca.
 
 Si existe `build/busybox`, `build.sh` copia el binario a `bin/busybox` y crea
 los symlinks relativos de `APPLETS` (36 applets), incluidos los de metadatos
@@ -108,9 +117,13 @@ de `lib/` y el paquete `share/*.xp` a `usr/opt/xpm`, copia el script
 versionado `userland/xpm-local.sh` al mismo directorio y exige
 `usr/opt/xpm/bin/xpm`, `usr/opt/xpm/xpm-local.sh` y el `.xp` en el cpio. La
 cache solo aporta el binario, las bibliotecas y el paquete; el script de
-instalación es parte del repo. `userland/xpm-net.sh` también se versiona, pero
-`build.sh` no lo empaqueta: lo inyecta `xpm-net-smoke.py` en una copia temporal
-del initramfs. Si la cache no existe, el cpio sigue siendo válido, `build.sh`
-avisa y la matriz omite los pasos `xpm` y `xpm-net`; el smoke individual de
-`xpm` no hace preflight y falla si la imagen no lleva el bundle, y el de
-`xpm-net` se omite si falta la cache o el fixture busybox.
+instalación es parte del repo. `userland/xpm-net.sh`, `xpm-aur.sh`,
+`gpg-smoke.sh` y `tls-smoke.sh` también se versionan, pero `build.sh` no los
+empaqueta: los inyectan sus smokes en una copia temporal del initramfs. Si la
+cache no existe, el cpio sigue siendo válido, `build.sh` avisa y la matriz omite
+los pasos `xpm` y `xpm-net`; el smoke individual de `xpm` no hace preflight y
+falla si la imagen no lleva el bundle, y el de `xpm-net` se omite si falta la
+cache o el fixture busybox. `xpm-aur` tier 0 exige el PIE y bibliotecas
+externas; su integración de helper se prueba en el repo externo `xpm-aur` y el
+flujo AUR real se validó en el E2E del instalador online (sin smoke QEMU AUR
+dedicado).

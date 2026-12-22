@@ -1,10 +1,10 @@
-# Login serie (`serial-getty@ttyS0`): mapa, huecos y verificación
+# Login serie (`serial-getty@ttyS0`): mapa, cobertura y verificación
 
-Documento de laboratorio para preparar el login por consola serie una vez
-resueltos udev/device units y el credentials fs. No ejecuta QEMU por sí solo;
-deja el inventario del rootfs, el mapa de syscalls/ioctls, los cambios ya
-cubiertos en el kernel y el guion de verificación cuando el arranque llegue a
-multi-user.
+Documento de laboratorio del login por consola serie, verificado con sonda el
+2026-12-14 (autologin root, shell interactiva, `id -u=0` y `F6-LOGIN-OK`). No
+ejecuta QEMU por sí solo; deja el inventario del rootfs, el mapa de
+syscalls/ioctls, el estado actual de la cobertura en el kernel y los comandos
+exactos de reproducción.
 
 ## 1. Rootfs de laboratorio
 
@@ -14,8 +14,9 @@ Rootfs inspeccionado: `cache/f6/arch-rootfs` (glibc 2.44, systemd 262).
 
 `/etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf`:
 
-- Vacía `BindsTo=` y `After=` para que el getty no espere a
-  `dev-ttyS0.device` (el laboratorio no siempre tiene udev).
+- Vacía `BindsTo=` y `After=` para que el getty no dependa de
+  `dev-ttyS0.device` (aunque udev y el device unit ya funcionan en el
+  laboratorio).
 - Fija:
   `ExecStart=-/usr/bin/agetty --autologin root --noreset --noclear --keep-baud 115200,57600,38400,9600 - ${TERM}`.
 - `getty.target.wants/serial-getty@ttyS0.service` enlaza a
@@ -104,7 +105,7 @@ Binarios y librerías:
 | `setuid`/`setgid`/`setgroups`/`setre*`/`setres*`/`getres*` | login | Ya implementado en `process/cred` + `syscall/cred`. |
 | `getpwnam_r`/`getgrnam`/`initgroups` (NSS files) | login, PAM | Usa `/etc/passwd`, `/etc/group`, `/etc/nsswitch.conf` y `dlopen` de NSS; sin huecos nuevos en `kernel`/`kernel-fs`. |
 | `open`/`read`/`fopen` de `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/login.defs`, `/etc/security/*`, `/etc/shells`, `/etc/nsswitch.conf`, `/etc/environment` | login, PAM, NSS | Rootfs ext4 RW/RO legible; VFS sigue symlinks. |
-| `TIOCSCTTY`, `fchown`, `fchmod` sobre `/dev/ttyS0` | agetty, login | **Bloqueo fuera de archivos permitidos**: devtmpfs no implementa `set_owner`/`set_mode`; devuelve `NotSupported` -> `ENOSYS` (ver propuesta en `kernel/docs/11-deuda-y-limites.md`). |
+| `TIOCSCTTY`, `fchown`, `fchmod` sobre `/dev/ttyS0` | agetty, login | **Implementado y validado**: devtmpfs implementa `set_owner`/`set_mode` y actualiza los permisos del nodo `ttyS0`. |
 | `/proc/self/loginuid` | `pam_loginuid` | **Añadido** en `procfs.rs`: lectura `4294967295` si no está fijado, escritura decimal/`-1`, `truncate(0)`; estado del último pid escritor. |
 | `/proc/self/uid_map` | `pam_loginuid` | **Añadido**: contenido exacto `         0          0 4294967295\n` (33 bytes). |
 | `/proc/<pid>/limits` (`/proc/1/limits`) | `pam_limits` | **Añadido**: tabla de 16 límites coherente con `rlimit_for` (`RLIMIT_NOFILE = 512`, stack 8 MiB). |
@@ -114,12 +115,12 @@ Binarios y librerías:
 | `/dev/urandom`, `getrandom`, `/dev/null`, `/dev/tty` | crypt, glibc, login | Ya existían. |
 | `flock` | `pam_faillock` | Ya implementado; tmpfs `/run` soporta el tally. |
 | `statx`, `newfstatat`, `openat`, `getdents64`, `readlink` | PAM/NSS/loader | Ya implementados. |
-| `prctl(PR_GET_DUMPABLE)` (3) | `load_credentials` de util-linux | **Pendiente**: `misc.rs` solo acepta `PR_SET_DUMPABLE` (4); `EINVAL` hace que agetty/login miren `CREDENTIALS_DIRECTORY`. |
-| `setpriority` (141), `getpriority` (140) | login, `pam_limits` | **Pendiente** en `syscall/mod.rs`; login llama `setpriority(0,0,0)` e ignora el fallo; genera `kernel: enosys 141`. |
-| `alarm` (37) / `setitimer` (38) | login, agetty | **Pendientes** en `syscall/mod.rs`; el timeout de login no se arma, pero no bloquea. |
-| `vhangup` (153) | agetty (`-R`), login (rama EROFS) | **Pendiente** como syscall; systemd usa `TIOCVHANGUP` y ya está cubierto. |
-| `keyctl` (250) | `pam_keyinit` opcional | **Pendiente**; la pila marca el módulo como `optional`. |
-| Netlink `NETLINK_AUDIT` | `libaudit` en `pam_loginuid`/`pam_faillock`/`pam_access` | Lo trabaja el agente de netlink; los fallos de auditoría no impiden el login en la pila actual. |
+| `prctl(PR_GET_DUMPABLE)` (3) | `load_credentials` de util-linux | **Implementado y validado**; `PR_GET_DUMPABLE`/`PR_SET_DUMPABLE` cubren a agetty/login. |
+| `setpriority` (141), `getpriority` (140) | login, `pam_limits` | **Implementados y validados**; `login` llama `setpriority(0,0,0)` sin generar `enosys`. |
+| `alarm` (37) / `setitimer` (38) | login, agetty | **Implementados y validados**; el timeout de login puede armarse. |
+| `vhangup` (153) | agetty (`-R`), login (rama EROFS) | **Implementado y validado**; systemd usa además `TIOCVHANGUP`. |
+| `keyctl` (250) | `pam_keyinit` opcional | **Soporte básico/no-op implementado**; la pila marca el módulo como `optional`. |
+| Netlink `NETLINK_AUDIT` | `libaudit` en `pam_loginuid`/`pam_faillock`/`pam_access` | Queda solo como opcional la verificación de `NETLINK_AUDIT` y un smoke permanente de login; los fallos de auditoría no impiden el login en la pila actual. |
 
 ## 3. Cobertura de XTGETTCAP en modo no-contenedor
 
@@ -138,9 +139,9 @@ Revisado `repos/kernel-tests/qemu/f6-rootfs-smoke.py`:
   cada vuelta del bucle mientras espera el marcador.
 - Límite actual: `wait_for_result` retorna en cuanto aparece el marcador
   (`Startup finished in` por defecto). Si tras ese punto agetty/login/bash
-  emitieran nuevas consultas de terminal, el harness ya no las contestaría; el
-  smoke nuevo de login debe seguir bombeando `answer_terminal_queries` hasta
-  ver el prompt de login/shell.
+  emitieran nuevas consultas de terminal, el harness ya no las contestaría; un
+  smoke permanente de login debería seguir bombeando `answer_terminal_queries`
+  hasta ver el prompt de login/shell.
 
 Comando exacto para validar el arranque no-contenedor actual (sin login):
 
@@ -151,9 +152,9 @@ F6_SYSTEMD_NOCONTAINER=1 ROOTFS_BUS=virtio TIMEOUT=300 ACCEL=kvm \
   python3 repos/kernel-tests/qemu/f6-rootfs-smoke.py esp
 ```
 
-Comando exacto para la fase de getty/login cuando udev/credentials fs y los
-huecos de devtmpfs estén resueltos (fuerza XTGETTCAP y espera el marcador de
-`f6-lab.service`, que se escribe antes de `multi-user.target`):
+Comando exacto para la fase de getty/login no-contenedor (fuerza XTGETTCAP y
+espera el marcador de `f6-lab.service`, que se escribe antes de
+`multi-user.target`):
 
 ```bash
 source scripts/env.sh
@@ -179,10 +180,11 @@ F6_SYSTEMD_NOCONTAINER=1 F6_SYSTEMD_XTGETTCAP=1 F6_SYSTEMD_TERM=dumb \
 # Salida esperada: login automático de root, F6-LOGIN-OK y 0.
 ```
 
-## 4. Verificación planificada de login (smoke nuevo)
+## 4. Verificación de login (sonda y smoke permanente opcional)
 
-Pendiente de un `f6-login-smoke.py` (o extensión del smoke F6) que reutilice
-`QemuSession`/`answer_terminal_queries` de `interactive-smoke.py` y
+El login serie ya está verificado con la sonda del 2026-12-14. Queda como
+opcional un `f6-login-smoke.py` permanente (o extensión del smoke F6) que
+reutilice `QemuSession`/`answer_terminal_queries` de `interactive-smoke.py` y
 `f6-rootfs-smoke.py`. Secuencia mínima:
 
 1. Arrancar con `F6_SYSTEMD_NOCONTAINER=1`, `F6_SYSTEMD_XTGETTCAP=1`,
@@ -201,10 +203,9 @@ Pendiente de un `f6-login-smoke.py` (o extensión del smoke F6) que reutilice
    `tty` debe ser un terminal (`test -t 0`).
 5. Registrar en el log que no aparecen `FATAL: ... change permissions failed`,
    `cannot get controlling tty`, `Error writing /proc/self/loginuid` ni
-   `kernel: enosys` para los números de login ya cubiertos. Los `enosys` de
-   `keyctl`/`alarm`/`setpriority` pueden aparecer mientras sigan las propuestas
-   pendientes; deben documentarse como conocidos, no confundirse con fallo de
-   login.
+   `kernel: enosys` para los números de login ya cubiertos. Los errores de
+   `NETLINK_AUDIT` opcional pueden aparecer sin impedir el login; deben
+   documentarse como conocidos, no confundirse con fallo de login.
 6. Cerrar QEMU y conservar `SERIAL_LOG`; opcionalmente comprobar en el host
    `/var/run/utmp`/`/var/log/wtmp` si el login llegó a escribirlos.
 
@@ -212,11 +213,11 @@ Criterio de verde del login serie: prompt de root en `/dev/ttyS0`, marcador
 `F6-LOGIN-OK`, `id -u` igual a `0`, `/proc/self/loginuid` escribible y ningún
 fallo fatal de permisos/terminal en la consola.
 
-## Verificacion ejecutada (2026-12-14, imagen release KVM)
+## Verificación ejecutada (2026-12-14, imagen release KVM)
 
-Sonda `f6-login-probe.py` (espera el prompt de bash tras el autologin y envia
-comandos por la serie) sobre `F6_SYSTEMD_NOCONTAINER=1`, virtio, KVM,
-`cache/f6/logs/f6-login-probe-2.log`:
+Sonda de login (espera el prompt de bash tras el autologin y envía comandos por
+la serie) sobre `F6_SYSTEMD_NOCONTAINER=1`, virtio, KVM, con log de la sonda en
+`cache/f6/logs/`:
 
 ```text
 [  OK  ] Found device /dev/ttyS0.
@@ -224,18 +225,25 @@ comandos por la serie) sobre `F6_SYSTEMD_NOCONTAINER=1`, virtio, KVM,
 [  OK  ] Reached target Login Prompts.
 [  OK  ] Reached target Multi-User System.
 Startup finished in 40.200s (kernel) + 1min 45.810s (userspace) = 2min 26.010s.
-Arch Linux 0.1.0 (ttyS0)
+X (Kavrion) (ttyS0)
 *** LAB ROOTFS (F6 kernel test) - root autologin, no security ***
-kavrion login: root (automatic login)
-[root@kavrion ~]# echo F6-LOGIN-OK; id; tty
+x login: root (automatic login)
+[root@x ~]# echo F6-LOGIN-OK; id; tty
 F6-LOGIN-OK
 uid=0(root) gid=0(root) groups=0(root)
 /dev/ttyS0
-[root@kavrion ~]#
+[root@x ~]#
 ```
 
+La sonda original se ejecutó sobre una imagen con el banner anterior
+(`Kavrion 0.1.0-kavrion`) y hostname `kavrion`; la identidad visible actual es
+`/etc/issue` `X (Kavrion)`, hostname `x`, `/etc/os-release`
+`NAME/PRETTY_NAME="X"` (`ID=x`, `ID_LIKE=arch`) y `/proc/version`
+`Kavrion version 0.1.0-kavrion (Kavrion) #1 Kavrion 0.1.0`, con `uname -s`
+`Linux` por ABI.
+
 Un segundo comando en la misma shell (`systemctl is-active multi-user.target`)
-respondio `active`, y `F6-ALIVE-OK` se imprimio: el getty no bloquea al resto
+respondió `active`, y `F6-ALIVE-OK` se imprimió: el getty no bloquea al resto
 del sistema. Tiempo de pared de la sonda: ~60 s.
 
 Comando de referencia para el smoke contenedor (sin login, solo arranque):
@@ -246,6 +254,3 @@ cargo xtask image --release --offline
 F6_SYSTEMD=1 ROOTFS_BUS=virtio TIMEOUT=300 ACCEL=kvm \
   python3 repos/kernel-tests/qemu/f6-rootfs-smoke.py esp
 ```
-
-`filemap-smoke.py` es verde tras reconstruir
-`repos/kernel-tests/userland/build/initramfs.cpio` con `userland/build.sh`.

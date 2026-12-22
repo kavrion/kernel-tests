@@ -12,23 +12,36 @@ QEMU/OVMF, en [`../qemu/README.md`](../qemu/README.md).
 cargo xtask image
 cargo xtask screenshot
 
-# Matriz: TCG + KVM (si /dev/kvm) + fbcon + virtio + ext4 + ext4 rw +
-# partition + overlay + interactivo + ash + signal + poll + preempt + fpu +
-# fbcon + drm + gpu + compositor + input + high + filemap + fsmeta + fsat +
-# xattrflock + mknod + net + tcp + e1000e (opcional) + 9p + persist + xpm +
-# xpm-net + job + dyn + bash + pty + ptyjob + pthread + iommu (opcional) +
-# screenshot
+# Matriz: TCG + KVM (si /dev/kvm) + KBI + KMA (opcional) + smp-park + fbcon +
+# drm + gpu + compositor + input + xhci-input (opcional) + virtio + ext4 +
+# ext4 rw + AML + nvme (opcional) + iommu/iommu-ir (opcional) + partition +
+# overlay + interactivo + ash + signal + poll + preempt + fpu + high + filemap
+# + fsmeta + fsat + xattrflock + mknod + dhcp + net + tcp + e1000e (opcional)
+# + tcp-server + 9p + persist + xpm + xpm-net + xpm-aur + gpg + tls + job +
+# dyn + bash + pty + ptyjob + pthread + screenshot
 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
 # Solo el smoke, sin screenshot
 SCREENSHOT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 
-# Matriz focalizada con inventario ACPI/DMAR (el resto de pasos sigue su default)
-SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 SCREENSHOT=0 \
+# Matriz focalizada con VT-d/IR, NVMe, xHCI, e1000e y AML
+SMP=1 KMA=1 NVME=1 XHCI=1 E1000E=1 IOMMU=1 IOMMU_IR=1 AML=1 SCREENSHOT=0 \
   bash repos/kernel-tests/qemu/matrix-smoke.sh
+
+# Smoke de arranque KBI embebido y KMA
+./repos/kernel-tests/qemu/kbi-smoke.sh esp
+python3 repos/kernel-tests/qemu/kma-smoke.py esp
+python3 repos/kernel-tests/qemu/smp-park-smoke.py esp
+python3 repos/kernel-tests/qemu/f6-rootfs-smoke.py esp
 
 # Solo el smoke de la consola de framebuffer (F4.0 preview)
 python3 repos/kernel-tests/qemu/fbcon-smoke.py
+
+# DRM de memoria, virtio-gpu moderno, input y fallback xHCI
+python3 repos/kernel-tests/qemu/drm-smoke.py esp
+python3 repos/kernel-tests/qemu/gpu-smoke.py esp
+python3 repos/kernel-tests/qemu/input-smoke.py esp
+XHCI=1 python3 repos/kernel-tests/qemu/xhci-input-smoke.py esp
 
 # Solo el compositor F4.3 (kernel-gfx sobre dumb buffer + ADDFB2/SETCRTC/flip)
 python3 repos/kernel-tests/qemu/compositor-smoke.py
@@ -44,6 +57,10 @@ python3 repos/kernel-tests/qemu/ext4-rw-smoke.py
 
 # Solo el smoke MBR/GPT de la primera partición (imágenes de 32 MiB sin loop)
 python3 repos/kernel-tests/qemu/partition-smoke.py
+
+# NVMe real (requiere mkfs.ext4 y QEMU con nvme) y AML/poweroff
+python3 repos/kernel-tests/qemu/nvme-smoke.py esp
+python3 repos/kernel-tests/qemu/aml-poweroff-smoke.py esp
 
 # Solo el smoke de la demo overlay (lower, copy-up, whiteout, hard link, rename
 # y xattrs; necesita busybox con setfattr)
@@ -79,12 +96,13 @@ python3 repos/kernel-tests/qemu/tcp-smoke.py
 # Solo el fallback e1000e sin virtio-net (MAC/link/DHCP/resolv.conf + UDP)
 python3 repos/kernel-tests/qemu/e1000e-smoke.py
 
-# Solo el inventario ACPI/DMAR (q35 con y sin -device intel-iommu)
-python3 repos/kernel-tests/qemu/iommu-smoke.py
+# Solo el inventario ACPI/DMAR y VT-d (q35 con y sin -device intel-iommu)
+python3 repos/kernel-tests/qemu/iommu-smoke.py esp
+IOMMU=1 python3 repos/kernel-tests/qemu/iommu-ir-smoke.py esp
 
 # Solo el smoke TCP servidor pasivo (bind/listen/accept y hostfwd; puerto
-# 45679 libre en el host)
-python3 repos/kernel-tests/qemu/tcp-server-smoke.py
+# 45682 libre en el host)
+python3 repos/kernel-tests/qemu/tcp-server-smoke.py esp
 
 # Solo el smoke 9p read-write (F3.3-b/F3.3-c; share host0 en /host)
 python3 repos/kernel-tests/qemu/9p-smoke.py
@@ -95,9 +113,22 @@ python3 repos/kernel-tests/qemu/persist-smoke.py
 # Solo el smoke de instalación local de xpm (F3.4; requiere cache/xpm/xpm-local)
 python3 repos/kernel-tests/qemu/xpm-smoke.py
 
-# Solo el smoke de sincronización/búsqueda HTTP de la base de datos de xpm
-# (instalación HTTP; requiere cache/xpm/xpm-local, busybox y el puerto 45680 libre)
-python3 repos/kernel-tests/qemu/xpm-net-smoke.py
+# Solo el smoke de sincronización/búsqueda/instalación HTTP de xpm (F3.2-a/b;
+# requiere cache/xpm/xpm-local, busybox y el puerto 45680 libre)
+python3 repos/kernel-tests/qemu/xpm-net-smoke.py esp
+
+# xpm-aur tier 0, firmas GPG y TLS verificado (fixtures locales)
+python3 repos/kernel-tests/qemu/xpm-aur-smoke.py esp
+python3 repos/kernel-tests/qemu/gpg-smoke.py esp
+python3 repos/kernel-tests/qemu/tls-smoke.py esp
+
+# Laboratorio F6, Mesa/Wayland, Secure Boot/TPM y sandbox (manuales)
+python3 repos/kernel-tests/qemu/f6-rootfs-smoke.py esp
+python3 repos/kernel-tests/qemu/mesa-smoke.py esp
+python3 repos/kernel-tests/qemu/wayland-smoke.py esp
+python3 repos/kernel-tests/qemu/secureboot-smoke.py esp
+python3 repos/kernel-tests/qemu/tpm-smoke.py esp
+python3 repos/kernel-tests/qemu/sandbox-smoke.py esp
 
 # Solo el smoke interactivo (espera el prompt y ejecuta comandos por serie)
 python3 repos/kernel-tests/qemu/interactive-smoke.py
@@ -145,13 +176,17 @@ python3 repos/kernel-tests/qemu/ptyjob-smoke.py
 # Solo el smoke de pthread (requiere el Bloque 7 integrado)
 python3 repos/kernel-tests/qemu/pthread-smoke.py
 
-# Matriz sin smoke fbcon, virtio, ext4, partition, overlay, interactivo, ash,
-# signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock, mknod,
-# net, tcp, 9p, persist, xpm, xpm-net, job, dyn, bash, pty, ptyjob o pthread
+# Matriz sin pasos concretos (cada variable 0 omite el suyo; las que son 0
+# por defecto, como XHCI/NVME/IOMMU/E1000E/KMA, se activan con 1)
 FBCON=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+DRM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+GPU=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+COMPOSITOR=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+INPUT=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 VIRTIO=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 EXT4RW=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+AML=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PARTITION=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 OVERLAY=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 INTERACTIVE=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -169,10 +204,14 @@ MKNOD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 DHCP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 NET=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 TCP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+TCPSRV=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 NINEP=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 PERSIST=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 XPM=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 XPMNET=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+XPMAUR=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+GPG=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
+TLS=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 JOB=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 DYN=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 BASH=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
@@ -183,14 +222,27 @@ PTHREAD=0 bash repos/kernel-tests/qemu/matrix-smoke.sh
 # Desde kernel-tests, con una ESP concreta
 ./qemu/boot-smoke.sh ../../esp
 INITRD_MODE=file ./qemu/boot-smoke.sh ../../esp
+./qemu/kbi-smoke.sh ../../esp
 ./qemu/build-kbi.sh ../../esp/EFI/BOOT/BOOTX64.EFI \
   userland/build/initramfs.cpio /tmp/kbi.efi
 mkdir -p /tmp/kbi-esp/EFI/BOOT && cp /tmp/kbi.efi /tmp/kbi-esp/EFI/BOOT/BOOTX64.EFI
 INITRD_MODE=embedded ./qemu/boot-smoke.sh /tmp/kbi-esp
 bash qemu/matrix-smoke.sh ../../esp
+python3 qemu/kma-smoke.py ../../esp
+python3 qemu/smp-park-smoke.py ../../esp
 python3 qemu/fbcon-smoke.py ../../esp
+python3 qemu/drm-smoke.py ../../esp
+python3 qemu/gpu-smoke.py ../../esp
+python3 qemu/compositor-smoke.py ../../esp
+python3 qemu/input-smoke.py ../../esp
+XHCI=1 python3 qemu/xhci-input-smoke.py ../../esp
 python3 qemu/virtio-smoke.py ../../esp
 python3 qemu/ext4-smoke.py ../../esp
+python3 qemu/ext4-rw-smoke.py ../../esp
+python3 qemu/aml-poweroff-smoke.py ../../esp
+python3 qemu/nvme-smoke.py ../../esp
+python3 qemu/iommu-smoke.py ../../esp
+IOMMU=1 python3 qemu/iommu-ir-smoke.py ../../esp
 python3 qemu/partition-smoke.py ../../esp
 python3 qemu/overlay-smoke.py ../../esp
 python3 qemu/interactive-smoke.py ../../esp
@@ -209,14 +261,24 @@ python3 qemu/dhcp-smoke.py ../../esp
 python3 qemu/net-smoke.py ../../esp
 python3 qemu/tcp-smoke.py ../../esp
 python3 qemu/e1000e-smoke.py ../../esp
+python3 qemu/tcp-server-smoke.py ../../esp
 python3 qemu/9p-smoke.py ../../esp
 python3 qemu/persist-smoke.py ../../esp
 python3 qemu/xpm-smoke.py ../../esp
 python3 qemu/xpm-net-smoke.py ../../esp
+python3 qemu/xpm-aur-smoke.py ../../esp
+python3 qemu/gpg-smoke.py ../../esp
+python3 qemu/tls-smoke.py ../../esp
 python3 qemu/job-smoke.py ../../esp
 python3 qemu/dyn-smoke.py ../../esp
 python3 qemu/bash-smoke.py ../../esp
 python3 qemu/pty-smoke.py ../../esp
 python3 qemu/ptyjob-smoke.py ../../esp
 python3 qemu/pthread-smoke.py ../../esp
+python3 qemu/f6-rootfs-smoke.py ../../esp
+python3 qemu/mesa-smoke.py ../../esp
+python3 qemu/wayland-smoke.py ../../esp
+python3 qemu/secureboot-smoke.py ../../esp
+python3 qemu/tpm-smoke.py ../../esp
+python3 qemu/sandbox-smoke.py ../../esp
 ```

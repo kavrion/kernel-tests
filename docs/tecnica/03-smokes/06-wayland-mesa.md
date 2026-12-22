@@ -86,10 +86,10 @@ usable, si no `tcg`), `SERIAL_LOG` (por defecto
 
 **Resultado actual (kernel release del 2026-12-15).** Pasa con llvmpipe
 (LLVM 23.1.5): `mesa-probe: OK` y `mesa-lab: OK` con píxel `(0, 128, 255, 255)`
-(log `cache/f6/logs/mesa-clean.log`). El kernel usa región alta de 1 GiB y
-`MAX_VMAS = 1024`, suficientes para `libLLVM` (~165 MiB) y `libgallium`
-(~55 MiB) junto con su clausura. Los bloqueos previos de VA/VMA y de la ruta
-`fsconfig` quedaron resueltos.
+(logs de laboratorio en `cache/f6/logs/`). El kernel usa región alta de 4 GiB y
+`MAX_VMAS = 1024` (la evidencia original se tomó con 1 GiB), suficientes para
+`libLLVM` (~165 MiB) y `libgallium` (~55 MiB) junto con su clausura. Los
+bloqueos previos de VA/VMA y de la ruta `fsconfig` quedaron resueltos.
 
 ## 4. `qemu/wayland-smoke.py`
 
@@ -99,7 +99,9 @@ lanza `systemd` 262 como PID 1 en modo host (sin `container=docker`), sin
 `LD_PRELOAD` por defecto (`WAYLAND_SMOKE_SHIM=0`; `1` activa el shim legado
 `/usr/local/lib/f6-sysconf.so`). Responde por la consola
 serie las consultas de terminal de systemd (XTGETTCAP, CSI 18 y CPR), espera el
-prompt de login serie (`[root@kavrion ~]# `) y ejecuta
+prompt de login serie (`[root@kavrion ~]# ` por defecto, configurable con
+`WAYLAND_SMOKE_PROMPT`; la identidad visible instalada usa hostname `x`) y
+ejecuta
 `/usr/local/bin/wayland-lab-probe.sh`. Por defecto añade
 `virtio-gpu-pci,disable-legacy=on`, `virtio-keyboard-pci` y
 `virtio-mouse-pci` para que logind cree `seat0` por la vía gráfica genérica;
@@ -138,38 +140,42 @@ librerías y los `kernel: enosys <n>` encontrados. El aviso `kernel: enosys 467`
 **Resultado actual (kernel release del 2026-12-15).** Pasa con
 `WAYLAND_SMOKE_SHIM=0`: todos los `WLCHK` exigidos están en `ok` (`session-env`,
 `session-runtime`, `runtime-dir`, `logind`, `seat`, `user-manager`, `user-bus`,
-`weston-headless`, `wayland-info`, `wl-shm`) y `WLCHK-DONE=ok` (log
-`cache/f6/logs/wayland-clean.log`). El `tmpfs` de `/run/user/0` recibe sus
+`weston-headless`, `wayland-info`, `wl-shm`) y `WLCHK-DONE=ok` (logs de
+laboratorio en `cache/f6/logs/`). El `tmpfs` de `/run/user/0` recibe sus
 opciones vía `fsconfig`, `systemd --user`/setup_pam dispone de
-`rt_sigtimedwait`, y `weston`/`libgmodule` caben en la región alta de 1 GiB con
+`rt_sigtimedwait`, y `weston`/`libgmodule` caben en la región alta de 4 GiB con
 1024 VMAs.
 
 ## 5. Estado de bloqueos y límites actuales
 
 Mesa y Wayland ya no tienen bloqueos de kernel en el laboratorio: pasan con
-región alta de 1 GiB, `MAX_VMAS = 1024`, `fsconfig` aplicando `tmpfs mode=`/
-`size=`, `rt_sigtimedwait`/`kcmp` implementados, nodo `S_IFSOCK` de `AF_UNIX` y
+región alta de 4 GiB, `MAX_VMAS = 1024` (la evidencia original se tomó con
+1 GiB), `fsconfig` aplicando `tmpfs mode=`/`size=`,
+`rt_sigtimedwait`/`kcmp` implementados, nodo `S_IFSOCK` de `AF_UNIX` y
 `WAYLAND_SMOKE_SHIM=0`. Los antiguos fallos de VA/VMA, `fsconfig`, `setup_pam`
 y permisos de sockets están resueltos y sus evidencias quedan como histórico en
 `cache/f6/logs/`.
 
 Límites vigentes que no bloquean estos smokes:
 
-- `openat2` (v0 sin `RESOLVE_*`), `rseq` (validación y `EOPNOTSUPP` al
-  registrar), `copy_file_range`, `bpf`, `setxattrat`, `add_key`, `fadvise64`,
-  `settimeofday` y `name_to_handle_at` ya están despachados con validación y
-  errores honestos (sin log de `ENOSYS`); `timer_create` y `sigaltstack`
-  siguen con ENOSYS tolerado. UTS namespaces (`CLONE_NEWUTS`/`unshare`/
-  `setns`, `sethostname`/`setdomainname`, `/proc/.../ns/uts`) también están
-  soportados para `ProtectHostname`.
-- En la validación local de la oleada de instalación offline (QEMU/OVMF, disco
-  instalado, ~41 s a `Multi-User System`) no hubo crash de GLib y el único
-  `kernel: enosys` observado fue `467` (`open_tree_attr`), benigno. Esta
+- `openat2` con `RESOLVE_*` (best-effort), `rseq` validado (registro devuelve
+  `EOPNOTSUPP` y desregistro es idempotente), `timer_create`/`sigaltstack`
+  implementados, y `copy_file_range`, `bpf`, `setxattrat`, `add_key`,
+  `fadvise64`, `settimeofday` y `name_to_handle_at` despachados con validación
+  y errores honestos (sin log de `ENOSYS`). UTS namespaces
+  (`CLONE_NEWUTS`/`unshare`/`setns`, `sethostname`/`setdomainname`,
+  `/proc/.../ns/uts`) también están soportados para `ProtectHostname`.
+- En la validación local histórica de la instalación offline (QEMU/OVMF, disco
+  instalado, ~28 s de pared a login) no hubo crash de GLib y el único
+  `kernel: enosys` observado fue `467` (`open_tree_attr`), benigno. Esa
   validación no reejecuta Mesa/Wayland; los resultados de §3 y §4 corresponden
-  al kernel release del 2026-12-15.
-- DRM/KMS mantiene las limitaciones de `docs/11-deuda-y-limites.md`: sin
-  cursor, flip asíncrono, modifiers, PRIME (`EOPNOTSUPP`), syncobj ni leases;
-  un plano primario a pantalla completa.
+  al kernel release del 2026-12-15. La validación local de referencia del
+  2026-12-20 (matriz 16 PASS / 0 FAIL / 7 SKIP, ISO online reproducible y E2E
+  `core`/`full`+Hyprland) está en `docs/README.md` §2.
+- DRM/KMS mantiene las limitaciones documentadas en la documentación externa
+  del kernel (`repos/kernel/docs/11-deuda-y-limites.md`, fuera de este repo):
+  sin cursor, flip asíncrono, modifiers, PRIME (`EOPNOTSUPP`), syncobj ni
+  leases; un plano primario a pantalla completa.
 - `epoll` cubre `EPOLLET`/`EPOLLONESHOT` por registro; faltan `epoll_create`
   clásico, `EPOLLEXCLUSIVE` y anidamiento. `sched_getparam`/
   `sched_getscheduler` pueden seguir devolviendo ENOSYS (avisos de CPU usage en

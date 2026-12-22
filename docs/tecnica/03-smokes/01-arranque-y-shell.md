@@ -105,29 +105,35 @@ parsea la MADT (`kernel: acpi madt cpus=4`), aparca las tres APs
 
 **Salida.** `smp-park-smoke: OK`.
 
-## 2quinquies. Inventario ACPI/DMAR (`iommu-smoke.py`)
+## 2quinquies. Inventario ACPI/DMAR y VT-d (`iommu-smoke.py`)
 
-**Qué valida.** El inventario ACPI y el parseo DMAR (VT-d) de F5. Arranca la
-ESP dos veces con QEMU/OVMF:
+**Qué valida.** El inventario ACPI y VT-d de F5. Arranca la ESP dos veces con
+QEMU/OVMF:
 
 1. `-machine q35 -device intel-iommu`: exige
    `kernel: acpi tables=N dsdt=yes|no ssdt=N`,
-   `kernel: iommu dmar units=N` con `N > 0`, `kernel: boot ok` y el prompt
-   `kernel> `, y rechaza `kernel: acpi error`, `kernel: iommu error`,
-   `kernel: boot error` y `kernel: panic`.
+   `kernel: iommu dmar units=N` con `N > 0`, `kernel: iommu remap ok`,
+   `kernel: boot ok` y el prompt `kernel> `, y rechaza `kernel: acpi error`,
+   `kernel: iommu error`, `kernel: iommu remap error`, `kernel: boot error` y
+   `kernel: panic`.
 2. Sin `intel-iommu`: exige el mismo inventario ACPI y acepta
    `kernel: iommu dmar none` o la ausencia de la línea, pero rechaza unidades
    DMAR inesperadas.
 
 No hay NIC ni discos extra: el único cambio entre arranques es el IOMMU
-emulado. El kernel solo parsea DRHD/RMRR/ATSR; no hay context tables, tablas de
-segundo nivel, fault queues, IOTLB ni remapping.
+emulado. `iommu-ir-smoke.py` añade interrupt remapping y dominios por BDF con
+`intel-iommu,intremap=on,caching-mode=on` + e1000e (`kernel: iommu ir ok`,
+`kernel: iommu domains=N>0`, `e1000e msix=1`, `irq>0`) y comprueba que con
+`intremap=off` no aparece `kernel: iommu ir`. El kernel implementa y valida
+remapping/IR/dominios por BDF; el parseo de rutas sigue y quedan context tables
+de usuario, fault queues, IOTLB avanzado y validación física.
 
 **Requisitos.** `qemu-system-x86_64` con `q35` e `intel-iommu`, OVMF, una ESP
 válida y `python3`. Variables: `OVMF_CODE`, `OVMF_VARS`, `QEMU`, `ACCEL` (tcg),
-`TIMEOUT` (90 por arranque) y `SERIAL_LOG` (opcional; el segundo arranque usa
-`<SERIAL_LOG>.noiommu`). La matriz lo activa con `IOMMU=1` y lo omite si falta
-`python3` o el dispositivo.
+`TIMEOUT` (90 s por arranque en `iommu-smoke.py`; 120 s por arranque en
+`iommu-ir-smoke.py`) y `SERIAL_LOG` (opcional; el segundo arranque usa
+`<SERIAL_LOG>.noiommu`). La matriz lo activa con `IOMMU=1` (e `IOMMU_IR=1`) y
+lo omite si falta `python3` o el dispositivo.
 
 **Comando.**
 
@@ -174,7 +180,7 @@ interactiva de busybox. Espera `kernel> `, entra con `bb sh` y ejecuta:
 
 Exige `hello.txt`, `hello from tmpfs`, el modo `-rw-r--r--` y el tamaño 17 de
 `ls -l`, `hi`, `pipe`, `bin`, `redir`, `null` y `zero`, `uptime` y `version`,
-`Linux version`, `bb: status=0` y el prompt `kernel> `. `cat /dev/null` debe
+`Kavrion version`, `bb: status=0` y el prompt `kernel> `. `cat /dev/null` debe
 dejar el tramo entre el comando y el prompt sin más que espacio en blanco. Las
 redirecciones usan la tabla de fds por proceso, `dup2` y `O_TRUNC` (ignorado en
 `/dev/null`).
@@ -303,8 +309,9 @@ provoca `#UD` y el fixture solo usa SSE2 (XMM), no YMM.
 `highmem` y exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más
 el prompt siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el
 fixture usa `mmap` anónimo en la región alta (base `0x0000_0010_0000_0000` y
-1 GiB de tamaño), escribe y relee un patrón en cada página, exige
-`EINVAL` para `PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo
+4 GiB de tamaño), escribe y relee un patrón en cada página, valida `mmap` anónimo privado
+`PROT_READ|PROT_WRITE|PROT_EXEC` y `mprotect` RW->RWX->RX->RW, comprueba con
+`fork` + `wait4` que un hijo
 que escribe una página read-only y otro que lee una página desmunmapada mueren
 con `SIGSEGV`, exige `EFAULT` (-14) en
 `write(1, USER_HIGH_BASE+0x0200_0000, 1)`, valida `MAP_FIXED` en

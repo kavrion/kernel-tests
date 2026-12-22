@@ -26,18 +26,23 @@ un módulo externo. La matriz lo ejecuta con `KMA=1` (con `SMP=1` usa `-smp 4`).
 `-smp 4`, exige `kernel: ap parked=3` sin errores/timeouts y ejecuta comandos
 en el userland; verde en TCG y KVM.
 
-## Inventario ACPI/DMAR
+## Inventario ACPI/DMAR y VT-d
 
-`qemu/iommu-smoke.py` cubre el inventario ACPI y el parseo DMAR de F5. Arranca
-la ESP dos veces: con `-machine q35 -device intel-iommu` exige
-`kernel: acpi tables=N dsdt=yes|no ssdt=N` y `kernel: iommu dmar units=N` con
-`N>0`; sin el dispositivo exige el mismo inventario y acepta
-`kernel: iommu dmar none` o la ausencia de la línea. Rechaza
-`kernel: acpi error`, `kernel: iommu error`, `kernel: boot error` y
-`kernel: panic`, y no añade NIC ni discos. El kernel solo parsea
-DRHD/RMRR/ATSR; no hay context tables, fault queues, IOTLB ni DMA remapping.
-La matriz lo activa con `IOMMU=1` (por defecto 0) y se omite si falta
-`python3` o QEMU no anuncia `intel-iommu`.
+`qemu/iommu-smoke.py` cubre el inventario ACPI y VT-d de F5. Arranca la ESP dos
+veces: con `-machine q35 -device intel-iommu` exige
+`kernel: acpi tables=N dsdt=yes|no ssdt=N`, `kernel: iommu dmar units=N` con
+`N>0` y `kernel: iommu remap ok`; sin el dispositivo exige el mismo inventario
+y acepta `kernel: iommu dmar none` o la ausencia de la línea. Rechaza
+`kernel: acpi error`, `kernel: iommu error`, `kernel: iommu remap error`,
+`kernel: boot error` y `kernel: panic`, y no añade NIC ni discos.
+`qemu/iommu-ir-smoke.py` cubre interrupt remapping y dominios por BDF y exige
+`kernel: iommu ir ok` y `kernel: iommu domains=N>0` con
+`intel-iommu,intremap=on,caching-mode=on` + e1000e, y ausencia de `iommu ir`
+con `intremap=off`. Remapping/IR/dominios por BDF están implementados y
+validados; el parseo de rutas sigue y quedan context tables de usuario, fault
+queues, IOTLB avanzado y validación física. La matriz lo activa con `IOMMU=1`
+(por defecto 0; `IOMMU_IR=1` por defecto) y se omite si falta `python3` o QEMU
+no anuncia `intel-iommu`.
 
 ## Shell interactiva
 
@@ -131,7 +136,7 @@ bloquea el segundo write hasta que cat drena), las redirecciones
 `cat /dev/null`, `ls /dev`, `mount -t proc proc /proc`, `ls /proc`,
 `cat /proc/version`, `umount /proc` y `exit`. Exige `hello.txt`, `hello from
 tmpfs`, el modo `-rw-r--r--` y el tamaño 17 de `ls -l`, `hi`, `pipe`, `bin`,
-`redir`, `null` y `zero`, `uptime` y `version`, `Linux version` y, al salir,
+`redir`, `null` y `zero`, `uptime` y `version`, `Kavrion version` y, al salir,
 `bb: status=0` y el prompt `kernel> `. También
 falla si el arranque de ash imprime `can't access tty; job control turned off`:
 con `TIOCGPGRP`/`TIOCSPGRP` y grupos de proceso, ash se convierte en el grupo
@@ -245,9 +250,10 @@ YMM.
 dinámico de F2. Arranca la misma ESP, espera `kernel> `, envía `highmem` y
 exige `highmem: ok` y `highmem: status=0` (en cualquier orden) más el prompt
 siguiente. El builtin hace `fork` + `execve("/bin/highmem")`; el fixture usa
-`mmap` anónimo dentro de la región alta (base `0x0000_0010_0000_0000`, 1 GiB),
-escribe y relee un patrón en cada página, exige `EINVAL` para
-`PROT_WRITE|PROT_EXEC`, comprueba con `fork` + `wait4` que un hijo que escribe
+`mmap` anónimo dentro de la región alta (base `0x0000_0010_0000_0000`, 4 GiB),
+escribe y relee un patrón en cada página, valida `mmap` anónimo privado
+`PROT_READ|PROT_WRITE|PROT_EXEC` y `mprotect` RW->RWX->RX->RW, comprueba con
+`fork` + `wait4` que un hijo que escribe
 una página read-only y otro que lee una página desmunmapada mueren con
 `SIGSEGV`, exige `EFAULT` (-14) al pasar una dirección alta sin mapear a
 `write(1, ...)`, valida `MAP_FIXED` en `USER_HIGH_BASE+0x0100_0000` y termina

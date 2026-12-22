@@ -12,9 +12,9 @@ smoke, fixture y variable.
 | Smoke | Script | Qué valida | Requisitos |
 |---|---|---|---|
 | Consola GOP | `qemu/fbcon-smoke.py` | `kernel: fbcon ok`, prompt, `clear` y `echo FBCON_PROBE_12345`; no muestrea píxeles. `FBCON=0` lo omite con código 0. | ESP, OVMF, `bash`, `timeout`, `grep`. |
-| Cliente DHCP | `qemu/dhcp-smoke.py` | Lease del DHCP de QEMU user-mode: `kernel: dhcp lease ip=10.0.2.15 gw=<no vacío> dns=<IPv4 no vacía>` y `nameserver` en `/etc/resolv.conf` si existe. `DHCP_FALLBACK=1` exige `kernel: dhcp fallback static`. | ESP, OVMF, `python3`, `grep`; el puerto/red de QEMU user-mode. |
-| Servidor TCP | `qemu/tcp-server-smoke.py` | El guest ejecuta `bind`/`listen`/`accept` bloqueante en `0.0.0.0:45679`; el host entra por `hostfwd 45682->45679`, envía `hello\n` y exige `tcp-server: hello\n`, `tcp-server: ok` y `tcp-server: status=0`. | ESP, OVMF, `python3`, fixture `userland/build/tcp-server.elf` y puerto TCP 45682 libre. |
-| `xpm-aur` tier 0 | `qemu/xpm-aur-smoke.py` | Carga el PIE dinámico `xpm-aur 0.1.4` y valida `--version`/`--help`; exige `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`. El AUR real y los builds en chroot son F6 (ADR-0018). | `bb sh`, `cache/xpm/xpm-aur/bin/xpm-aur` y las bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`; se omite si falta el fixture. |
+| Cliente DHCP | `qemu/dhcp-smoke.py` | Lease del DHCP de QEMU user-mode: `kernel: dhcp lease ip=10.0.2.15 gw=<no vacío> dns=<IPv4 no vacía>` y `nameserver <dns>` en `/etc/resolv.conf` si existe. `DHCP_FALLBACK=1` exige `kernel: dhcp fallback static`. El kernel aplica renovación/rebinding T1/T2; el smoke valida el lease inicial. | ESP, OVMF, `python3`, `grep`; el puerto/red de QEMU user-mode; smoke hermético sin Internet ni DNS externo. |
+| Servidor TCP | `qemu/tcp-server-smoke.py` | El guest ejecuta `bind`/`listen`/`accept` bloqueante en `0.0.0.0:45679` (`Pending::NetAccept` en el kernel); el host entra por `hostfwd 45682->45679`, envía `hello\n` y exige `tcp-server: hello\n`, `tcp-server: ok` y `tcp-server: status=0`. | ESP, OVMF, `python3`, fixture `userland/build/tcp-server.elf` y puerto TCP 45682 libre. |
+| `xpm-aur` tier 0 | `qemu/xpm-aur-smoke.py` | Carga el PIE dinámico `xpm-aur 0.1.4` y valida `--version`/`--help`; exige `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`. El flujo AUR real se validó en el E2E del instalador online; no hay smoke QEMU AUR dedicado y la integración del helper se prueba en el repo externo `xpm-aur`. | `bb sh`, `cache/xpm/xpm-aur/bin/xpm-aur` y las bibliotecas de `cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib`; se omite si falta el fixture. |
 | Firmas GPG | `qemu/gpg-smoke.py` | Anillo legacy RSA, payload firmado y copia manipulada; exige `Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`. | `bb sh`, `gpg` del host, `ldd` y `cache/rootfs/usr/bin/gpg`; sin keyboxd/common.conf. |
 | TLS verificado | `qemu/tls-smoke.py` | CA local, CA incorrecta y certificado para `10.0.2.2`; servidor HTTPS en `0.0.0.0:45681` y cliente hermético; exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`. | `bb sh`, `openssl` del host, puerto 45681 libre y cliente de `cache/rootfs` o compilado contra OpenSSL; se omite con motivo si falta. |
 | Secure Boot | `qemu/secureboot-smoke.py` | Arranca con `OVMF_CODE.secboot.4m.fd` y claves PK/KEK/db desechables (openssl + `virt-fw-vars`) en una copia privada de `OVMF_VARS`; exige rechazo del PE sin firmar (sin banner del kernel, rechazo de firmware), firma y arranque del PE firmado (`sbverify` + prompt/userland) y, con `SB_KBI=1` (por defecto), arranque del KBI firmado con initramfs embebido si existen `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump`; si faltan, omite solo el KBI. `sbverify` debe rechazar el PE sin firmar y aceptar el firmado. | `qemu-system-x86_64`, OVMF Secure Boot, `openssl`, `sbsign`/`sbverify` (`sbsigntools`), `virt-fw-vars` (`virt-firmware` + `python-cryptography`); `objcopy`/`objdump` opcionales para el KBI. Se omiten si faltan (código 0; `SB_STRICT=1` falla con 2). |
@@ -35,7 +35,7 @@ smoke, fixture y variable.
 
 ## Secure Boot y TPM
 
-Estado verificado en el laboratorio wave-1:
+Estado verificado en el laboratorio:
 
 - **Secure Boot positivo y negativo verificado** con OVMF Secure Boot
   (`OVMF_CODE.secboot.4m.fd`), claves PK/KEK/db generadas localmente y una
@@ -70,15 +70,22 @@ Entorno de los smokes:
 
 ## Límites conocidos
 
-- `xpm-aur` solo prueba el binario y la ABI; el RPC AUR, `makepkg`, chroot y
-  `arch-chroot` siguen en F6.
+- `xpm-aur` tier 0 solo prueba el binario y la ABI; el flujo AUR real se validó
+  en el E2E del instalador online (no hay smoke QEMU AUR dedicado) y la
+  integración del helper se prueba en `xpm-aur`; `makepkg`, chroot y
+  `arch-chroot` quedan fuera de este smoke.
 - GPG no cubre keyboxd/gpg-agent ni anillos modernos.
-- TLS usa una CA local y un cliente hermético; el mirror HTTPS real sigue
-  pendiente de la red del host.
-- DHCP valida un lease y un DNS; no cubre renovación, múltiples servidores ni
+- TLS usa una CA local y un cliente hermético; el mirror HTTPS externo no se
+  ejerce en smokes herméticos (sin Internet ni DNS externo).
+- DHCP valida el lease inicial y un DNS; el kernel aplica renovación/rebinding
+  T1/T2, pero este smoke no los ejercita ni cubre múltiples servidores u
   opciones avanzadas.
-- El servidor TCP no cubre retransmisión/RTO, ventana dinámica ni `O_NONBLOCK`
-  real.
+- El servidor TCP ejercita un cliente y handshake/echo simples; el kernel cubre
+  TCP fiable (retransmisión SYN/datos/FIN, RTO, timers, ventana, keepalive,
+  TIME_WAIT), `O_NONBLOCK`/`SOCK_NONBLOCK`/`MSG_DONTWAIT` y
+  `listen`/`accept`/`accept4`, sin SACK/SYN cookies/PMTU. La deuda de red es
+  IPv6, offloads/VLAN/jumbo/varias colas, NICs más allá de virtio/e1000e/r8169 y
+  cobertura incompleta de errores ICMP.
 - Secure Boot cubre firmware OVMF y PE/KBI firmados con claves de laboratorio;
   no hay firma de producción, `sbctl`, MOK ni medición PCR en usuario.
 - El smoke TPM cubre CRB, ACPI `TPM2`, PCR 16 y `/dev/tpm0`; quedan fuera TIS
@@ -86,6 +93,7 @@ Entorno de los smokes:
   `tpm2-tools`/atestación/sellado y hardware físico.
 - `mesa-smoke.py` y `wayland-smoke.py` (ver
   [`06-wayland-mesa.md`](06-wayland-mesa.md)) no están cableados en la matriz
-  (se ejecutan a mano) y pasan en el kernel actual con la región alta de 1 GiB,
-  `MAX_VMAS = 1024`, `WAYLAND_SMOKE_SHIM=0` y `fsconfig` aplicando las opciones
-  tmpfs; `sandbox-smoke.py` también pasa y no está cableado.
+  (se ejecutan a mano) y pasan en el kernel actual con la región alta de 4 GiB,
+  `MAX_VMAS = 1024` (evidencia original con 1 GiB), `WAYLAND_SMOKE_SHIM=0` y
+  `fsconfig` aplicando las opciones tmpfs; `sandbox-smoke.py` también pasa y no
+  está cableado.

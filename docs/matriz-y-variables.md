@@ -61,12 +61,20 @@ falla, porque la fase RW usa `bb sh`), el smoke de overlay persistente
 `python3` o el fixture busybox se omite con un aviso), el smoke de instalación
 local de xpm `qemu/xpm-smoke.py` después del persist (`XPM=0` lo omite; si
 falta `python3` o `cache/xpm/xpm-local` se omite con un aviso), el smoke de
-sincronización y búsqueda HTTP de la base de datos de xpm
+sincronización, búsqueda e instalación HTTP de xpm
 `qemu/xpm-net-smoke.py` después del xpm (`XPMNET=0` lo omite; si falta
 `python3`, `cache/xpm/xpm-local` o el fixture busybox se omite con un aviso;
 falla si el puerto 45680 está ocupado o si faltan los marcadores), el smoke de
+`xpm-aur` tier 0 `qemu/xpm-aur-smoke.py` después del xpm-net (`XPMAUR=0` lo
+omite; si falta `python3`, `cache/xpm/xpm-aur/bin/xpm-aur`, las bibliotecas o
+el fixture busybox se omite con un aviso), el smoke de firmas GPG
+`qemu/gpg-smoke.py` (`GPG=0` lo omite; si falta `python3`, `gpg` del host,
+`ldd`, `cache/rootfs/usr/bin/gpg` o el fixture busybox se omite con un aviso),
+el smoke de TLS verificado `qemu/tls-smoke.py` (`TLS=0` lo omite; si falta
+`python3`, `openssl` del host, cliente hermético o busybox se omite con un
+aviso; falla si el puerto 45681 está ocupado), el smoke de
 stop/continue `qemu/job-smoke.py`
-después del xpm-net (`JOB=0` lo omite; si falta `python3` se omite con un
+después del tls (`JOB=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke dinámico
 `qemu/dyn-smoke.py` (`DYN=0` lo omite; si falta `python3` se omite con un
 aviso), el smoke de bash/coreutils `qemu/bash-smoke.py` después del dyn
@@ -81,16 +89,17 @@ omite con un aviso), el smoke de job control sobre PTY
 (`SCREENSHOT=0` lo omite). Los smokes fbcon, virtio, ext4, ext4 rw, partition,
 overlay, interactivo, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat,
 xattrflock, mknod, dhcp, net, tcp, e1000e, tcp-server, 9p, persist, xpm,
-xpm-net, job, dyn, bash, pty, ptyjob, pthread, nvme e iommu usan `ACCEL=tcg` y heredan
-`TIMEOUT`.
+xpm-net, xpm-aur, gpg, tls, job, dyn, bash, pty, ptyjob, pthread, nvme e iommu
+usan `ACCEL=tcg`; la matriz les pasa su `TIMEOUT` cuando aplica.
 
 ## Criterios de fallo
 
 El smoke partition falla si falta
-`partition-smoke.py` o si el kernel aún no lee la tabla y monta la primera
-partición en `/mnt`; se omite con `PARTITION=0` o si faltan
-`sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox exige además `/dev/vda1` como block
-special file y el montaje por fuente; sin busybox esos checks se omiten. El
+`partition-smoke.py` o si el kernel no monta la primera partición en `/mnt`; se
+omite con `PARTITION=0` o si faltan `sfdisk`/`sgdisk`/`mkfs.ext4`. Con busybox
+exige además `/dev/vda1` como block special file y el montaje por fuente; sin
+busybox esos checks se omiten. `kernel-fs::partition::read_partitions` está
+integrado y el paso está validado (F3.3-a). El
 smoke 9p falla si falta `9p-smoke.py` o si el guest no ve el share en `/host`,
 no escribe la fase RW o la verificación del host detecta diferencias; se omite
 con `NINEP=0` o si falta `python3`. No hace preflight de busybox: `bb` y
@@ -104,10 +113,16 @@ si no aparecen `xpm 0.1.1`, `XPM-VERSION=0`, `XPM-INSTALL=0`, el symlink
 `xpm-smoke: OK`. El smoke xpm-net falla si falta `xpm-net-smoke.py`, si el
 puerto 45680 está ocupado o si la imagen no permite ejecutar busybox; si falta
 la cache o el fixture busybox, el script se omite. Exige
-`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
-`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`, y anuncia
-`xpm-net-smoke: OK`. No instala paquetes: solo sincroniza y busca en la base de
-datos HTTP. El smoke mknod
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`,
+`XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; valida el binario, el
+symlink, el payload y la base de datos local, y anuncia `xpm-net-smoke: OK`.
+Usa HTTP plano con `sig_level`/`database_sig_level="never"`. El smoke
+`xpm-aur` exige `XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`
+(sin RPC AUR; el flujo real se validó en el E2E del instalador online); `gpg`
+exige `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`; `tls` exige
+`TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y
+`TLS-SMOKE-DONE`. El smoke mknod
 falla si falta `mknod-smoke.py` o si el guest reporta `mknod: fail`; exige
 `mknod: ok`, `mknod: status=0` y el prompt siguiente. El smoke dhcp falla si
 falta `dhcp-smoke.py`, si no aparece `kernel: dhcp lease ip=10.0.2.15` con DNS
@@ -166,29 +181,41 @@ usan `cache/f6/arch-rootfs.img` (Mesa/Wayland) o `cache/sb` y
 laboratorio; los detalles están en
 [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
 
-Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU` y `ACCEL`.
-`boot-smoke.sh` usa además `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
+Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU`, `ACCEL` y
+`SERIAL_LOG` (opcional). `boot-smoke.sh` usa además `CPUS` (1 por defecto; 4
+en `smp-park`), `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded`/`file`; vacío por
-defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `OVERLAY`,
-`INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`,
-`FSMETA`, `FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`, `PERSIST`,
-`XPM`, `XPMNET`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `VIRTIO`,
-`EXT4`, `EXT4RW`, `NVME`, `IOMMU`, `PARTITION`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y `OVMF_VARS` (y
-`CARGO` para el screenshot).
+defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `FBCON`, `DRM`, `GPU`,
+`COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `IOMMU`,
+`IOMMU_IR`, `AML`, `PARTITION`, `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`,
+`POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`, `FSMETA`, `FSAT`, `XATTRFLOCK`,
+`MKNOD`, `DHCP`, `NET`, `TCP`, `E1000E`, `TCPSRV`, `NINEP`, `PERSIST`, `XPM`,
+`XPMNET`, `XPMAUR`, `GPG`, `TLS`, `JOB`, `DYN`, `BASH`, `PTY`, `PTYJOB`,
+`PTHREAD`, `KBI`, `KMA`, `SMP`, `KVM`, `TIMEOUT`, `QEMU`, `OVMF_CODE` y
+`OVMF_VARS` (y `CARGO` para el screenshot). `DRM`, `GPU`, `COMPOSITOR`,
+`INPUT`, `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`, `OVERLAY`, `INTERACTIVE`,
+`ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`, `FILEMAP`, `FSMETA`,
+`FSAT`, `XATTRFLOCK`, `MKNOD`, `DHCP`, `NET`, `TCP`, `TCPSRV`, `NINEP`,
+`PERSIST`, `XPM`, `XPMNET`, `XPMAUR`, `GPG`, `TLS`, `JOB`, `DYN`, `BASH`,
+`PTY`, `PTYJOB`, `PTHREAD`, `FBCON`, `KVM`, `SMP`, `KBI`, `IOMMU_IR` y `AML`
+son `1` por defecto; `XHCI`, `NVME`, `IOMMU`, `E1000E` y `KMA` son `0` por
+defecto. `TIMEOUT` es el límite por sesión (60 s por defecto en la matriz).
 `BASH` se recupera del entorno original porque bash la sobrescribe con la ruta
 del shell.
 `virtio-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola serie
 cruda). `ext4-smoke.py` acepta las comunes más `SERIAL_LOG` y se omite si falta
-`mkfs.ext4`. `ext4-rw-smoke.py` acepta lo mismo y además `TIMEOUT` (90 s
-recomendados); los checks de host con `debugfs`/`e2fsck` se omiten si faltan.
-`nvme-smoke.py` acepta las comunes más `SERIAL_LOG` y `TIMEOUT` (90 s
-recomendados), requiere `mkfs.ext4` y se omite si falta; los checks de host con
-`debugfs`/`e2fsck` se omiten si faltan. La matriz lo ejecuta solo con `NVME=1`.
+`mkfs.ext4`. `ext4-rw-smoke.py` acepta lo mismo y además `TIMEOUT` (60 s por defecto); los
+checks de host con `debugfs`/`e2fsck` se omiten si faltan.
+`nvme-smoke.py` acepta las comunes más `SERIAL_LOG` y `TIMEOUT` (60 s por
+defecto; la matriz le pasa su `TIMEOUT`), requiere `mkfs.ext4` y se omite si
+falta; los checks de host con `debugfs`/`e2fsck` se omiten si faltan. La matriz
+lo ejecuta solo con `NVME=1`; el paso está integrado y validado con `NVME=1`.
 `iommu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional; el segundo
 arranque se escribe en `<SERIAL_LOG>.noiommu`), usa `TIMEOUT` por arranque
 (90 s por defecto), exige QEMU con `intel-iommu` y se omite si falta `python3`
-o el dispositivo. La matriz lo ejecuta solo con `IOMMU=1`; no toca `mkfs` ni
-busybox.
+o el dispositivo. La matriz lo ejecuta solo con `IOMMU=1`; `iommu-ir-smoke.py`
+usa `TIMEOUT` por arranque (120 s por defecto) y valida IR y dominios por BDF.
+No tocan `mkfs` ni busybox.
 `partition-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional; escribe los dos arranques en orden), usa `TIMEOUT` por arranque y se
 omite si falta `sfdisk`, `sgdisk` o `mkfs.ext4`.
@@ -232,16 +259,36 @@ o `/bin/busybox`, falla; la matriz omite el paso si falta
 `cache/xpm/xpm-local`.
 `xpm-net-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
 por defecto (la matriz le pasa su `TIMEOUT`, 60 s por defecto), necesita
-`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre, y solo cubre
-la sincronización y búsqueda de la base de datos HTTP: no descarga ni instala
-paquetes, y no usa TLS ni firmas GPG.
+`cache/xpm/xpm-local`, busybox (`bb sh`) y el puerto 45680 libre; cubre F3.2-a/b
+(sincronización, búsqueda e instalación de `xaudit-hello` por HTTP plano desde
+un repositorio local en `0.0.0.0:45680`) y verifica binario, symlink, payload y
+base de datos local. Usa `sig_level`/`database_sig_level="never"` y no usa TLS
+ni firmas GPG (tienen smokes propios).
+`xpm-aur-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 240 s
+por defecto, necesita `cache/xpm/xpm-aur/bin/xpm-aur`, las bibliotecas de
+`cache/xpm/xpm-local/lib` o `cache/xpm/bundle/lib` y busybox (`bb sh`), e
+inyecta el PIE, sus bibliotecas y `userland/xpm-aur.sh` en una ESP temporal;
+exige `xpm-aur 0.1.4`, `--help` con 0 y los marcadores `XPM-AUR-*`. Es tier 0
+hermético (sin RPC AUR); la integración del helper se prueba en el repo externo
+`xpm-aur` y el flujo AUR real se validó en el E2E del instalador online.
+`gpg-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 180 s por
+defecto, necesita `gpg` del host, `ldd`, `cache/rootfs/usr/bin/gpg` y busybox
+(`bb sh`), e inyecta el binario y su closure en una ESP temporal; exige
+`Good signature`, `GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`.
+`tls-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional), usa 180 s por
+defecto, necesita `openssl` del host, busybox (`bb sh`), el puerto 45681 libre
+y un cliente hermético (`openssl`/`gnutls-cli`/`python3` de `cache/rootfs` o
+cliente C contra OpenSSL); exige `TLS-SMOKE=OK`, `TLS-SMOKE-GOOD=0`,
+`TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`, con preflight en `127.0.0.1`.
 `interactive-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional, consola
 serie cruda) y `BUSYBOX` (0 por defecto; 1 ejecuta la secuencia busybox si
 existe `userland/build/busybox`). `ash-smoke.py` acepta las comunes más
 `SERIAL_LOG` (opcional) y usa `userland/build/busybox` como fixture opcional.
 `signal-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y necesita
 busybox (`bb sh`) en la imagen. `poll-smoke.py` acepta las comunes más
-`SERIAL_LOG` (opcional) y no necesita busybox. `preempt-smoke.py` acepta las comunes más
+`SERIAL_LOG` (opcional) y no necesita busybox; el kernel cubre `EPOLLET` y
+`EPOLLONESHOT` por registro, mientras que `epoll_create`, `EPOLLEXCLUSIVE` y el
+anidamiento siguen pendientes. `preempt-smoke.py` acepta las comunes más
 `SERIAL_LOG` (opcional) y no necesita busybox. `fpu-smoke.py` acepta las comunes más `SERIAL_LOG` (opcional) y
 tampoco necesita busybox. `high-smoke.py` acepta las comunes más `SERIAL_LOG`
 (opcional) y no necesita busybox. `filemap-smoke.py` acepta las comunes más
@@ -359,10 +406,18 @@ payload y `XPM-SMOKE-DONE`.
 Después del xpm se ejecuta `xpm-net-smoke.py` con `ACCEL=tcg` y el mismo
 `TIMEOUT`; `XPMNET=0` lo omite con un mensaje y, si falta `python3`,
 `cache/xpm/xpm-local` o el fixture busybox, se omite con un aviso. Exige
-`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la entrada
-`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; no descarga ni instala
-paquetes y falla si el puerto 45680 está ocupado.
-Después del xpm-net se ejecuta `job-smoke.py` con
+`XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`, `XPM-NET-BIN=0`,
+`XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, la entrada
+`xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; instala por HTTP plano
+desde un repositorio local con `sig_level`/`database_sig_level="never"` y falla
+si el puerto 45680 está ocupado.
+Después del xpm-net se ejecutan `xpm-aur-smoke.py`, `gpg-smoke.py` y
+`tls-smoke.py` con `ACCEL=tcg` y el mismo `TIMEOUT`; `XPMAUR=0`/`GPG=0`/`TLS=0`
+los omiten y se omiten con aviso si faltan sus prerrequisitos. `xpm-aur` exige
+`XPM-AUR-VERSION=0`, `XPM-AUR-HELP=0` y `XPM-AUR-SMOKE-DONE`; `gpg` exige
+`GPG-GOOD=0`, `GPG-BAD=0` y `GPG-SMOKE-DONE`; `tls` exige `TLS-SMOKE=OK`,
+`TLS-SMOKE-GOOD=0`, `TLS-SMOKE-BAD-CA=0` y `TLS-SMOKE-DONE`.
+Después del tls se ejecuta `job-smoke.py` con
 `ACCEL=tcg` y el mismo `TIMEOUT`; `JOB=0` lo omite con un mensaje y, si falta
 `python3`, se omite con un aviso. El smoke falla si falta `job-smoke.py` y
 exige `job: ok`, `job: status=0` y el prompt siguiente. Después del job y antes
@@ -415,7 +470,9 @@ La matriz F0/L0 y la validación local se detallan en
 | `F6_SYSTEMD_XTGETTCAP` | `auto` (por defecto) responde las consultas XTGETTCAP y CSI 18 de tamaño en los modos RAW/NOCONTAINER o con `TERM` distinto de `dumb`; `1` fuerza y `0` desactiva. |
 | `F6_SYSTEMD_MARKER` | Marcador de éxito (por defecto `Startup finished in`). |
 | `F6_SYSTEMD_LOG_LEVEL` | Nivel de log de systemd (`info` por defecto; `debug` para diagnosticar). |
-| `F6_STRESS=1` | Ejecuta `/usr/local/bin/f6-stress.sh` tras el chroot; `F6_STRESS_ROUNDS` fija las rondas. |
+| `F6_STRESS=1` | Ejecuta `/usr/local/bin/f6-stress.sh` tras el chroot; `F6_STRESS_ROUNDS` fija las rondas (20 por defecto). |
+| `F6_DIRECT=1` | Ejecuta el comando directo de laboratorio en el chroot. |
+| `ROOTFS_IMG` | Ruta alternativa del rootfs F6 (`cache/f6/arch-rootfs.img` por defecto). |
 | `ROOTFS_BUS` | `virtio` (por defecto) o `nvme` para el disco del rootfs. |
 | `QEMU_EXTRA_ARGS` | Argumentos extra de QEMU separados con `shlex` (por ejemplo `-nic none` o `-gdb tcp::1234`). |
 
@@ -426,20 +483,21 @@ host reescribe `TERM` y consulta al terminal el nombre (XTGETTCAP) y el tamaño
 respuesta, el `ppoll` de espera no expira y systemd se queda tras
 `ProtectSystem=auto selected`.
 
-El getty serie todavía no aparece. El mapa del rootfs/PAM/NSS, los huecos de
-terminal/procfs, la cobertura XTGETTCAP y los comandos exactos para probar
-getty/login están en [`login-serie.md`](login-serie.md).
+El login serie está verificado con sonda el 2026-12-14:
+`serial-getty@ttyS0` autologin root, shell interactiva, `id -u=0` y
+`F6-LOGIN-OK`. El mapa del rootfs/PAM/NSS, la cobertura y los comandos exactos
+están en [`login-serie.md`](login-serie.md).
 
 La condición que habilita las unidades
 `.device` en systemd 262 es `udev_available()` (`path_is_read_only_fs("/sys/")
 <= 0`): con `sysfs` montado respetando los flags del llamante, `fstatfs("/sys")`
-ya no publica `ST_RDONLY`, `dev-ttyS0.device` deja de ser `unsupported` y
+no publica `ST_RDONLY`, `dev-ttyS0.device` deja de ser `unsupported` y
 `systemd-udevd-kernel.socket` supera `ConditionPathIsReadWrite=/sys`.
 `path_is_mount_point("/sys")` usa `statx(..., STATX_ATTR_MOUNT_ROOT)` y el
-kernel ya marca el atributo en el objetivo del montaje; no requiere ningún nodo
+kernel marca el atributo en el objetivo del montaje; no requiere ningún nodo
 nuevo en sysfs. Todo eso vive fuera de `kernel-fs`.
 
-`kernel-fs` ya aporta la parte del árbol que udev consume: `/sys/dev/{char,block}`
+`kernel-fs` aporta la parte del árbol que udev consume: `/sys/dev/{char,block}`
 como mapa inverso, `/sys/class/<class>/<device>` como symlink relativo a
 `/sys/devices/virtual/<class>/<device>` (libudev canonicaliza igual la
 enumeración y el `DEVPATH` del replay, sin padres falsos), los atributos `dev`,
@@ -454,54 +512,38 @@ acepta `truncate` como kernfs y llama al hook `set_uevent_hook` con
 de atributos y mutaciones devuelve `EROFS` o `EINVAL`. `ttyS0` virtual no
 publica `device` ni `driver`, igual que en Linux, así que la regla que degrada
 `SYSTEMD_READY` (`DRIVERS=="serial8250"`) no aplica. Los tests host de
-`kernel-fs` (26 de `sysfs` sobre 259 totales) cubren árbol, symlinks, los cinco
-tty del replay, `uevent` y hook, `EROFS` e inodos únicos.
+`kernel-fs` cubren árbol, symlinks, los cinco tty del replay, `uevent` y hook,
+`EROFS` e inodos únicos.
 
-Con `/sys` en read-write, el trigger y el árbol sysfs ya no son el bloqueo
-inmediato; faltan piezas fuera de `kernel-fs` antes de que el device unit se
-active y arranque el login:
+Estado actual de udev/device units: el grupo netlink 2 y unicast, la entrega de
+`SCM_CREDENTIALS`, el registro del hook de `uevent`, `NETLINK_GENERIC`, la API
+nueva de montaje (`fsopen`/`fsconfig`/`fsmount`/`move_mount`),
+`prctl(PR_CAP_AMBIENT, ...)`, `clone3` y la inicialización del TTY/permisos
+están implementados y validados. `dev-ttyS0.device`, udev y
+`serial-getty@ttyS0.service` activan correctamente; `devtmpfs` implementa
+`set_owner`/`set_mode`, y `PR_GET_DUMPABLE`, `getpriority`/`setpriority`,
+`alarm`/`setitimer`, `vhangup` y `keyctl` básico/no-op están implementados.
+Solo queda como opcional la verificación de `NETLINK_AUDIT` y un smoke
+permanente de login.
 
-1. **Grupo netlink 2 y unicast.** El monitor de systemd se enlaza a
-   `MONITOR_GROUP_UDEV` (grupo 2), que `kernel-net` rechaza (solo acepta el
-   grupo kernel 1) y cuyo broadcast devuelve `EPERM`; además udevd reparte
-   trabajo entre manager y workers con envíos unicast que hoy se descartan en
-   `NetlinkSocket::send_to`.
-2. **`SCM_CREDENTIALS`.** `recvmsg` de netlink no entrega credenciales y
-   `sd_device_monitor_receive()` descarta todo datagrama sin ellas, tanto los
-   `uevent` del kernel como los eventos procesados de udev.
-3. **Registro del hook de `uevent`.** `kernel-fs` define `set_uevent_hook`;
-   falta que `kernel/src/net/uevent.rs` registre un callback que formatee y
-   difunda el evento sintético. Mientras tanto, `udevadm trigger` ya devuelve
-   éxito y el replay del inventario al enlazar el socket kernel cubre el
-   coldplug de los dispositivos existentes.
-4. **Login.** Activado `dev-ttyS0.device`, el arranque de
-   `serial-getty@ttyS0.service` y el login siguen necesitando la API nueva de
-   montaje para credenciales (`fsopen`/`fsconfig`/`fsmount`/`move_mount`),
-   `prctl(PR_CAP_AMBIENT, ...)`, `clone3` y la inicialización del TTY/permisos
-   que el log de getty reporta con `Invalid argument`.
-
-El monitor de udev ya no debe quedar en `MONITOR_GROUP_NONE`: `format_mountinfo`
+El monitor de udev no queda en `MONITOR_GROUP_NONE`: `format_mountinfo`
 en `kernel/src/proc_backend.rs` publica como primer campo el mismo
 `MountPoint::id()` que `statx(STATX_MNT_ID)` de `/dev` y respeta la visibilidad
 de `mount_table`/`mount_table_try`; los tests host comparan el ID de
 `mountinfo` con el lookup de montaje de `statx` (`covering_mount`/
-`mount_id_for_path`) para el mismo path y para el caso de `chroot`. `dev_is_devtmpfs()` ya encuentra `/dev`
-en `/proc/self/mountinfo` con el ID correcto tras remontar `/mnt`.
+`mount_id_for_path`) para el mismo path y para el caso de `chroot`.
+`dev_is_devtmpfs()` encuentra `/dev` en `/proc/self/mountinfo` con el ID
+correcto tras remontar `/mnt`.
 
-Verificación del device unit en QEMU (pendiente; el operador del smoke es otro
-agente, no se ejecutó QEMU en este cambio):
+Comprobaciones de regresión del device unit (validadas con el login serie):
 
-1. `systemd-udevd-kernel.socket` y `systemd-udevd.service` no deben quedar
-   inactivos por `ConditionPathIsReadWrite=/sys`, y
-   `systemctl status dev-ttyS0.device` no debe mostrar `unsupported`.
-2. `udevadm info -a /sys/class/tty/ttyS0` debe leer `dev`, `uevent` y
-   `subsystem`; `udevadm info /dev/ttyS0` debe resolver
-   `/sys/dev/char/4:64` sin `ENOENT`; `udevadm trigger --type=all --action=add`
-   no debe devolver `EROFS`.
-3. Cuando el grupo 2, `SCM_CREDENTIALS` y los unicast estén soportados,
-   `udevadm monitor` debe mostrar el `add` de `ttyS0` (con el monitor ya
-   habilitado por `dev_is_devtmpfs()` al coincidir `statx`/`mountinfo`);
-   `systemctl show -p ActiveState dev-ttyS0.device` debe pasar a `active` y el
-   job de `serial-getty@ttyS0.service` debe superar los bloqueos de login.
-4. En el log no deben aparecer `[UNSUPP] Starting of /dev/ttyS0 unsupported`
-   ni `ConditionPathIsReadWrite=/sys failed`.
+1. `systemd-udevd-kernel.socket` y `systemd-udevd.service` quedan activos y
+   `systemctl status dev-ttyS0.device` no muestra `unsupported`.
+2. `udevadm info -a /sys/class/tty/ttyS0` lee `dev`, `uevent` y `subsystem`;
+   `udevadm info /dev/ttyS0` resuelve `/sys/dev/char/4:64` sin `ENOENT`;
+   `udevadm trigger --type=all --action=add` no devuelve `EROFS`.
+3. `udevadm monitor` muestra el `add` de `ttyS0`;
+   `systemctl show -p ActiveState dev-ttyS0.device` pasa a `active` y
+   `serial-getty@ttyS0.service` arranca el login con autologin root.
+4. En el log no aparecen `[UNSUPP] Starting of /dev/ttyS0 unsupported` ni
+   `ConditionPathIsReadWrite=/sys failed`.

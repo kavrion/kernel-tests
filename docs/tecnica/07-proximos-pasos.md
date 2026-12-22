@@ -49,8 +49,8 @@ integrados y se conservan como registro de la fase.
     (`connect` a `10.0.2.2:45679` con reintento `EAGAIN`, `write`/`read` y
     ping/pong); ambos usan virtio-net legacy y la red user-mode de QEMU y se
     ejecutan entre `mknod` y `job`.
-16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 1 GiB,
-    `mmap` anónimo, `mprotect`/`munmap`, W^X, `EFAULT` y `SIGSEGV`) en
+16. Fixture y smoke de la región alta de usuario (base de 64 GiB, 4 GiB,
+    `mmap` anónimo, `mprotect`/`munmap`, W+X anónimo privado, `EFAULT` y `SIGSEGV`) en
     `userland/highmem.rs` y `qemu/high-smoke.py` (integrado con `HIGH=1` y
     verde con el soporte de `kernel-core::user_space` y las VMAs de `kernel`).
 17. Fixture y smoke del `mmap` file-backed del Bloque 2 (tmpfs + `CpioFs`) en
@@ -85,17 +85,21 @@ integrados y se conservan como registro de la fase.
     FIFO/rename/chmod/truncate y verificación del share en el host). Ambos
     smokes se ejecutan en la matriz antes de `persist`, `xpm`, `xpm-net` y
     `job`.
-24. F3.2-a (hecho): sincronización y búsqueda HTTP de la base de datos de
-    `xpm` en `qemu/xpm-net-smoke.py` (`XPMNET=1`) con el script guest
+24. F3.2-a/b (hecho): sincronización, búsqueda e instalación HTTP de `xpm`
+    en `qemu/xpm-net-smoke.py` (`XPMNET=1`) con el script guest
     `userland/xpm-net.sh`, un repositorio `xaudit` generado desde
-    `cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`, servidor HTTP en
-    `0.0.0.0:45680`, QEMU user-net y virtio-net legacy. El smoke inyecta el
-    script en una copia temporal del initramfs, ejecuta el `xpm` pristine
-    `-Sy`/`-Ss xaudit-hello` y exige `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, la
-    entrada `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`. Cierra solo
-    la base de datos: la descarga e instalación de paquetes por HTTP están
-    integradas (F3.2-b); TLS y GPG se validan con fixtures locales y `xpm-aur`
-    tiene tier 0.
+    `cache/xpm/xpm-local/share/xaudit-hello-1.0.0-1-x86_64.xp`, servidor HTTP
+    local en `0.0.0.0:45680`, QEMU user-net y virtio-net legacy. El smoke
+    inyecta el script en una copia temporal del initramfs, ejecuta el `xpm`
+    pristine `-Sy`/`-Ss xaudit-hello`, instala `xaudit-hello` y exige
+    `XPM-NET-SYNC=0`, `XPM-NET-SEARCH=0`, `XPM-NET-INSTALL=0`,
+    `XPM-NET-BIN=0`, `XPM-NET-LINK=0`, `XPM-NET-PAYLOAD=0`, `XPM-NET-DB=0`, la
+    entrada `xaudit/xaudit-hello 1.0.0-1` y `XPM-NET-SMOKE-DONE`; verifica
+    binario, symlink, payload y base de datos local con HTTP plano y
+    `sig_level`/`database_sig_level="never"`. TLS y GPG se validan con fixtures
+    locales y `xpm-aur` tiene tier 0 en QEMU; el flujo AUR real se validó en el
+    E2E del instalador online (sin smoke QEMU AUR dedicado; la integración del
+    helper se prueba en `xpm-aur`).
 25. F3.4 (hecho): instalación local de `xpm` en `qemu/xpm-smoke.py` (`XPM=1`)
     con `userland/xpm-local.sh` versionado y el bundle externo
     `cache/xpm/xpm-local` (`bin/xpm`, `lib/`, `share/*.xp`) copiado a
@@ -104,7 +108,7 @@ integrados y se conservan como registro de la fase.
     de `getrandom` y la corrección de la carrera de colocación concurrente de
     `mmap`. El smoke usa `bb sh`, así que también requiere busybox; la matriz
     omite `xpm` si falta `cache/xpm/xpm-local`. `xpm-aur` tier 0, la instalación
-    HTTP y TLS/GPG tienen smokes propios. Overlay persistente
+    HTTP (F3.2-a/b) y TLS/GPG tienen smokes propios. Overlay persistente
     `/persist` sobre 9p en `qemu/persist-smoke.py` (`PERSIST=1`), con dos
     arranques, verificación de `root/upper/file.txt` en el host y lectura tras
     el reinicio; requiere busybox y la matriz lo omite si falta.
@@ -113,13 +117,18 @@ integrados y se conservan como registro de la fase.
 28. Harness de input/screenshot.
 29. Job de hardware.
 
-F3.2 cierra la red virtual: UDP y TCP cliente sobre virtio-net legacy con la
-configuración estática de QEMU user-mode. F3.2-a añade la sincronización y
-búsqueda HTTP de la base de datos de `xpm`; la descarga e instalación de
-paquetes por HTTP están integradas (F3.2-b) y TLS/GPG se validan con fixtures
-locales. Quedan fuera
-`O_NONBLOCK`/`MSG_DONTWAIT`, `sendmsg`/`recvmsg`, ICMP, retransmisión/ventana
-TCP y la red externa; el servidor TCP y DHCP ya están integrados. F3.3-a cierra los
+F3.2 cierra la red virtual: UDP, TCP cliente/servidor y DHCP sobre virtio-net
+legacy y la red user-mode de QEMU, con `O_NONBLOCK`/`SOCK_NONBLOCK`/
+`MSG_DONTWAIT`, `sendmsg`/`sendmmsg`/`recvmsg`, ICMP `SOCK_DGRAM`/`SOCK_RAW`
+con `ping_group_range`, DHCP con renovación/rebinding T1/T2 y TCP fiable
+(retransmisión SYN/datos/FIN, backoff RTO, timers en `poll`, reensamblado OOO,
+ventana del peer con scaling, congestión mínima, keepalive y TIME_WAIT 60 s;
+sin SACK, SYN cookies ni PMTU). F3.2-a/b añade la sincronización, búsqueda e
+instalación HTTP de `xpm` con verificación de binario, symlink, payload y base
+de datos local; TLS/GPG se validan con fixtures locales. Quedan fuera IPv6,
+offloads/VLAN/jumbo/varias colas, NICs más allá de virtio/e1000e/r8169 y
+cobertura incompleta de errores ICMP; los smokes son herméticos sin Internet ni
+DNS externo. F3.3-a cierra los
 nodos de bloque (`/dev/vda1` y montaje por fuente con busybox), F3.3-b cierra 9p
 de solo lectura y F3.3-c el 9p read-write (`host0` en `/host`, con verificación
 del share en el host). F3.4 cierra la instalación local de `xpm` (binario
@@ -129,27 +138,49 @@ con dos arranques. Queda la deuda de 9p en xattrs, `mknod` de char/block/socket,
 Deuda de metadatos tras F3.1-c: nodos de
 carácter/bloque/socket, rename de directorios sobre overlay, un `dirfd` cuya
 ruta ya no existe (borrada o renombrada) y `fcntl` locks. El siguiente bloque
-es F5 (hardware real/SMP); AUR real, builds en chroot y virtio-fs quedan en F6.
+es F5 (hardware real/SMP); builds en chroot y virtio-fs quedan en F6; el flujo
+AUR real se validó en el E2E del instalador online (sin smoke QEMU AUR
+dedicado; la integración del helper se prueba en `xpm-aur`).
 
-## Estado de la oleada de instalación offline (2026-12-17)
+## Validación local de referencia (2026-12-20)
+
+La matriz `scripts/ci-release-matrix.sh` pasó con **16 PASS / 0 FAIL / 7 SKIP**
+(pasos opt-in o sin rootfs F6 cacheado), y se validaron dos builds reproducibles
+bit a bit del ISO online final `out/kavrion-online/kavrion-2026.12.20-x86_64.iso`
+(SHA-256 `82243b58d2250a49b7fc25ee6b1905a849e3af086358465d6a7964bdd640b8a0`),
+la autoinstalación E2E `core` (`X_AUR_TOOLS=0`), el E2E interactivo
+`full`/Hyprland con AUR real vía `xpm-aur` y el arranque del disco instalado
+(UEFI/OVMF) con login `x`/`kavrion`. Tests: `cargo test --workspace --offline`,
+`cargo fmt --check`, clippy host+UEFI, `kernel-packaging` (252 checks) y
+`mkxiso` (785 tests); la integración del helper AUR se prueba en `xpm-aur`. La
+identidad visible es X + kernel Kavrion (`os-release` `NAME/PRETTY_NAME="X"`,
+`ID=x`, `ID_LIKE=arch`, hostname `x`, `/etc/issue` `X (Kavrion)`,
+`/proc/version` `Kavrion version 0.1.0-kavrion (Kavrion) #1 Kavrion 0.1.0`,
+`uname -s` `Linux` por ABI). La serie de login `serial-getty@ttyS0` quedó
+verificada con sonda el 2026-12-14 (autologin root, shell interactiva,
+`id -u=0` y `F6-LOGIN-OK`); solo queda opcional la verificación de
+`NETLINK_AUDIT` y un smoke permanente de login.
+
+## Validación histórica de la instalación offline (2026-12-17)
 
 Validado en local: `cargo test --workspace --offline`, `cargo fmt --check`,
 clippy host+UEFI y los tests de `kernel-packaging` verdes; instalación offline
-con QEMU/OVMF y arranque del disco instalado hasta `Multi-User System` en ~41 s,
-0 unidades fallidas, NetworkManager gestiona `lo` y `eth0` como
+con QEMU/OVMF y arranque del disco instalado hasta `Multi-User System` en ~28 s
+de pared (`250ms` kernel + `24.897s` userspace; validación post-instalación
+superada), NetworkManager gestiona `lo` y `eth0` como
 `connected (externally)`, `ip a`/`route`, `/etc/resolv.conf` con
 `nameserver 10.0.2.3` y HTTP/TCP contra `10.0.2.2` OK; sin crash de GLib y solo
 `kernel: enosys 467` benigno.
 
-Limitaciones vigentes: `ping` falla por falta de sockets ICMP
-`SOCK_DGRAM`/`SOCK_RAW`; el DNS externo no es verificable en el host; LUKS y
-btrfs quedan fuera del MVP; taint `old-kernel` porque `uname` informa `0.1.0`.
+Limitaciones vigentes: el DNS externo no es verificable en el host y los smokes
+herméticos no usan Internet ni DNS externo; LUKS y btrfs quedan fuera del MVP;
+la identidad visible es X + kernel Kavrion; systemd mantiene el aviso/taint
+`old-kernel` por el número `0.1.0` (menor que 5.14), benigno; `polkit.service`
+falla en el perfil `core` mínimo.
 
-Pendientes obligatorios del propietario:
-
-1. Identidad del kernel Kavrion sin romper la compatibilidad Linux.
-2. Disminuir el tiempo de arranque del kernel.
-3. Garantizar la instalación completa de todo lo que contempla `xinstall`.
+Pendientes obligatorios (cerrados): identidad X + kernel Kavrion, tiempo de
+arranque (~28 s de pared) e instalación completa de `xinstall` con validación
+post-instalación.
 
 No hay CI remoto: toda la validación se ejecuta en local; los workflows solo
 pueden ser `workflow_dispatch` manuales.

@@ -78,10 +78,11 @@ la ventana estática baja del kernel es de 4 MiB.
 `cache/f6/install-wayland-lab.sh`; el detalle y el estado actual están en
 [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
 `mesa-smoke.py` exige `mesa-probe: OK`/`mesa-lab: OK` con renderer llvmpipe o
-softpipe y pasa con la región alta de 1 GiB, `MAX_VMAS = 1024` y el pixel
-esperado; `wayland-smoke.py` exige los `WLCHK-*` de logind/seat, `systemd
---user`, D-Bus, `weston --backend=headless`, `wayland-info` y `wl_shm_probe`, y
-pasa con `WAYLAND_SMOKE_SHIM=0` (todos los `WLCHK` en `ok`). No están cableados
+softpipe y pasa con la región alta de 4 GiB, `MAX_VMAS = 1024` (la evidencia
+original se tomó con 1 GiB) y el pixel esperado; `wayland-smoke.py` exige los
+`WLCHK-*` de logind/seat, `systemd --user`, D-Bus, `weston --backend=headless`,
+`wayland-info` y `wl_shm_probe`, y pasa con `WAYLAND_SMOKE_SHIM=0` (todos los
+`WLCHK` en `ok`). No están cableados
 en `matrix-smoke.sh`; se ejecutan a mano. Los bloqueos anteriores (límites de
 VA/VMA, `rt_sigtimedwait`/`kcmp`, opciones tmpfs de `fsconfig` y nodo pathname
 de `AF_UNIX`) están resueltos en el kernel actual.
