@@ -545,8 +545,16 @@ def check_autoinstall_phase(vm, args):
             installed = True
             break
         if vm.state() == "shut off":
-            clean = strip_ansi(vm.read_log())
-            installed = b"KAVRION_INSTALL_DONE" in clean
+            # The guest powers off immediately after printing the completion
+            # marker; give the serial reader thread time to drain the final
+            # buffered output before declaring the install failed.
+            drain_deadline = time.monotonic() + 10.0
+            while time.monotonic() < drain_deadline:
+                clean = strip_ansi(vm.read_log())
+                if b"KAVRION_INSTALL_DONE" in clean:
+                    installed = True
+                    break
+                time.sleep(0.1)
             break
         if b"error:" in clean and b"autoinstall: install.sh rc=" in clean:
             pass

@@ -661,12 +661,8 @@ OVMF 4m (`/usr/share/edk2/x64/OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd`),
 
 ```bash
 python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
-  --iso out/kavrion-live-final3/kavrion-2026.12.20-x86_64.iso \
-  --phase live --keep --workdir /tmp/kav-live
-
-python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
-  --iso out/kavrion-live-final3/kavrion-2026.12.20-x86_64.iso \
-  --phase auto --keep --workdir /tmp/kav-auto --timeout-install 1650
+  --iso out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso \
+  --phase all --keep --workdir /tmp/kav-all --timeout-install 1500
 ```
 
 Fases: `live` (arranque UEFI con Kavrion, ISO9660/SquashFS/loop/overlay,
@@ -674,9 +670,36 @@ marcadores de branding, `/proc/version`, nodos `/dev` y captura de pantalla),
 `auto` (autoinstalación `core` por `cidata`, con `X_AUR_TOOLS=0`, hasta
 `KAVRION_INSTALL_DONE` y comprobaciones de validación post-instalación) e
 `installed` (arranque del disco solo, login `x`/`kavrion`, `/proc/version`
-Kavrion y `os-release` X). `--phase auto` incluye `installed` al terminar.
-Crea dominios temporales con UUID propio, q35, OVMF 4m + NVRAM privada,
-virtio-blk, virtio-gpu, virtio-rng, xHCI, CD SATA, PS/2 y red virtio; no toca
-dominios ni UUID del usuario. Los artefactos quedan en `--workdir` si se pasa
-`--keep` (o siempre en caso de fallo): `*-serial.log`, `disk.qcow2`, XML de los
-dominios, `live-screen.ppm` y `x-install.json`/`x-install.env`.
+Kavrion y `os-release` X). `--phase auto` incluye `installed` al terminar y
+`--phase all` encadena las tres. Crea dominios temporales con UUID propio, q35,
+OVMF 4m + NVRAM privada, virtio-blk, virtio-gpu, virtio-rng, xHCI, CD SATA,
+PS/2 y red virtio; no toca dominios ni UUID del usuario. Los artefactos quedan
+en `--workdir` si se pasa `--keep` (o siempre en caso de fallo):
+`*-serial.log`, `disk.qcow2`, XML de los dominios, `live-screen.ppm` y
+`x-install.json`/`x-install.env`.
+
+Validación de referencia (2026-12-22): ISO final
+`out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso` (873.875.456 bytes,
+SHA-256
+`7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`,
+`SOURCE_DATE_EPOCH=1797724800`), reproducible bit a bit con el segundo build
+`out/kavrion-live-final32/` (mismo SHA-256). `--phase all` pasó `live`, `auto`
+(`core`, `X_AUR_TOOLS=0`) e `installed` en 8 min 52 s en la VM de 14 GiB/4
+vCPU; la autoinstalación core quedó en ~8,5 min (frente a ~23-24 min antes) tras
+amortiguar la extracción regular de `xpm` con `BufWriter` de 1 MiB, fijar
+`parallel_downloads = 32` en el instalador y usar bins por tamaño en el heap del
+kernel (`free-list-alloc`). El harness drena la salida serie del invitado tras
+`shut off` antes de declarar ausente `KAVRION_INSTALL_DONE`, evitando falsos
+negativos cuando `poweroff -f` cierra el chardev con bytes en vuelo.
+Marcadores observados: `X (Kavrion): medium /dev/sr0`, `ISO9660 mounted`, `loop
+attached /dev/loop0`, `SquashFS mounted`, `overlay ready`,
+`Startup finished in 3.628s`, `kavrion-init: root mounted /dev/vda2
+init=/usr/lib/systemd/systemd`, `KAVRION_INSTALL_DONE`, `post-install
+validation passed`, login `x`/`kavrion`, `/proc/version`
+`Kavrion version 0.1.0-kavrion (Kavrion) #1 Kavrion 0.1.0` y `os-release`
+`NAME="X"`/`PRETTY_NAME="X"`/`ID=x`/`ID_LIKE=arch`; sin `Linux version`,
+`target is busy` ni `warning: target filesystems busy`. Evidencia: logs
+locales de validación (no versionados) con `live-serial.log`,
+`autoinstall-serial.log`, `installed-serial.log` y `live-screen.ppm`. Quedan pendientes el E2E interactivo
+full/Hyprland con el live Kavrion, el release firmado de producción y la
+validación en hardware físico UEFI/Secure Boot/TPM.
