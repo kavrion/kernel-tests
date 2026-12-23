@@ -661,7 +661,7 @@ OVMF 4m (`/usr/share/edk2/x64/OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd`),
 
 ```bash
 python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
-  --iso out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso \
+  --iso out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso \
   --phase all --keep --workdir /tmp/kav-all --timeout-install 1500
 ```
 
@@ -678,14 +678,14 @@ en `--workdir` si se pasa `--keep` (o siempre en caso de fallo):
 `*-serial.log`, `disk.qcow2`, XML de los dominios, `live-screen.ppm` y
 `x-install.json`/`x-install.env`.
 
-Validación de referencia (2026-12-22): ISO final
-`out/kavrion-live-final31/kavrion-2026.12.20-x86_64.iso` (873.875.456 bytes,
+Validación de referencia (2026-12-23): ISO final
+`out/kavrion-live-final57/kavrion-2026.12.20-x86_64.iso` (870.481.920 bytes,
 SHA-256
-`7129e16a0f50289fda91493f78b4eb6b5cf2033581aa6d5d6def20df2165e86e`,
+`b45af54df3224c6f91a8db6efaa905f4fb70f16352c02eb149217815c4d06c94`,
 `SOURCE_DATE_EPOCH=1797724800`), reproducible bit a bit con el segundo build
-`out/kavrion-live-final32/` (mismo SHA-256). `--phase all` pasó `live`, `auto`
-(`core`, `X_AUR_TOOLS=0`) e `installed` en 8 min 52 s en la VM de 14 GiB/4
-vCPU; la autoinstalación core quedó en ~8,5 min (frente a ~23-24 min antes) tras
+`out/kavrion-live-final58/` (mismo SHA-256). `--phase all` pasó `live`, `auto`
+(`core`, `X_AUR_TOOLS=0`) e `installed` en 13 min 53 s en la VM de 14 GiB/4
+vCPU; la autoinstalación core quedó en ~12 min 50 s (frente a ~23-24 min antes) tras
 amortiguar la extracción regular de `xpm` con `BufWriter` de 1 MiB, fijar
 `parallel_downloads = 32` en el instalador y usar bins por tamaño en el heap del
 kernel (`free-list-alloc`). El harness drena la salida serie del invitado tras
@@ -700,6 +700,12 @@ validation passed`, login `x`/`kavrion`, `/proc/version`
 `NAME="X"`/`PRETTY_NAME="X"`/`ID=x`/`ID_LIKE=arch`; sin `Linux version`,
 `target is busy` ni `warning: target filesystems busy`. Evidencia: logs
 locales de validación (no versionados) con `live-serial.log`,
-`autoinstall-serial.log`, `installed-serial.log` y `live-screen.ppm`. Quedan pendientes el E2E interactivo
-full/Hyprland con el live Kavrion, el release firmado de producción y la
-validación en hardware físico UEFI/Secure Boot/TPM.
+`autoinstall-serial.log`, `installed-serial.log` y `live-screen.ppm`. El E2E
+interactivo full/Hyprland con `final57` instaló 623 paquetes oficiales, 6 bases
+AUR y `xfetch`/`xtop`, pero el wrapper de 3 h agotó el tiempo en el último paso
+de `x setup --user`; la finalización se completó manualmente y el disco
+instalado arranca con KBI/systemd-boot y SDDM activo. El login gráfico
+Hyprland vía SDDM queda pendiente porque `dbus-broker-launch --scope user`
+falla con `launcher_add_listener ... Invalid argument` y el greeter sale con
+`HELPER_SESSION_ERROR`. Quedan pendientes ese bus de usuario, el release firmado
+de producción y la validación en hardware físico UEFI/Secure Boot/TPM.
