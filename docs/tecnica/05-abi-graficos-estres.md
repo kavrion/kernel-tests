@@ -17,7 +17,7 @@
 ## 2. Gráficos e2e
 
 El gate actual de F0/L0 es el smoke de screenshot: `cargo xtask screenshot`
-arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W con tolerancia 8
+arranca QEMU, hace `screendump` y verifica una consola monocroma con texto y sin color
 por canal. El comportamiento y los requisitos están en
 [03-smokes/02-graficos.md](03-smokes/02-graficos.md); aquí se documenta la
 estrategia de la fase.

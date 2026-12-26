@@ -126,7 +126,9 @@
 #                count stable.)
 #   PARTITION   (default 1; 0 skips the MBR/GPT partition smoke; it is also
 #                skipped when python3, sfdisk, sgdisk or mkfs.ext4 is missing)
-#   SMP         (default 1; 0 skips the -smp 4 AP parking smoke)
+#   SMP         (default 1; 0 skips the AP parking smokes: -smp 4 in TCG and
+#                -smp 4,12,16 in KVM when available)
+#   SMP_MEMORY  (default 8G; forwarded to smp-park-smoke.py)
 #   KMA         (default 0; 1 runs the KMA-M0 demo module smoke after the TCG
 #                boot; the kernel always loads the embedded fixture, this only
 #                adds the serial assertions; with SMP=1 it boots with -smp 4)
@@ -381,11 +383,12 @@ run_boot() {
 
 run_smp() {
   local accel="$1"
+  local cpus="${2:-4}"
   local log="$log_dir/smp-park-$accel.log"
 
-  echo "matrix-smoke: smp-park smoke with $accel (-smp 4)"
-  if ! ACCEL="$accel" CPUS=4 TIMEOUT="$TIMEOUT" SERIAL_LOG="$log" \
-    python3 "$script_dir/smp-park-smoke.py" "$image"; then
+  echo "matrix-smoke: smp-park smoke with $accel (-smp $cpus)"
+  if ! ACCEL="$accel" CPUS="$cpus" MEMORY="${SMP_MEMORY:-8G}" TIMEOUT="$TIMEOUT" \
+    SERIAL_LOG="$log" python3 "$script_dir/smp-park-smoke.py" "$image"; then
     echo "matrix-smoke: $accel smp-park smoke failed; serial log: $log" >&2
     return 1
   fi
@@ -449,7 +452,7 @@ elif [[ ! -f "$script_dir/smp-park-smoke.py" ]]; then
   echo "matrix-smoke: missing smp-park-smoke.py at $script_dir" >&2
   exit 1
 else
-  run_smp tcg
+  run_smp tcg 4
 fi
 
 if [[ "${KVM:-1}" == "0" ]]; then
@@ -465,7 +468,7 @@ else
   run_boot kvm
   if [[ "$SMP" == "1" ]] && command -v python3 >/dev/null 2>&1 && [[ -d "$image" ]] \
     && [[ -f "$script_dir/smp-park-smoke.py" ]]; then
-    run_smp kvm
+    run_smp kvm "4,12,16"
   fi
 fi
 

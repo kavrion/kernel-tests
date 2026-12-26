@@ -200,7 +200,7 @@ LEDs/repeat timer. El DMA no se libera.
 
 ## 30. Screenshot (`cargo xtask screenshot`)
 
-**Qué valida.** Arranca QEMU, hace `screendump` y verifica cuatro bandas RGB/W
+**Qué valida.** Arranca QEMU, hace `screendump` y verifica una consola monocroma con texto
 con tolerancia 8. Es el gate gráfico de F0/L0.
 
 **Requisitos.** `cargo`, QEMU/OVMF y la ESP generada en `esp/`. La matriz lo

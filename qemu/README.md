@@ -14,6 +14,7 @@ para sincronizarse y comparten el driver `QemuSession`/`AnsiFilter` de
 - Una ESP preparada con `EFI/BOOT/BOOTX64.EFI` e `initramfs.cpio`, o solo con
   el KBI (`BOOTX64.EFI` con la sección `.kavrion`); `cargo xtask image` genera
   la ESP normal en `esp/` y `build-kbi.sh` construye el KBI.
+- `qemu-img` y una ISO live para `ps2-tui-smoke.py` (prueba el teclado PS/2/VGA sobre el TUI de `xinstall`; por defecto usa la última ISO bajo `out/`).
 - `python3` para los smokes interactivos, kmod KMA, fbcon, drm, gpu, compositor, virtio, ext4, nvme, partition,
   overlay, ash, signal, poll, preempt, fpu, high, filemap, fsmeta, fsat, xattrflock,
   mknod, dhcp, net, tcp, e1000e, tcp-server, 9p, persist, xpm, xpm-net,
@@ -246,7 +247,8 @@ sin él, `boot-smoke.sh` solo exige los patrones de arranque de siempre.
 |---|---|---|
 | `boot-smoke.sh` | Arranque UEFI: exige `kernel: boot ok`, `cpu ok`, `syscall ok`, `framebuffer`, `memory free_mib=`, `paging root=`, `paging active`, `acpi madt cpus=`, `acpi fadt ok`, `apic ok`, `ap parked=`, `timer ok`, `timer post-cr3`, `processes ok`, `entering userland` y `kernel> `. Acepta una ESP (incluida solo-KBI) o una imagen de disco; `CPUS=1` y `ACCEL=tcg` por defecto; `INITRD_MODE=embedded|file` exige `initrd: embedded size=` o `initrd: file size=` y `kernel: initrd len=`. | No |
 | `kbi-smoke.sh` | Construye un KBI con `build-kbi.sh` y arranca una ESP que solo contiene `EFI/BOOT/BOOTX64.EFI` (sin `initramfs.cpio`), exigiendo `initrd: embedded size=` y `kernel: boot ok`. La matriz lo ejecuta con `KBI=1` (por defecto) y `KBI=0` lo omite. | No |
-| `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`), exige `kernel: ap parked=3`, `kernel: ap online=3`, `kernel: ap ipi ok` y `kernel: tlb shootdown ok` (con CPUS=1 exige `online=0`), rechaza `ap error`/`ap timeout`/`ipi fail`/`shootdown fail` y ejecuta `ls`, `cat /hello.txt` y `exit`. | No |
+| `smp-park-smoke.py` | Gate F5/ADR-0021: arranca con `-smp 4` (configurable con `CPUS`, admite lista `4,12,16`), exige `kernel: ap parked=N-1`, `kernel: ap online=N-1`, `kernel: ap ipi ok` y `kernel: tlb shootdown ok` (con CPUS=1 exige `online=0`), rechaza `ap error`/`ap timeout`/`ipi fail`/`shootdown fail` y ejecuta `ls`, `cat /hello.txt` y `exit`. Usa `MEMORY` (8G por defecto) para colocar la imagen del kernel por encima de la ventana de usuario. | No |
+| `ps2-tui-smoke.py` | Teclado PS/2/VGA sobre el TUI de `xinstall`: arranca la ISO con `-display none` (VGA por defecto) y monitor HMP, inyecta `sendkey` (`ret`, `down`, `up`, `kp_enter` y texto) y recorre el configurador completo hasta la confirmación de `Dualboot: X will be installed...` (disco, modo, idioma, teclado, zona horaria, hostname, usuario/contraseña, perfil, escritorio, extras, virtualización y NetworkManager). Cubre Enter/Enter numérico como CR, flechas como secuencias de escape y entrada de texto fuera de la UART; valida con `screendump` que la pantalla final es consola monocroma sin bandas de color y se detiene antes de reparticionar. Requiere la ISO y `qemu-img`. | No |
 | `fbcon-smoke.py` | Vista previa F4.0 de la consola de framebuffer: exige `kernel: fbcon ok`, espera `kernel> `, ejecuta `clear` y `echo FBCON_PROBE_12345` y comprueba el marcador; con `FBCON=0` se omite con código 0. No muestrea píxeles: eso queda en los tests de `kernel-gfx` y en `cargo xtask screenshot`. | No |
 | `drm-smoke.py` | F4.1 `/dev/dri/card0` y dumb buffers: exige `kernel: drm ok`, `card0` en `ls /dev/dri`, ejecuta el builtin `drm` y comprueba `drm: version ok`, `dumb ok`, `map ok`, `flip ok` y `ok`; con `DRM=0` se omite con código 0. El fixture crea un dumb 256x128, lo mapea `MAP_SHARED`, rellena un patrón, hace `ADDFB2`/`SETCRTC`/`PAGE_FLIP` y limpia con `RMFB`/`munmap`/`DESTROY_DUMB`. | No |
 | `gpu-smoke.py` | F4.1b moderno: arranca con `virtio-gpu-pci,disable-legacy=on` y exige `kernel: virtio-gpu ok width=... height=...`, `kernel: drm backend=virtio-gpu`, `kernel: drm ok`, `card0` y los mismos marcadores del fixture `drm`; con `GPU=0` o sin `virtio-gpu-pci` en QEMU se omite con código 0. | No |
@@ -508,7 +510,7 @@ consola cruda).
 `boot-smoke.sh` añade `CPUS` (1 por defecto), `OVMF_VARS_TMP` e
 `INITRD_MODE` (`embedded` o `file`; vacío por defecto), y usa `SERIAL_LOG` con
 un valor por defecto propio. La matriz usa `KBI=1` por defecto para arrancar el KBI embebido y `KBI=0` para omitirlo. `smp-park-smoke.py` acepta
-`CPUS` (4 por defecto). `matrix-smoke.sh` añade `KVM`, `SMP`, `FBCON`, `DRM`,
+`CPUS` (4 por defecto, o lista `4,12,16`) y `MEMORY` (8G por defecto); `ps2-tui-smoke.py` acepta la ruta de la ISO (o `ISO`) y usa `MEMORY` (8G por defecto). `matrix-smoke.sh` añade `KVM`, `SMP`, `FBCON`, `DRM`,
 `GPU`, `COMPOSITOR`, `INPUT`,
 `VIRTIO`, `EXT4`, `EXT4RW`, `PARTITION`,
 `OVERLAY`, `INTERACTIVE`, `ASH`, `SIGNAL`, `POLL`, `PREEMPT`, `FPU`, `HIGH`,
@@ -661,7 +663,7 @@ OVMF 4m (`/usr/share/edk2/x64/OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd`),
 
 ```bash
 python3 repos/kernel-tests/qemu/libvirt-live-smoke.py \
-  --iso out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso \
+  --iso out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso \
   --phase all --keep --workdir /tmp/kav-all --timeout-install 1500
 ```
 
@@ -678,7 +680,17 @@ en `--workdir` si se pasa `--keep` (o siempre en caso de fallo):
 `*-serial.log`, `disk.qcow2`, XML de los dominios, `live-screen.ppm` y
 `x-install.json`/`x-install.env`.
 
-Validación de referencia (2026-12-23): ISO final
+**Validación vigente (2026-12-25):** ISO
+`out/kavrion-live-final69/kavrion-2026.12.20-x86_64.iso` (871.362.560 bytes,
+SHA-256
+`bb7c9166efcc76690623df12dda4ddad0a54dc50f8584d3664b7c623cb87e038`,
+systemd 263-1), reproducible bit a bit con `out/kavrion-live-final70/`.
+`--phase all` pasó `live`, `auto` (`core`, `X_AUR_TOOLS=0`) e `installed`;
+evidencia en `.local/tmp/final69-all/`. `ps2-tui-smoke.py` recorre el
+configurador completo con teclado PS/2/VGA hasta la confirmación de dualboot,
+y `smp-park-smoke.py` valida 12 y 16 vCPU (`ap parked/online=11/11` y `15/15`). El `screendump` final del TUI y la captura live de libvirt son monocromos (sin bandas de color).
+
+Validación histórica (2026-12-23): ISO final
 `out/kavrion-live-final65/kavrion-2026.12.20-x86_64.iso` (870.498.304 bytes,
 SHA-256
 `616997ff3358909a37fbee90251b6f1ecc8ce667f5e96a9510e171d2924cb665`,

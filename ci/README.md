@@ -60,7 +60,7 @@ CPUs, RAM, discos y UKI llega en fases posteriores.
 | `ext4` | `python3 repos/kernel-tests/qemu/ext4-smoke.py [ESP]` | `kernel: ext4 mounted` + `ls /mnt` (`hello.txt`, `subdir`) + `cat /mnt/hello.txt` (`hello from ext4`) + `kernel: userland exit status=0`; se omite sin `mkfs.ext4` | consola |
 | `partition` | `python3 repos/kernel-tests/qemu/partition-smoke.py [ESP]` | `partition-smoke: MBR OK` + `partition-smoke: GPT OK` + `ls /mnt` (`hello.txt`, `subdir`) + `cat /mnt/hello.txt` (`hello from partition`) + prompt; con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`; se omite sin `sfdisk`, `sgdisk` o `mkfs.ext4` | consola |
 | `overlay` | `python3 repos/kernel-tests/qemu/overlay-smoke.py [ESP]` | `ls /overlay` (`hello.txt`, `dir`) + `cat /overlay/hello.txt` (`hello from overlay`) + `bb sh` + `echo >`/`cat` del archivo nuevo (`new`) + symlink/readlink/`stat %F` + copy-up de metadatos + set/remove de xattr + hard link (`nlink` 2→1) + rename de fichero + `rm` + `cat` con ENOENT (whiteout) + `bb: status=0` + `kernel: userland exit status=0`; se omite sin fixture busybox | consola |
-| `screenshot` | `cargo xtask screenshot` | `screenshot: OK` y bandas RGB/W | PPM + log serie |
+| `screenshot` | `cargo xtask screenshot` | `screenshot: OK` y consola monocroma | PPM + log serie |
 
 `matrix-smoke.sh` ejecuta TCG siempre y KVM solo cuando `/dev/kvm` existe y es
 accesible. En una máquina local sin KVM, el paso KVM se omite con un mensaje; no es un
@@ -983,7 +983,7 @@ Syscalls que el kernel debe soportar para el smoke interactivo:
 
 `cargo xtask screenshot` compila y prepara `esp/`, arranca QEMU sin pantalla,
 espera `kernel: framebuffer ` y pide `screendump` por el monitor Unix. Después
-comprueba cuatro bandas horizontales en el PPM:
+comprueba que la consola es monocroma y tiene texto en el PPM:
 
 - rojo, verde, azul y blanco;
 - en `x = width * (2 * banda + 1) / 8`, `y = height / 2`;

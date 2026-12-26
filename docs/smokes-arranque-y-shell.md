@@ -23,8 +23,11 @@ un módulo externo. La matriz lo ejecuta con `KMA=1` (con `SMP=1` usa `-smp 4`).
 ## Parking de APs
 
 `qemu/smp-park-smoke.py` cierra el gate F5/ADR-0021: arranca con
-`-smp 4`, exige `kernel: ap parked=3` sin errores/timeouts y ejecuta comandos
-en el userland; verde en TCG y KVM.
+`-smp 4` (o una lista como `CPUS=4,12,16`), exige `kernel: ap parked=N-1` y
+`online=N-1` sin errores/timeouts y ejecuta comandos en el userland; la matriz
+lo prueba con `-smp 4` en TCG y `-smp 4,12,16` en KVM. Usa `MEMORY=8G` por
+defecto para que la imagen del kernel (heap de 1 GiB) quede por encima de la
+ventana de usuario.
 
 ## Inventario ACPI/DMAR y VT-d
 

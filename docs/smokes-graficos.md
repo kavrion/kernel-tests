@@ -16,6 +16,18 @@ espera el prompt, ejecuta `clear` y `echo FBCON_PROBE_12345` y comprueba el
 marcador de salida; los píxeles de la banda quedan cubiertos por los tests de
 host de `kernel-gfx` y la línea media por `cargo xtask screenshot`.
 
+## Teclado PS/2/VGA en el TUI (xinstall)
+
+`qemu/ps2-tui-smoke.py` arranca la ISO live con VGA y PS/2 por defecto y
+recorre el TUI de `xinstall` con `sendkey` del monitor HMP hasta la
+confirmación de `Dualboot: X will be installed...`: selección de disco, modo,
+idioma, teclado, zona horaria, hostname, usuario/contraseña, perfil, escritorio,
+extras, virtualización y NetworkManager, con Enter, Enter numérico, flechas y
+texto. Comprueba `kernel: ps2 ready` y `kernel: fbcon ok`, y se detiene antes
+de reparticionar. Es la prueba de integración de que CR, secuencias de escape y
+teclas de texto llegan a través del teclado PS/2, sin depender de la consola
+serie. El `screendump` final debe ser monocromo (sin bandas de color ni restos del patrón de arranque).
+
 ## DRM y virtio-gpu (F4.1/F4.1b)
 
 F4.1 añade el fixture `userland/drm.rs` y el smoke `qemu/drm-smoke.py`. El
