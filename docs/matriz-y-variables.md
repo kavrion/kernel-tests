@@ -182,8 +182,9 @@ laboratorio; los detalles están en
 [`tecnica/03-smokes/06-wayland-mesa.md`](tecnica/03-smokes/06-wayland-mesa.md).
 
 Variables comunes: `OVMF_CODE`, `OVMF_VARS`, `TIMEOUT`, `QEMU`, `ACCEL` y
-`SERIAL_LOG` (opcional). `boot-smoke.sh` usa además `CPUS` (1 por defecto; 4
-en `smp-park`), `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
+`SERIAL_LOG` (opcional). `boot-smoke.sh` usa además `CPUS` (1 por defecto; 4 en TCG y `4,12,16` en KVM
+para `smp-park`), `SMP_MEMORY` (8G por defecto; `MEMORY` en `smp-park-smoke.py` y
+`ps2-tui-smoke.py`), `OVMF_VARS_TMP`, `SERIAL_LOG` (por defecto
 `/tmp/kernel-boot-smoke.log`) e `INITRD_MODE` (`embedded`/`file`; vacío por
 defecto); `matrix-smoke.sh` usa `SCREENSHOT`, `FBCON`, `DRM`, `GPU`,
 `COMPOSITOR`, `INPUT`, `XHCI`, `VIRTIO`, `EXT4`, `EXT4RW`, `NVME`, `IOMMU`,

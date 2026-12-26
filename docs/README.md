@@ -126,7 +126,8 @@ verificada con sonda el 2026-12-14 (autologin root, shell interactiva,
 |---|---|---|
 | Arranque UEFI, memoria, paging, ACPI/APIC y shell | Integrado. | `boot-smoke.sh`, `interactive-smoke.py`. |
 | Initramfs embebido en el KBI (`.kavrion`) y fallback al fichero | Integrado; ESP solo-KBI y `INITRD_MODE=embedded`, fallback con `INITRD_MODE=file`. | `build-kbi.sh`, `boot-smoke.sh`. |
-| Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG/KVM. | `smp-park-smoke.py`. |
+| Parking de APs tras `ExitBootServices` (F5/ADR-0021) | Integrado; `-smp 4` en TCG y `-smp 4,12,16` en KVM. | `smp-park-smoke.py`. |
+| Teclado PS/2/VGA en el TUI de `xinstall` | Integrado; Enter/Enter numérico como CR, flechas como secuencias de escape en modo raw. | `ps2-tui-smoke.py`. |
 | Inventario ACPI/DMAR y VT-d (F5) | Integrado; `AcpiTables` (FACP/DSDT/SSDT) y `Dmar` (DRHD/RMRR/ATSR) se publican en serie, el kernel programa VT-d (remap/IR/dominios por BDF) y el smoke arranca con y sin `-device intel-iommu` (`IOMMU=1`, por defecto 0). | `iommu-smoke.py`, `iommu-ir-smoke.py`. |
 | Módulo de demostración KMA-M0..M3 | Integrado; el kernel embebe los fixtures y usa `KmaManager` (`init`/`exit`/`Busy`/imports/tampered con W^X). | `kma-smoke.py` (`KMA=1` en la matriz). |
 | Shell, VFS tmpfs, `fork`/`wait4` y `execve` | Integrado. | `interactive-smoke.py`. |
@@ -290,7 +291,7 @@ Convención de comandos:
 | Imagen ext4 temporal de 16 MiB con `hello.txt` y `subdir/` | `ext4-smoke.py` | `EXT4` | Montaje ext4 read-only en `/mnt`, `ls /mnt`, `cat /mnt/hello.txt` y salida. | `mkfs.ext4`; sin él se omite con aviso. | `python3 repos/kernel-tests/qemu/ext4-smoke.py esp` |
 | Dos imágenes de 32 MiB: MBR y GPT con ext4 en la primera partición | `partition-smoke.py` | `PARTITION` | Tabla MBR/GPT, geometría, magic ext4, montaje de la primera partición en `/mnt`, lectura y, con busybox, `/dev/vda1` como block special file y montaje por fuente en `/mnt2`. | `sfdisk`, `sgdisk` y `mkfs.ext4`; sin ellos se omite. Busybox es opcional: sin él se omiten los checks de `/dev/vda1`. | `python3 repos/kernel-tests/qemu/partition-smoke.py esp` |
 | Demo overlay del kernel + busybox | `overlay-smoke.py` | `OVERLAY` | Lower `hello.txt`/`dir`, copy-up con `echo >`, symlink/readlink/`stat %F`, chmod 640, chown 1000:1000, `touch @1234567890` sobre archivo/directorio del lower, set/remove de xattr (`user.k`), hard link con `nlink` 2→1 y `cat`, rename de fichero con comprobación del nombre viejo, y whiteout tras `rm` (ENOENT). | Fixture busybox (`bb sh` y applet `setfattr`); no usa loop ni root. | `python3 repos/kernel-tests/qemu/overlay-smoke.py esp` |
-| Framebuffer de la ESP | `cargo xtask screenshot` | `SCREENSHOT` | Cuatro bandas RGB/W con tolerancia 8 por canal. | `cargo`, QEMU/OVMF; siempre usa `esp/`. | `cargo xtask screenshot` |
+| Framebuffer de la ESP | `cargo xtask screenshot` | `SCREENSHOT` | Consola monocroma con píxeles de texto (sin bandas de color). | `cargo`, QEMU/OVMF; siempre usa `esp/`. | `cargo xtask screenshot` |
 | Rootfs F6 (`cache/f6/arch-rootfs.img`) y probes del laboratorio | `mesa-smoke.py` | — (manual, no cableado) | EGL/GLES llvmpipe: `mesa-probe: OK`, `mesa-lab: OK` (pasa con 4 GiB y 1024 VMAs; evidencia original con 1 GiB). | QEMU/OVMF, `cache/f6/arch-rootfs.img` (2 GiB), KVM recomendado; `ROOTFS_BUS=virtio` o `nvme`. | `python3 repos/kernel-tests/qemu/mesa-smoke.py esp` |
 | Rootfs F6 y systemd 262 de laboratorio | `wayland-smoke.py` | — (manual, no cableado) | `logind`/`seat0`, `systemd --user`, D-Bus de usuario, `XDG_RUNTIME_DIR`, `weston --backend=headless`, `wayland-info`, `wl_shm_probe`; marcadores `WLCHK-*=ok` (pasa con `WAYLAND_SMOKE_SHIM=0`). | Imagen F6, `virtio-gpu-pci`/teclado/ratón (opcional `WAYLAND_SMOKE_DEVICES=0`); shim desactivado por defecto (`WAYLAND_SMOKE_SHIM=0`). | `python3 repos/kernel-tests/qemu/wayland-smoke.py esp` |
 | ESP + OVMF Secure Boot + herramientas locales | `secureboot-smoke.py` | — (manual, no cableado) | PE sin firmar rechazado, PE firmado con initramfs externo o embebido arranca a userland; `sbverify` acepta/rechaza correctamente; con `SB_KBI=1` (por defecto) arranca el KBI firmado si hay `build-kbi.sh`, `initramfs.cpio`, `objcopy` y `objdump`; logs en `cache/sb/logs/`. | `OVMF_CODE.secboot.4m.fd`, `openssl`, `sbsign`/`sbverify`, `virt-fw-vars` (o `SB_TOOLS_DIR`); `objcopy`/`objdump` opcionales para KBI; `SB_STRICT=1` y `SB_KEEP=1` opcionales. | `python3 repos/kernel-tests/qemu/secureboot-smoke.py esp` |
@@ -317,7 +318,7 @@ Pasos, en orden:
 2. Boot smoke con `ACCEL=tcg`.
 2a. KBI embebido (`kbi-smoke.sh`) con `ACCEL=tcg` salvo `KBI=0`.
 2b. KMA-M0..M3 con `ACCEL=tcg` si `KMA=1` (con `SMP=1`, `-smp 4`).
-2c. Parking de APs TCG (`smp-park-smoke.py`, `CPUS=4`) salvo `SMP=0`.
+2c. Parking de APs TCG (`smp-park-smoke.py`, `CPUS=4`) y KVM (`CPUS=4,12,16`) salvo `SMP=0`.
 3. Boot smoke con `ACCEL=kvm` si `/dev/kvm` existe y es legible/escritible;
    `KVM=0` lo omite. Si el dispositivo existe pero no es accesible, la matriz
    falla en vez de continuar; tras el boot KVM repite el parking de APs.

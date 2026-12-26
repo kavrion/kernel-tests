@@ -25,8 +25,9 @@ Environment:
     OVMF_CODE  default /usr/share/edk2/x64/OVMF_CODE.4m.fd
     OVMF_VARS  default /usr/share/edk2/x64/OVMF_VARS.4m.fd
     QEMU       default qemu-system-x86_64
-    CPUS       default 4; total QEMU vCPUs (1..16)
-    TIMEOUT    default 60 seconds for the whole session
+    CPUS       default 4; total QEMU vCPUs (1..16) or a comma-separated list
+    MEMORY     default 8G (the 1 GiB kernel heap needs a high load address)
+    TIMEOUT    default 60 seconds per session
     ACCEL      default tcg
     SERIAL_LOG optional path; when set, the raw serial stream is written there
 """
@@ -47,6 +48,7 @@ DEFAULT_QEMU = "qemu-system-x86_64"
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_ACCEL = "tcg"
 DEFAULT_CPUS = 4
+DEFAULT_MEMORY = "8G"
 
 # Keep in sync with kernel_core::arch::x86_64::smp::MAX_APS: the MADT
 # copy keeps at most MAX_APS CPUs, BSP included.
@@ -82,6 +84,7 @@ def run_smoke(
     qemu,
     accel,
     cpus,
+    memory,
     timeout,
     serial_log=None,
 ):
@@ -141,7 +144,7 @@ def run_smoke(
             "-machine",
             "q35",
             "-m",
-            "2G",
+            memory,
             "-smp",
             str(cpus),
             "-accel",
@@ -160,9 +163,9 @@ def run_smoke(
         ]
 
         print(
-            "smp-park-smoke: booting {} with {} -smp {} "
+            "smp-park-smoke: booting {} with {} -smp {} -m {} "
             "(expect {} parked APs, timeout {:g}s)".format(
-                esp, accel, cpus, expected, timeout
+                esp, accel, cpus, memory, expected, timeout
             ),
             flush=True,
         )
@@ -284,22 +287,36 @@ def main(argv):
     qemu = os.environ.get("QEMU", DEFAULT_QEMU)
     accel = os.environ.get("ACCEL", DEFAULT_ACCEL)
 
-    try:
-        cpus = int(os.environ.get("CPUS", DEFAULT_CPUS))
-    except ValueError:
+    cpus_raw = os.environ.get("CPUS", str(DEFAULT_CPUS))
+    cpus_values = []
+    for item in cpus_raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            cpus = int(item)
+        except ValueError:
+            print(
+                "smp-park-smoke: invalid CPUS: {}".format(cpus_raw),
+                file=sys.stderr,
+            )
+            return 1
+        if cpus < 1 or cpus > MAX_CPUS:
+            print(
+                "smp-park-smoke: CPUS must be between 1 and {}".format(
+                    MAX_CPUS
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        cpus_values.append(cpus)
+    if not cpus_values:
         print(
-            "smp-park-smoke: invalid CPUS: {}".format(
-                os.environ.get("CPUS")
-            ),
+            "smp-park-smoke: CPUS must contain at least one value",
             file=sys.stderr,
         )
         return 1
-    if cpus < 1 or cpus > MAX_CPUS:
-        print(
-            "smp-park-smoke: CPUS must be between 1 and {}".format(MAX_CPUS),
-            file=sys.stderr,
-        )
-        return 1
+    memory = os.environ.get("MEMORY", DEFAULT_MEMORY)
 
     serial_log = None
     serial_log_env = os.environ.get("SERIAL_LOG")
@@ -341,31 +358,46 @@ def main(argv):
         except (OSError, ValueError):
             pass
 
-    try:
-        run_smoke(
-            driver,
-            esp,
-            ovmf_code,
-            ovmf_vars,
-            qemu,
-            accel,
-            cpus,
-            timeout,
-            serial_log,
-        )
-    except driver.Failure as exc:
-        print(
-            "smp-park-smoke: FAILED: {}".format(exc.message),
-            file=sys.stderr,
-        )
-        if exc.output:
-            print("smp-park-smoke: last output:", file=sys.stderr)
-            for line in exc.output:
-                print("  " + line, file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("smp-park-smoke: interrupted", file=sys.stderr)
-        return 1
+    for cpus in cpus_values:
+        log_for_run = serial_log
+        if serial_log is not None and len(cpus_values) > 1:
+            suffix = "".join(serial_log.suffixes)
+            log_for_run = serial_log.with_name(
+                "{}-{}{}".format(
+                    serial_log.name[: -len(suffix)] if suffix else serial_log.name,
+                    cpus,
+                    suffix,
+                )
+            )
+        try:
+            run_smoke(
+                driver,
+                esp,
+                ovmf_code,
+                ovmf_vars,
+                qemu,
+                accel,
+                cpus,
+                memory,
+                timeout,
+                log_for_run,
+            )
+        except driver.Failure as exc:
+            print(
+                "smp-park-smoke: FAILED (CPUS={}): {}".format(
+                    cpus, exc.message
+                ),
+                file=sys.stderr,
+            )
+            if exc.output:
+                print("smp-park-smoke: last output:", file=sys.stderr)
+                for line in exc.output:
+                    print("  " + line, file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("smp-park-smoke: interrupted", file=sys.stderr)
+            return 1
+        print("smp-park-smoke: OK (CPUS={})".format(cpus), flush=True)
 
     print("smp-park-smoke: OK", flush=True)
     return 0
